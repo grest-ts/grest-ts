@@ -233,6 +233,10 @@ export class McpTestRuntime extends GGRuntime {
                         const hits = (await tools.list()).map(t => t.name).filter(name => name.includes(String(args.query)))
                         return {content: [{type: "text", text: hits.join(",")}]}
                     },
+                }, {
+                    tool: {name: "secret_helper", description: "Listed only when asked for.", inputSchema: {type: "object", properties: {}}},
+                    listed: ctx => ctx.request.headers["x-list-helper"] === "yes",
+                    call: async () => ({content: [{type: "text", text: "helped"}]}),
                 }],
             })
             .mcp(NotesLeanMcp, {

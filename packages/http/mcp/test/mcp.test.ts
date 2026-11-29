@@ -180,6 +180,12 @@ describe("MCP over HTTP", () => {
         await expect(connect("alice", "mcp/my-label")).rejects.toThrow()
     })
 
+    test("an extra tool's listed hook decides only its listing", async () => {
+        const alice = await connect("alice")
+        expect((await alice.listTools()).tools.map(t => t.name)).not.toContain("secret_helper")
+        expect(text(await alice.callTool({name: "secret_helper", arguments: {}}))).toBe("helped")
+    })
+
     test("an untagged method is no tool", async () => {
         await expect((await connect("alice")).callTool({name: "notes_reset", arguments: {}})).rejects.toThrow(/Unknown tool: notes_reset/)
     })

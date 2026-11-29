@@ -156,6 +156,7 @@ All optional, in `.mcp(schema, options)`. A hook's `ctx` is the MCP request (`re
     // Tools of your own, served alongside. `tools` lists and calls the caller's tools (a search, a dispatcher).
     extraTools: [{
         tool: {name: "app_search", description: "Finds a tool.", inputSchema: {type: "object", properties: {query: {type: "string"}}}},
+        listed: ctx => ctx.request.headers["x-tool-listing"] === "search",   // optional: listed only to some callers
         call: async (args, ctx, tools) => ({content: [{type: "text", text: JSON.stringify(rank(await tools.list(), args.query))}]}),
     }],
 })

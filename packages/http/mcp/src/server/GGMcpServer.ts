@@ -44,6 +44,8 @@ export interface GGMcpTools {
 /** A tool the host serves itself, next to the contract's. */
 export interface GGMcpExtraTool {
     tool: Tool
+    /** Whether `tools/list` lists it to this caller; default always. Listed or not, it answers a call. */
+    listed?(ctx: GGMcpRequestContext): boolean
     call(args: Record<string, unknown>, ctx: GGMcpRequestContext, tools: GGMcpTools): Promise<CallToolResult>
 }
 
@@ -116,7 +118,6 @@ export function startMcpServer(schema: GGMcpSchema, options: GGMcpOptions = {}, 
     http.registerCorsHeaders(["mcp-protocol-version"]);
     http.registerCorsExposeHeaders(["mcp-session-id"]);
 
-    const extraListed = [...extraTools.values()].map(extra => extra.tool);
     const path = "/" + schema.path;
     const paths = schema.subPaths ? [path, `${path}/*`] : [path];
     const owner = `mcp:${schema.name}`;
@@ -132,7 +133,7 @@ export function startMcpServer(schema: GGMcpSchema, options: GGMcpOptions = {}, 
             return;
         }
         applyResponseMiddleware(res, pipeline);
-        await handle(schema, options, served, extraTools, extraListed, req, res);
+        await handle(schema, options, served, extraTools, req, res);
     };
     for (const at of paths) {
         http.registerRoute("POST", at, post, owner);
@@ -214,7 +215,6 @@ async function handle(
     options: GGMcpOptions,
     served: ReadonlyMap<string, ServedTool>,
     extraTools: ReadonlyMap<string, GGMcpExtraTool>,
-    extraListed: readonly Tool[],
     req: http.IncomingMessage,
     res: http.ServerResponse,
 ): Promise<void> {
@@ -248,6 +248,7 @@ async function handle(
 
     server.setRequestHandler(ListToolsRequestSchema, async (_request, extra) => {
         const ctx = contextOf(req, extra);
+        const extraListed = [...extraTools.values()].filter(extra => extra.listed?.(ctx) ?? true).map(extra => extra.tool);
         return {tools: [...await listed(ctx), ...extraListed]};
     });
     server.setRequestHandler(CallToolRequestSchema, async ({params}, extra) => {
