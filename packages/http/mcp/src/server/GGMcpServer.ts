@@ -73,6 +73,9 @@ export interface GGMcpOptions {
     /** Like `fill`, but the caller may still send the field: it stays in inputSchema as optional, and only a field left
      *  out takes its value from context. A field can't be both filled and defaulted. */
     defaults?: GGMcpFill | ((tool: GGMcpTool) => GGMcpFill | undefined)
+    /** The success as the caller gets it, structured and as text, e.g. without a field the model shouldn't see. The
+     *  listed outputSchema stays the contract's: keep the value within it, or list none (`outputSchema: false`). */
+    output?(tool: GGMcpTool, output: unknown): unknown
     /** The success's text content; default its JSON. `structuredContent` is the success either way. */
     format?(tool: GGMcpTool, output: unknown): string
     extraTools?: readonly GGMcpExtraTool[]
@@ -309,8 +312,10 @@ function success(tool: ServedTool, result: OK<unknown>, options: GGMcpOptions): 
     const schema = tool.tool.def.success;
     if (!schema) return {content: [{type: "text", text: options.format?.(tool.tool, undefined) ?? "OK"}]};
     GGContractExecutor.assertResponse(schema, result);
-    const json = schema.unsafeStringify(result.data);
-    const value: unknown = json === undefined ? undefined : JSON.parse(json);
+    const contractJson = schema.unsafeStringify(result.data);
+    const parsed: unknown = contractJson === undefined ? undefined : JSON.parse(contractJson);
+    const value = options.output ? options.output(tool.tool, parsed) : parsed;
+    const json = options.output ? JSON.stringify(value) : contractJson;
     return {
         content: [{type: "text", text: options.format?.(tool.tool, value) ?? json ?? "null"}],
         structuredContent: tool.wrapped ? (value === undefined ? {} : {result: value}) : value as Record<string, unknown>,

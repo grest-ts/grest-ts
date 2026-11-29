@@ -240,6 +240,11 @@ export class McpTestRuntime extends GGRuntime {
                 fill: {ownerId: () => USER.assert().id},
                 defaults: {owner: () => USER.assert().id},
                 outputSchema: false,
+                output: (tool, output) => {
+                    if (tool.name !== "notes_get") return output
+                    const {ownerId: _hidden, ...shown} = output as Note
+                    return shown
+                },
             })
     }
 }

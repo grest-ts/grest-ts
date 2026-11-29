@@ -139,6 +139,10 @@ All optional, in `.mcp(schema, options)`. A hook's `ctx` is the MCP request (`re
     // that leaves it out gets the context's value. A field can't be both filled and defaulted (throws at mount).
     defaults: {workspaceId: () => AgentContext.get().workspaceId},
 
+    // The success as the caller gets it, structured and as text: e.g. leave out a signed URL. Keep it within the
+    // listed outputSchema, or list none (outputSchema: false).
+    output: (tool, output) => tool.name === "sites_list_files" ? withoutUrls(output) : output,
+
     // The text content of a success (structuredContent stays the value).
     format: (tool, output) => tool.name === "sites_list" ? (output as {result: Site[]}).result.map(s => s.name).join("\n") : JSON.stringify(output),
 

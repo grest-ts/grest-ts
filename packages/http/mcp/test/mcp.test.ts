@@ -164,12 +164,14 @@ describe("MCP over HTTP", () => {
         expect((await client.callTool({name: "notes_get", arguments: {id: "n1"}})).structuredContent).toMatchObject({id: "n1"})
     })
 
-    test("outputSchema: false lists no outputSchema, and a call still answers structured content", async () => {
+    test("outputSchema: false lists no outputSchema; output shapes what a call answers", async () => {
         const lean = await connect("alice", "mcp-lean")
         const {tools} = await lean.listTools()
         expect(tools.find(t => t.name === "notes_get")).toMatchObject({inputSchema: {properties: {id: {description: "The note's id"}}}})
         expect(tools.filter(t => t.outputSchema)).toEqual([])
-        expect((await lean.callTool({name: "notes_get", arguments: {id: "n1"}})).structuredContent).toEqual({id: "n1", ownerId: "u-alice", text: "hello"})
+        const got = await lean.callTool({name: "notes_get", arguments: {id: "n1"}})
+        expect(got.structuredContent).toEqual({id: "n1", text: "hello"})
+        expect(JSON.parse(text(got) ?? "")).toEqual({id: "n1", text: "hello"})
     })
 
     test("subPaths: served under its path too, and only there", async () => {
