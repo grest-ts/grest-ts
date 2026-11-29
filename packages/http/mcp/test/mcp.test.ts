@@ -1,9 +1,9 @@
 import {GG_TEST_RUNNER, GGTest} from "@grest-ts/testkit"
 import {GG_NO_PERMISSIONS, GGContractClass, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema"
-import {GGMcpSchema} from "../src/index-node"
+import {GGMcpSchema, MCP_PROTOCOL_VERSION} from "../src/index-node"
 import {McpTestRuntime, NameClashRuntime, NoAuthorityRuntime, NotesApi, NotesApiContract, TEST_SERVER, WAITING, WireMismatchRuntime} from "./McpTestRuntime"
 
-const VERSION = "2026-07-28"
+const VERSION = MCP_PROTOCOL_VERSION
 const url = (path = "mcp") => `${GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl(NotesApi.name)}/${path}`
 
 interface Rpc {

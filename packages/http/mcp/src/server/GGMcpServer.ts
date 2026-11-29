@@ -60,7 +60,7 @@ export function mountMcp(schema: GGMcpSchema<any>, implementation: GGContractImp
     let byPath = ENDPOINTS.get(http);
     if (!byPath) ENDPOINTS.set(http, byPath = new Map());
     let endpoint = byPath.get(schema.path);
-    if (!endpoint) byPath.set(schema.path, endpoint = new McpEndpoint(http, schema.path));
+    if (!endpoint) byPath.set(schema.path, endpoint = new McpEndpoint(http, schema, middlewares));
     endpoint.add(schema, implementation, middlewares);
 }
 
@@ -68,33 +68,36 @@ class McpEndpoint {
 
     private readonly tools = new Map<string, ServedTool>();
     private readonly serverInfo = {name: GGLocator.getScope().serviceName, version: PACKAGE_VERSION};
-    private callerWires: {schema: string, wires: readonly GGTransportMiddleware[]} | undefined;
     private readonly http: GGHttpServer;
+    /** The schema whose caller wires every schema of the path has. */
+    private readonly wiresOf: string;
+    private readonly wires: readonly GGTransportMiddleware[];
 
-    constructor(http: GGHttpServer, path: string) {
+    constructor(http: GGHttpServer, first: GGMcpSchema<any>, middlewares: readonly GGTransportMiddleware[]) {
         this.http = http;
-        const at = "/" + path;
-        const owner = `mcp:${path}`;
+        this.wiresOf = first.name;
+        this.wires = callerWires(first, middlewares);
+        const at = "/" + first.path;
+        const owner = `mcp:${first.path}`;
         http.registerCorsHeaders(["mcp-protocol-version", "mcp-method", "mcp-name"]);
+        http.registerCorsExposeHeaders(["www-authenticate"]);
+        for (const mw of this.wires) {
+            http.registerCorsHeaders(Object.keys(mw.headers ?? {}));
+            http.registerCorsExposeHeaders(Object.keys(mw.responseHeaders ?? {}));
+        }
         http.registerRoute("POST", at, this.post, owner);
         for (const method of ["GET", "DELETE"] as const) {
             http.registerRoute(method, at, async (_req, res) => {
                 res.writeHead(405, {allow: "POST"}).end();
             }, owner);
         }
-        http.announce(at.replace(/(\/[*:]|\*).*$/, ""), owner);
+        http.announce(at, owner);
     }
 
     public add(schema: GGMcpSchema<any>, implementation: GGContractImplementation<any>, middlewares: readonly GGTransportMiddleware[]): void {
-        const wires = [...schema.use.filter(mw => !(mw instanceof GGAuthority)), ...middlewares];
-        if (!this.callerWires) {
-            this.callerWires = {schema: schema.name, wires};
-            for (const mw of wires) {
-                this.http.registerCorsHeaders(Object.keys(mw.headers ?? {}));
-                this.http.registerCorsExposeHeaders(Object.keys(mw.responseHeaders ?? {}));
-            }
-        } else if (wires.length !== this.callerWires.wires.length || wires.some((mw, i) => mw !== this.callerWires?.wires[i])) {
-            throw new Error(`MCP /${schema.path}: ${schema.name} and ${this.callerWires.schema} identify the caller with different wires; every schema of a path needs the same ones (its authority may differ)`);
+        const wires = callerWires(schema, middlewares);
+        if (wires.length !== this.wires.length || wires.some((mw, i) => mw !== this.wires[i])) {
+            throw new Error(`MCP /${schema.path}: ${schema.name} and ${this.wiresOf} identify the caller with different wires; every schema of a path needs the same ones (its authority may differ)`);
         }
         const authority = schema.use.find((mw): mw is GGAuthority => mw instanceof GGAuthority);
         for (const tool of schema.tools) {
@@ -112,17 +115,16 @@ class McpEndpoint {
     }
 
     private post = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
-        const wires = this.callerWires?.wires ?? [];
         let body: string;
         try {
             if (!this.http.allowsOrigin(req)) throw new FORBIDDEN({displayMessage: "Origin not allowed"});
-            await applyRequestMiddleware(req, queryOf(req), wires);
+            await applyRequestMiddleware(req, queryOf(req), this.wires);
             body = (await readBody(req, DEFAULT_MAX_BODY_BYTES)).toString("utf8");
         } catch (error: unknown) {
-            refuse(res, error);
+            refuse(res, error, this.wires);
             return;
         }
-        applyResponseMiddleware(res, wires);
+        applyResponseMiddleware(res, this.wires);
 
         let id: RequestId | null = null;
         try {
@@ -173,8 +175,8 @@ class McpEndpoint {
         };
     }
 
-    private canList(tool: ServedTool): Promise<boolean> {
-        return tool.authority ? tool.authority.canList({api: tool.schema.name, method: tool.tool.method}, tool.requirements) : Promise.resolve(true);
+    private async canList(tool: ServedTool): Promise<boolean> {
+        return !tool.authority || tool.authority.canList({api: tool.schema.name, method: tool.tool.method}, tool.requirements);
     }
 
     private async call(req: http.IncomingMessage, res: http.ServerResponse, id: RequestId, params: JsonObject): Promise<void> {
@@ -185,34 +187,33 @@ class McpEndpoint {
         const tool = this.tools.get(name);
         if (!tool || !await this.canList(tool)) throw new RpcFailure(INVALID_PARAMS, `Unknown tool: ${name}`);
 
-        let streaming = false;
-        let done = false;
         const send = (message: JsonObject) => {
-            if (!streaming) {
-                streaming = true;
+            if (!res.headersSent) {
                 res.writeHead(200, {"content-type": "text/event-stream", "cache-control": "no-cache", "x-accel-buffering": "no"});
             }
             res.write(`data: ${JSON.stringify(message)}\n\n`);
         };
-        const signalOf = abortedOnClose(res);
-        GGCall.SIGNAL.set(signalOf);
-        const signal = signalOf();
+        GGCall.SIGNAL.set(abortedOnClose(res));
         const progressToken = (params._meta as JsonObject | undefined)?.progressToken;
         if (typeof progressToken === "string" || typeof progressToken === "number") {
             GGCall.PROGRESS.set((progress, total) => {
-                if (done || signal.aborted) return;
+                if (res.writableEnded || res.closed) return;
                 send({jsonrpc: "2.0", method: "notifications/progress", params: {progressToken, progress, total}});
             });
         }
 
         const result = await tool.run(tool.tool.def.input ? args : undefined);
-        done = true;
-        if (signal.aborted) return;
+        if (res.closed) return;
         const response = {jsonrpc: "2.0", id, result: result.success === true ? success(tool.tool.def, result) : failure(tool.tool.def, result)};
-        if (!streaming) return sendJson(res, 200, response);
+        if (!res.headersSent) return sendJson(res, 200, response);
         send(response);
         res.end();
     }
+}
+
+/** The non-GGAuthority members of `use`, then the GGHttp's middleware. */
+function callerWires(schema: GGMcpSchema<any>, middlewares: readonly GGTransportMiddleware[]): readonly GGTransportMiddleware[] {
+    return [...schema.use.filter(mw => !(mw instanceof GGAuthority)), ...middlewares];
 }
 
 /** As tools/list sends it, JSON leaving out what is undefined. */
@@ -259,17 +260,21 @@ function failure(def: GGContractMethod, error: ERROR<string, unknown>): JsonObje
         shown = ERROR.fromUnknown(invalid);
         GGLog.error("MCP", shown);
     }
-    const body = {error: shown.type, message: shown.context?.displayMessage ?? shown.type, data};
-    return {resultType: "complete", isError: true, content: [{type: "text", text: JSON.stringify(body)}]};
+    return {resultType: "complete", isError: true, content: [{type: "text", text: JSON.stringify({...shownError(shown), data})}]};
 }
 
 /** Refused before the JSON-RPC message (origin, a wire, the body's size): its status, `{error, message}`, and on a 401 the wire's challenge. */
-function refuse(res: http.ServerResponse, error: unknown): void {
+function refuse(res: http.ServerResponse, error: unknown, wires: readonly GGTransportMiddleware[]): void {
     const refused = ERROR.fromUnknown(error);
+    applyResponseMiddleware(res, wires);
     if (refused instanceof SERVER_ERROR) GGLog.error("MCP", refused);
     const challenge = wireChallengeOf(refused);
     res.writeHead(refused.statusCode, {"content-type": "application/json", ...challenge ? {"www-authenticate": challenge} : {}});
-    res.end(JSON.stringify({error: refused.type, message: refused.context?.displayMessage ?? refused.type}));
+    res.end(JSON.stringify(shownError(refused)));
+}
+
+function shownError(error: ERROR<string, unknown>): JsonObject {
+    return {error: error.type, message: error.context?.displayMessage ?? error.type};
 }
 
 type RpcMessage = JsonObject & {method: string, params?: JsonObject}
