@@ -1,5 +1,5 @@
 import type http from "http";
-import {ERROR, FORBIDDEN, GGContractExecutor, GGContractImplementation, GGContractMethod, GGPermissionChecker, type GGRequirement, OK, SERVER_ERROR} from "@grest-ts/schema";
+import {ERROR, FORBIDDEN, GGContractExecutor, GGContractImplementation, GGContractMethod, OK, SERVER_ERROR} from "@grest-ts/schema";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GGLocator} from "@grest-ts/locator";
 import {abortedOnClose, applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, DEFAULT_MAX_BODY_BYTES, GGAuthority, GGCall, GGContractMethodCall, GGHttpServer, readBody, wireChallengeOf} from "@grest-ts/http";
@@ -29,8 +29,6 @@ interface ServedTool {
     schema: GGMcpSchema<any>
     tool: GGMcpTool
     listed: JsonObject
-    authority: GGAuthority | undefined
-    requirements: readonly GGRequirement[]
     run: GGContractMethodCall
 }
 
@@ -101,7 +99,6 @@ class McpEndpoint {
         if (wires.length !== this.wires.length || wires.some((mw, i) => mw !== this.wires[i])) {
             throw new Error(`MCP /${schema.path}: ${schema.name} and ${this.wiresOf} identify the caller with different wires; every schema of a path needs the same ones (its authority may differ)`);
         }
-        const authority = schema.use.find((mw): mw is GGAuthority => mw instanceof GGAuthority);
         for (const tool of schema.tools) {
             const taken = this.tools.get(tool.name);
             if (taken) throw new Error(`MCP /${schema.path}: tool ${tool.name} is both ${schema.name}.${tool.method} and ${taken.schema.name}.${taken.tool.method}`);
@@ -109,8 +106,6 @@ class McpEndpoint {
                 schema,
                 tool,
                 listed: listedTool(tool),
-                authority,
-                requirements: GGPermissionChecker.requirementsOf(tool.def.permission),
                 run: contractMethodCall({api: schema.name, method: tool.method, contract: tool.def, implementation, use: schema.use}),
             });
         }
@@ -140,7 +135,7 @@ class McpEndpoint {
             checkHeaders(req, message);
             const params = message.params ?? {};
             if (message.method === "server/discover") return sendJson(res, 200, {jsonrpc: "2.0", id, result: this.discover()});
-            if (message.method === "tools/list") return sendJson(res, 200, {jsonrpc: "2.0", id, result: await this.list(params)});
+            if (message.method === "tools/list") return sendJson(res, 200, {jsonrpc: "2.0", id, result: this.list(params)});
             if (message.method === "tools/call") return await this.call(req, res, id, params);
             throw new RpcFailure(METHOD_NOT_FOUND, `Method not found: ${message.method}`);
         } catch (error: unknown) {
@@ -162,12 +157,10 @@ class McpEndpoint {
         };
     }
 
-    private async list(params: JsonObject): Promise<JsonObject> {
+    private list(params: JsonObject): JsonObject {
         const cursor = params.cursor;
         const start = cursor === undefined ? 0 : typeof cursor === "string" && /^\d+$/.test(cursor) ? Number(cursor) : -1;
-        const served = [...this.tools.values()];
-        const shown = await Promise.all(served.map(tool => this.canList(tool)));
-        const visible = served.filter((_tool, i) => shown[i]);
+        const visible = [...this.tools.values()];
         if (start < 0 || start > visible.length) throw new RpcFailure(INVALID_PARAMS, "Invalid cursor");
         const end = start + PAGE_SIZE;
         return {
@@ -175,12 +168,8 @@ class McpEndpoint {
             tools: visible.slice(start, end).map(tool => tool.listed),
             nextCursor: end < visible.length ? String(end) : undefined,
             ttlMs: LIST_TTL_MS,
-            cacheScope: served.some(tool => tool.authority) ? "private" : "public",
+            cacheScope: "public",
         };
-    }
-
-    private async canList(tool: ServedTool): Promise<boolean> {
-        return !tool.authority || tool.authority.canList({api: tool.schema.name, method: tool.tool.method}, tool.requirements);
     }
 
     private async call(req: http.IncomingMessage, res: http.ServerResponse, id: RequestId, params: JsonObject): Promise<void> {
@@ -189,7 +178,7 @@ class McpEndpoint {
         if (typeof name !== "string") throw new RpcFailure(INVALID_PARAMS, "params.name must be a tool name");
         if (typeof args !== "object" || args === null || Array.isArray(args)) throw new RpcFailure(INVALID_PARAMS, "params.arguments must be an object");
         const tool = this.tools.get(name);
-        if (!tool || !await this.canList(tool)) throw new RpcFailure(INVALID_PARAMS, `Unknown tool: ${name}`);
+        if (!tool) throw new RpcFailure(INVALID_PARAMS, `Unknown tool: ${name}`);
 
         const send = (message: JsonObject) => {
             if (!res.headersSent) {
@@ -297,7 +286,7 @@ function refuse(res: http.ServerResponse, error: unknown, wires: readonly GGTran
     res.end(JSON.stringify(shownError(refused)));
 }
 
-/** A throw past the protocol (an authority's canList): logged, answered as JSON-RPC's internal error. */
+/** A throw past the protocol: logged, answered as JSON-RPC's internal error. */
 function internalError(error: unknown): RpcFailure {
     GGLog.error("MCP", ERROR.fromUnknown(error));
     return new RpcFailure(INTERNAL_ERROR, "Internal error");

@@ -15,9 +15,6 @@ export interface GGAuthorityHandler {
     /** Once per contract call, in its request context, before its handler runs: throw one of a requirement's `errors` to
      *  refuse, return to allow. `requirements` may be empty; `input` is already validated. */
     authorize(call: GGAuthorityCall, requirements: readonly GGRequirement[], input: unknown): Promise<void>
-    /** Whether a listing (MCP's tools/list) shows the method to this caller: false only when every call would be
-     *  refused, as a requirement on an input field can't be decided without the input. Without it, all are listed. */
-    canList?(call: GGAuthorityCall, requirements: readonly GGRequirement[]): Promise<boolean>
 }
 
 const HANDLER_KEYS = new WeakMap<GGAuthority, GGLocatorKey<GGAuthorityHandler>>()
@@ -60,9 +57,6 @@ declare module "./GGAuthority" {
         /** @internal server pipeline hook. */
         authorize(call: GGAuthorityCall, requirements: readonly GGRequirement[], input: unknown): Promise<void>
 
-        /** @internal listing hook: the handler's canList, true without one. */
-        canList(call: GGAuthorityCall, requirements: readonly GGRequirement[]): Promise<boolean>
-
         /** @internal startup validation — true once .create() has run on the current runtime scope. */
         hasHandler(): boolean
     }
@@ -80,11 +74,6 @@ GGAuthority.prototype.authorize = async function (call, requirements, input) {
     if (!handler && !requirements.length) return
     if (!handler) throw new Error(`Authority "${this.name}" is used but not implemented - call ${this.name}.define(...).create(deps) in compose().`)
     await handler.authorize(call, requirements, input)
-}
-
-GGAuthority.prototype.canList = async function (call, requirements) {
-    const handler = handlerKeyFor(this).tryGet()
-    return handler?.canList ? handler.canList(call, requirements) : true
 }
 
 GGAuthority.prototype.hasHandler = function () {

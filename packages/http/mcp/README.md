@@ -15,7 +15,7 @@ every MCP call runs the same wires, input validation and `GGAuthority` as its HT
 - **Every method decided**: `tools` names each method of the contract, with options or `false`. A method added or removed
   without updating it fails to compile.
 - **Schemas on one path are one endpoint**: each module mounts its own, the server merges them.
-- **The authority lists too**: an optional `canList` keeps a tool every call would refuse out of a caller's list.
+- **One list for every caller**: `tools/list` shows every tool; the authority decides each call.
 
 ## Installation
 
@@ -99,7 +99,7 @@ An unknown method is 404 with `-32601`. A body over 1 MB is 413.
 2. **The caller wires** run on the request. A refused wire answers its error's status and `{"error", "message"}` (its
    display message). On a 401, the wire handler's `challenge` is the `WWW-Authenticate` header (see below).
 3. **`tools/list`** lists the tools in mount order, 100 per page (`nextCursor`), with `ttlMs` (5 minutes) and
-   `cacheScope: "private"` when any tool of the path has an authority, else `"public"`. `listChanged` is `false`.
+   `cacheScope: "public"`: every caller gets the same list. `listChanged` is `false`.
 4. **`tools/call`** runs `contractMethodCall`: the wires' scopes, the contract's input schema, the authority, the
    implementation.
     - Success: `structuredContent` is the success value, and the text content its JSON. A method with no success
@@ -107,20 +107,7 @@ An unknown method is 404 with `-32601`. A body over 1 MB is 413.
     - A contract error, a validation failure or the authority's refusal: an `isError` result whose text is
       `{"error": "<type>", "message": "<displayMessage or type>", "data"?: …}`, never its debug context. A success
       the contract doesn't allow is a logged `SERVER_ERROR`.
-    - An unknown tool, or one the caller's `canList` hides: JSON-RPC `-32602`.
-
-## Listing per caller: `canList`
-
-`tools/list` asks each schema's authority whether to show a tool. "May ever allow": a requirement on an input field
-can't be decided without the input, so answer false only when every call would be refused. Without `canList`, every
-tool is listed and each call is decided.
-
-```typescript
-APP_AUTHORITY.define((policy: Policy) => ({
-    authorize: async (call, requirements, input) => policy.assert(Caller.assert(), requirements, input),
-    canList: async (call, requirements) => policy.mayEverAllow(Caller.assert(), requirements),
-}))
-```
+    - An unknown tool: JSON-RPC `-32602`.
 
 ## Cancellation and progress: `GGCall`
 

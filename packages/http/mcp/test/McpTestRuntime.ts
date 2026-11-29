@@ -143,7 +143,6 @@ export const ClockMcp = new GGMcpSchema({...CLOCK_MCP, path: "mcp", tools: {now:
 
 const USERS: Record<string, {id: string, name: string}> = {
     alice: {id: "u-alice", name: "alice"},
-    bob: {id: "u-bob", name: "bob"},
     carol: {id: "u-carol", name: "carol"},
 }
 
@@ -156,7 +155,7 @@ export const USER_WIRE_HANDLER = USER_WIRE.define(() => ({
     challenge: sent => `Bearer realm="notes"${sent ? `, error="invalid_token"` : ""}`,
 }))
 
-/** alice deletes any note, carol only her own (`c…`), bob none: his listing leaves notes_remove out. */
+/** alice deletes any note, carol only her own (`c…`). */
 export const NOTES_AUTHORITY_HANDLER = NOTES_AUTHORITY.define(() => ({
     authorize: async (_call: unknown, requirements: readonly GGRequirement[], input: unknown) => {
         const user = USER.assert().name
@@ -165,7 +164,6 @@ export const NOTES_AUTHORITY_HANDLER = NOTES_AUTHORITY.define(() => ({
             throw new FORBIDDEN({displayMessage: `Not yours: ${id}`})
         }
     },
-    canList: async (_call: unknown, requirements: readonly GGRequirement[]) => !requirements.length || USER.assert().name !== "bob",
 }))
 
 export class NotesService {

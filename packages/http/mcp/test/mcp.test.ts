@@ -42,7 +42,6 @@ async function rpc(method: string, options?: Rpc): Promise<{result?: any, error?
     return await json(await post(method, options))
 }
 
-const listed = async (user: string) => (await rpc("tools/list", {user})).result.tools.map((t: {name: string}) => t.name)
 const call = (name: string, args: Record<string, unknown> = {}, user?: string) => rpc("tools/call", {user, params: {name, arguments: args}})
 const errorOf = async (name: string, args?: Record<string, unknown>, user?: string) => {
     const {result} = await call(name, args, user)
@@ -67,7 +66,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
     test("both modules of /mcp are one list, in mount order; a method set to false is no tool", async () => {
         const {result} = await rpc("tools/list")
         expect(result.tools.map((t: {name: string}) => t.name)).toEqual(["notes_list", "notes_get", "notes_create", "notes_remove", "clock_now", "clock_broken", "clock_count", "clock_wait"])
-        expect(result).toMatchObject({resultType: "complete", ttlMs: expect.any(Number), cacheScope: "private"})
+        expect(result).toMatchObject({resultType: "complete", ttlMs: expect.any(Number), cacheScope: "public"})
         expect(result.nextCursor).toBeUndefined()
         expect((await call("notes_reset")).error).toMatchObject({code: -32602, message: "Unknown tool: notes_reset"})
     })
@@ -96,12 +95,6 @@ describe("MCP 2026-07-28 over HTTP", () => {
         expect(JSON.stringify(await json(viaHttp))).toContain("from mcp")
         expect((await call("clock_now")).result.structuredContent).toBe("12:00")
         expect((await call("notes_remove", {id: "n2"})).result.content).toEqual([{type: "text", text: "OK"}])
-    })
-
-    test("canList hides a tool from the caller's list, and a call to it is an unknown tool", async () => {
-        expect(await listed("bob")).not.toContain("notes_remove")
-        expect(await listed("carol")).toContain("notes_remove")
-        expect((await call("notes_remove", {id: "n1"}, "bob")).error).toEqual({code: -32602, message: "Unknown tool: notes_remove"})
     })
 
     test("errors: contract errors, the authority's refusal and validation are isError results", async () => {
