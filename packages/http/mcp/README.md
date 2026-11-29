@@ -14,7 +14,7 @@ route would.
 - **Tool names by construction** — `<namespace>_<snake_case(method)>`: `listFiles` of `sites` is `sites_list_files`.
 - **One pipeline** — the schema's `use` (wires, a `GGAuthority`) decides every call, through the HTTP server's own call path.
 - **Schemas from the contract** — `inputSchema`/`outputSchema` are JSON Schema from the input and success schemas, `.docs()` included.
-- **Hooks** — annotations, per-caller visibility, fields filled from context, text format, extra tools, a wrapper per call.
+- **Hooks** — annotations, per-caller visibility, fields filled or defaulted from context, text format, extra tools, a wrapper per call.
 
 ## Installation
 
@@ -90,7 +90,7 @@ The server is stateless: `POST /<path>` carries one MCP message; `GET`/`DELETE` 
 
 1. The schema's `use` and the `GGHttp`'s middlewares run on the HTTP request. A refused wire is the HTTP status of its
    error (a missing credential: 401, with `wwwAuthenticate(req)` as its `WWW-Authenticate` header when given).
-2. `tools/call` runs in a context of its own: filled fields, then the wires' scopes for `permission`, the contract's input
+2. `tools/call` runs in a context of its own: filled and defaulted fields, then the wires' scopes for `permission`, the contract's input
    schema, the `GGAuthority` for its requirements, and the implementation, all as its HTTP route runs them.
 3. Success: `structuredContent` is the success value and the text content its JSON. MCP's structured content is an
    object, so a success that isn't one (an array, a string, a nullable object) is `{result: value}`, and so is its
@@ -117,6 +117,10 @@ All optional, in `.mcp(schema, options)`. A hook's `ctx` is the MCP request (`re
     // Input fields from the caller's context: left out of inputSchema, and a call that sends one is a VALIDATION_ERROR.
     // A record applies to every tool whose input has the field; a function picks per tool.
     fill: {orgUserId: () => OrgContext.get().orgUserId},
+
+    // Like fill, but the caller may set it: listed as optional (its description says it defaults), and only a call
+    // that leaves it out gets the context's value. A field can't be both filled and defaulted (throws at mount).
+    defaults: {workspaceId: () => AgentContext.get().workspaceId},
 
     // The text content of a success (structuredContent stays the value).
     format: (tool, output) => tool.name === "sites_list" ? (output as {result: Site[]}).result.map(s => s.name).join("\n") : JSON.stringify(output),

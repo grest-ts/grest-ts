@@ -27,3 +27,20 @@ export class NoAuthorityRuntime extends GGRuntime {
 }
 
 NoAuthorityRuntime.cli(import.meta.url).then()
+
+/** Fills and defaults the same field of NotesApi.create. */
+export class FillAndDefaultRuntime extends GGRuntime {
+    public static readonly NAME = "mcp-fill-and-default"
+
+    protected compose(): void {
+        new GGHttp(new GGHttpServer())
+            .http(NotesApi, new NotesService())
+            .mcp(NotesMcp, {
+                implementations: {clock: {now: async () => "12:00", broken: async () => ({at: "12:00"})}},
+                fill: {ownerId: () => "u-x"},
+                defaults: tool => tool.method === "create" ? {ownerId: () => "u-x"} : undefined,
+            })
+    }
+}
+
+FillAndDefaultRuntime.cli(import.meta.url).then()

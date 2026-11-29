@@ -67,6 +67,14 @@ export const NotesApiContract = new GGContractClass("NotesApi", {
         description: "Writes a note as the caller.",
         tags: ["mcp"],
     },
+    byOwner: {
+        input: IsObject({owner: IsString.docs({description: "Whose notes"})}),
+        success: IsArray(IsNote),
+        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        permission: GG_NO_PERMISSIONS,
+        description: "The notes of one owner.",
+        tags: ["mcp"],
+    },
     remove: {
         input: IsObject({id: IsString}),
         errors: [VALIDATION_ERROR, SERVER_ERROR],
@@ -95,6 +103,7 @@ export const NotesApi = new GGHttpSchema({
         list: GGRpc.GET("list"),
         get: GGRpc.GET("get"),
         create: GGRpc.POST("create"),
+        byOwner: GGRpc.GET("by-owner"),
         remove: GGRpc.POST("remove"),
         stats: GGRpc.GET("stats"),
         reset: GGRpc.POST("reset"),
@@ -164,6 +173,7 @@ export class NotesService {
         this.notes.push(note)
         return note
     }
+    public byOwner = async ({owner}: {owner: string}): Promise<Note[]> => this.notes.filter(n => n.ownerId === owner)
     public remove = async ({id}: {id: string}): Promise<void> => {
         this.notes = this.notes.filter(n => n.id !== id)
     }
@@ -189,6 +199,7 @@ export class McpTestRuntime extends GGRuntime {
                 version: "1.2.3",
                 implementations: {clock: {now: async () => "12:00", broken: async () => ({} as {at: string})}},
                 fill: {ownerId: () => USER.assert().id},
+                defaults: {owner: () => USER.assert().id},
                 visible: tool => tool.name !== "notes_stats" || USER.assert().name === "alice",
                 annotate: tool => tool.method === "remove" ? {destructiveHint: true} : {readOnlyHint: true},
                 format: (tool, output) => tool.name === "clock_now" ? `It is ${String(output)}` : JSON.stringify(output),

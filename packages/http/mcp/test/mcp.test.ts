@@ -4,7 +4,7 @@ import {Client} from "@modelcontextprotocol/sdk/client/index.js"
 import {StreamableHTTPClientTransport} from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import {afterEach} from "vitest"
 import {GGMcpSchema} from "../src/index-node"
-import {MissingImplementationRuntime, NoAuthorityRuntime} from "./MissingImplementationRuntime"
+import {FillAndDefaultRuntime, MissingImplementationRuntime, NoAuthorityRuntime} from "./MissingImplementationRuntime"
 import {CALLS_SEEN, McpTestRuntime, NotesApi, NotesApiContract, NotesMcp} from "./McpTestRuntime"
 
 const mcpUrl = () => `${GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl(NotesApi.name)}/mcp`
@@ -35,7 +35,7 @@ describe("MCP over HTTP", () => {
 
     test("lists the tagged methods of the listed contracts, by namespace and snake case", async () => {
         const {tools} = await (await connect("alice")).listTools()
-        expect(tools.map(t => t.name)).toEqual(["notes_list", "notes_get", "notes_create", "notes_remove", "notes_stats", "clock_now", "clock_broken", "search"])
+        expect(tools.map(t => t.name)).toEqual(["notes_list", "notes_get", "notes_create", "notes_by_owner", "notes_remove", "notes_stats", "clock_now", "clock_broken", "search"])
     })
 
     test("a tool's schemas come from its contract, docs included", async () => {
@@ -124,6 +124,20 @@ describe("MCP over HTTP", () => {
         expect(JSON.parse(text(forged) ?? "")).toMatchObject({error: "VALIDATION_ERROR", data: [{path: "ownerId"}]})
     })
 
+    test("defaults: optional in the schema, the caller's value kept, context fills a left-out one", async () => {
+        const bob = await connect("bob")
+        const {tools} = await bob.listTools()
+        expect(tools.find(t => t.name === "notes_by_owner")?.inputSchema).toEqual({
+            type: "object",
+            properties: {owner: {type: "string", description: "Whose notes. Defaults from the caller's context when left out."}},
+            additionalProperties: false,
+        })
+        const own = await bob.callTool({name: "notes_by_owner", arguments: {}})
+        expect((own.structuredContent as {result: {ownerId: string}[]}).result.every(n => n.ownerId === "u-bob")).toBe(true)
+        const alices = await bob.callTool({name: "notes_by_owner", arguments: {owner: "u-alice"}})
+        expect(alices.structuredContent).toMatchObject({result: [{id: "n1", ownerId: "u-alice"}]})
+    })
+
     test("visible: a hidden tool is neither listed nor callable", async () => {
         const bob = await connect("bob")
         expect((await bob.listTools()).tools.map(t => t.name)).not.toContain("notes_stats")
@@ -138,7 +152,7 @@ describe("MCP over HTTP", () => {
 
     test("an extra tool sees the caller's tools", async () => {
         const bob = await connect("bob")
-        expect(text(await bob.callTool({name: "search", arguments: {query: "notes_"}}))).toBe("notes_list,notes_get,notes_create,notes_remove")
+        expect(text(await bob.callTool({name: "search", arguments: {query: "notes_"}}))).toBe("notes_list,notes_get,notes_create,notes_by_owner,notes_remove")
     })
 })
 
@@ -200,5 +214,15 @@ describe("mounting", () => {
             caught = e
         }
         expect((caught as Error)?.message ?? String(caught)).toMatch(/bare\/notes: remove declare requirements/)
+    })
+
+    test("a field both filled and defaulted throws at mount", async () => {
+        let caught: unknown
+        try {
+            await GGTest.startInline(FillAndDefaultRuntime)
+        } catch (e) {
+            caught = e
+        }
+        expect((caught as Error)?.message ?? String(caught)).toMatch(/NotesApi\.create both fills and defaults ownerId/)
     })
 })

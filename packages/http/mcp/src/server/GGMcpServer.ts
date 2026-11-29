@@ -58,6 +58,9 @@ export interface GGMcpOptions {
     /** Fields every tool whose input has them takes from context, or the fields of each tool. A filled field isn't in
      *  the listed inputSchema, and a call that sends it is a VALIDATION_ERROR. */
     fill?: GGMcpFill | ((tool: GGMcpTool) => GGMcpFill | undefined)
+    /** Like `fill`, but the caller may still send the field: it stays in inputSchema as optional, and only a field left
+     *  out takes its value from context. A field can't be both filled and defaulted. */
+    defaults?: GGMcpFill | ((tool: GGMcpTool) => GGMcpFill | undefined)
     /** The success's text content; default its JSON. `structuredContent` is the success either way. */
     format?(tool: GGMcpTool, output: unknown): string
     extraTools?: readonly GGMcpExtraTool[]
@@ -71,6 +74,7 @@ interface ServedTool {
     tool: GGMcpTool
     listed: Tool
     fill: GGMcpFill
+    defaults: GGMcpFill
     /** The success isn't an object, so it is `{result}`. */
     wrapped: boolean
     run: GGContractMethodCall
@@ -132,20 +136,27 @@ function serve(schema: GGMcpSchema, tool: GGMcpTool, options: GGMcpOptions, http
     }
     const inputSchema = toJsonSchema(tool.def.input) ?? {type: "object" as const, properties: {}};
     const fields = Object.keys(inputSchema.properties ?? {});
-    const fill = typeof options.fill === "function"
-        ? options.fill(tool) ?? {}
-        : Object.fromEntries(Object.entries(options.fill ?? {}).filter(([field]) => fields.includes(field)));
+    const fill = fromContext(options.fill, tool, fields, `${where} fills`);
+    const defaults = fromContext(options.defaults, tool, fields, `${where} defaults`);
     for (const field of Object.keys(fill)) {
-        if (!fields.includes(field)) throw new Error(`${where} fills ${field}, which its input doesn't have`);
+        if (field in defaults) throw new Error(`${where} both fills and defaults ${field}`);
         delete inputSchema.properties?.[field];
     }
-    if (inputSchema.required) inputSchema.required = inputSchema.required.filter(field => !(field in fill));
+    for (const field of Object.keys(defaults)) {
+        const property = inputSchema.properties?.[field] as {description?: string};
+        const defaulted = "Defaults from the caller's context when left out.";
+        property.description = property.description ? `${property.description.replace(/\.?$/, ".")} ${defaulted}` : defaulted;
+    }
+    const required = inputSchema.required?.filter(field => !(field in fill) && !(field in defaults));
+    if (required?.length) inputSchema.required = required;
+    else delete inputSchema.required;
     const wrapped = tool.def.success !== undefined && isWrapped(tool.def.success);
     const outputSchema = outputSchemaOf(tool.def, wrapped);
     const annotations = options.annotate?.(tool);
     return {
         tool,
         fill,
+        defaults,
         wrapped,
         listed: {
             name: tool.name,
@@ -162,6 +173,16 @@ function serve(schema: GGMcpSchema, tool: GGMcpTool, options: GGMcpOptions, http
             use: schema.use,
         }),
     };
+}
+
+/** A record names fields any tool may have; a function's fields must be in this tool's input. */
+function fromContext(option: GGMcpOptions["fill"], tool: GGMcpTool, fields: readonly string[], at: string): GGMcpFill {
+    if (typeof option !== "function") return Object.fromEntries(Object.entries(option ?? {}).filter(([field]) => fields.includes(field)));
+    const picked = option(tool) ?? {};
+    for (const field of Object.keys(picked)) {
+        if (!fields.includes(field)) throw new Error(`${at} ${field}, which its input doesn't have`);
+    }
+    return picked;
 }
 
 function implementationOf(http: GGHttpServer, tool: GGMcpTool): object | undefined {
@@ -249,6 +270,7 @@ async function filled(tool: ServedTool, args: Record<string, unknown>, ctx: GGMc
     }
     const input = {...args};
     for (const [field, value] of Object.entries(tool.fill)) input[field] = await value(ctx);
+    for (const [field, value] of Object.entries(tool.defaults)) if (input[field] === undefined) input[field] = await value(ctx);
     return input;
 }
 
