@@ -12,6 +12,7 @@ import {GG_COOKIE_WRITES} from "../schema/GGCookie";
 import {GGHttpServer} from "./GGHttpServer";
 import {GGLog} from "@grest-ts/logger";
 import {contractMethodCall} from "./contractMethodCall";
+import {abortedOnClose, GGCall} from "./GGCall";
 
 export interface GGHttpRegisterConfig {
     http: GGHttpServer;
@@ -93,6 +94,7 @@ function setupRoutes<TContract extends GGContractApiDefinition>(
         const cookieWriteNames = new Set((codec.updatesCookies ?? []).map(k => k.name))
         server._registerRoute(codec.method, pathPrefix + codec.path, async (req: http.IncomingMessage, res: http.ServerResponse): Promise<string> => {
             GG_COOKIE_WRITES.set(cookieWriteNames);
+            GGCall.SIGNAL.set(abortedOnClose(res));
             let rpcResult: ERROR<string, unknown> | OK<unknown>
             try {
                 rpcResult = await call(await requestParser.readRequest(req))

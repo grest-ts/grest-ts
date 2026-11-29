@@ -1,4 +1,4 @@
-import {GGAuthority, GGHeader, GGHttp, GGHttpSchema, GGHttpServer, GGRpc} from "@grest-ts/http"
+import {GGAuthority, GGCall, GGHeader, GGHttp, GGHttpSchema, GGHttpServer, GGRpc} from "@grest-ts/http"
 import {GGContextKey} from "@grest-ts/context"
 import {GGRuntime} from "@grest-ts/runtime"
 import {
@@ -8,9 +8,9 @@ import {
     GGContractClass,
     type GGRequirement,
     IsArray,
+    IsNumber,
     IsObject,
     IsString,
-    IsNumber,
     NOT_AUTHORIZED,
     NOT_FOUND,
     requirementField,
@@ -19,14 +19,8 @@ import {
 } from "@grest-ts/schema"
 import {GGMcpSchema} from "../src/index-node"
 
-declare module "@grest-ts/schema" {
-    interface GGMethodTags {
-        mcp: true
-        "mcp-admin": true
-    }
-}
-
 export const USER_WIRE = new GGHeader("authorization", {scheme: "bearer"})
+export const OTHER_WIRE = new GGHeader("x-other", {key: "mcpTestOther"})
 export const USER = new GGContextKey("mcpTestUser", IsObject({id: IsString, name: IsString}))
 export const NOTES_AUTHORITY = new GGAuthority("notes")
 
@@ -38,7 +32,6 @@ export const TOO_LONG = ERROR.badRequest("TOO_LONG", IsObject({max: IsNumber}))
 
 export const IsNote = IsObject({
     id: IsString,
-    ownerId: IsString,
     text: IsString,
 })
 export type Note = typeof IsNote.infer
@@ -49,7 +42,6 @@ export const NotesApiContract = new GGContractClass("NotesApi", {
         errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "Every note.",
-        tags: ["mcp"],
     },
     get: {
         input: IsObject({id: IsString.docs({description: "The note's id"})}),
@@ -57,37 +49,18 @@ export const NotesApiContract = new GGContractClass("NotesApi", {
         errors: [NOT_FOUND, VALIDATION_ERROR, SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "One note.",
-        tags: ["mcp"],
     },
     create: {
-        input: IsObject({ownerId: IsString, text: IsString.nonEmpty.docs({description: "What the note says"})}),
+        input: IsObject({text: IsString.nonEmpty}),
         success: IsNote,
         errors: [TOO_LONG, VALIDATION_ERROR, SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
-        description: "Writes a note as the caller.",
-        tags: ["mcp"],
-    },
-    byOwner: {
-        input: IsObject({owner: IsString.docs({description: "Whose notes"})}),
-        success: IsArray(IsNote),
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
-        permission: GG_NO_PERMISSIONS,
-        description: "The notes of one owner.",
-        tags: ["mcp"],
     },
     remove: {
         input: IsObject({id: IsString}),
         errors: [VALIDATION_ERROR, SERVER_ERROR],
         permission: may("notes:Delete"),
         description: "Deletes a note.",
-        tags: ["mcp"],
-    },
-    stats: {
-        success: IsNumber,
-        errors: [SERVER_ERROR],
-        permission: GG_NO_PERMISSIONS,
-        description: "How many notes there are.",
-        tags: ["mcp-admin"],
     },
     reset: {
         errors: [SERVER_ERROR],
@@ -103,45 +76,75 @@ export const NotesApi = new GGHttpSchema({
         list: GGRpc.GET("list"),
         get: GGRpc.GET("get"),
         create: GGRpc.POST("create"),
-        byOwner: GGRpc.GET("by-owner"),
         remove: GGRpc.POST("remove"),
-        stats: GGRpc.GET("stats"),
         reset: GGRpc.POST("reset"),
     },
 })
 
-/** Mounted on no HTTP schema: its implementation is passed to .mcp(). */
+const NOTES_MCP = {
+    contract: NotesApiContract,
+    path: "mcp",
+    namespace: "notes",
+    tools: {
+        list: {readOnly: true},
+        get: {readOnly: true, title: "Read a note"},
+        create: {description: "Writes a note, at most 20 characters."},
+        remove: {destructive: true, idempotent: true, openWorld: false},
+        reset: false,
+    },
+} as const
+
+export const NotesMcp = new GGMcpSchema({...NOTES_MCP, use: [USER_WIRE, NOTES_AUTHORITY]})
+
+/** A second module on the same path: its own contract, no authority. */
 export const ClockApiContract = new GGContractClass("ClockApi", {
     now: {
         success: IsString,
         errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "The server's clock.",
-        tags: ["mcp"],
     },
     broken: {
         success: IsObject({at: IsString}),
         errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "Answers what its contract doesn't allow.",
-        tags: ["mcp"],
+    },
+    count: {
+        input: IsObject({to: IsNumber}),
+        success: IsNumber,
+        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        permission: GG_NO_PERMISSIONS,
+        description: "Counts to `to`, reporting progress.",
+    },
+    wait: {
+        success: IsString,
+        errors: [SERVER_ERROR],
+        permission: GG_NO_PERMISSIONS,
+        description: "Waits until the caller goes away.",
     },
 })
 
-export const NotesMcp = new GGMcpSchema({
-    name: "notes",
-    path: "mcp",
-    use: [USER_WIRE, NOTES_AUTHORITY],
-    tags: ["mcp", "mcp-admin"],
-    contracts: {notes: NotesApiContract, clock: ClockApiContract},
+export const ClockApi = new GGHttpSchema({
+    contract: ClockApiContract,
+    pathPrefix: "api/clock",
+    use: [USER_WIRE],
+    routes: {
+        now: GGRpc.GET("now"),
+        broken: GGRpc.GET("broken"),
+        count: GGRpc.GET("count"),
+        wait: GGRpc.GET("wait"),
+    },
 })
 
-/** The same tools at `mcp-lean` and every path under it, listed without outputSchema. */
-export const NotesLeanMcp = new GGMcpSchema({...NotesMcp, name: "notes-lean", path: "mcp-lean", subPaths: true})
+const CLOCK_MCP = {contract: ClockApiContract, namespace: "clock", use: [USER_WIRE]}
+
+export const ClockMcp = new GGMcpSchema({...CLOCK_MCP, path: "mcp", tools: {now: {}, broken: {}, count: {}, wait: {}}})
 
 const USERS: Record<string, {id: string, name: string}> = {
     alice: {id: "u-alice", name: "alice"},
     bob: {id: "u-bob", name: "bob"},
+    carol: {id: "u-carol", name: "carol"},
 }
 
 export const USER_WIRE_HANDLER = USER_WIRE.define(() => ({
@@ -150,19 +153,23 @@ export const USER_WIRE_HANDLER = USER_WIRE.define(() => ({
         if (!user) throw new NOT_AUTHORIZED({displayMessage: "Sign in first."})
         USER.set(user)
     },
+    challenge: sent => `Bearer realm="notes"${sent ? `, error="invalid_token"` : ""}`,
 }))
 
-/** Only alice deletes. */
+/** alice deletes any note, carol only her own (`c…`), bob none: his listing leaves notes_remove out. */
 export const NOTES_AUTHORITY_HANDLER = NOTES_AUTHORITY.define(() => ({
     authorize: async (_call: unknown, requirements: readonly GGRequirement[], input: unknown) => {
-        if (requirements.length && USER.assert().name !== "alice") {
-            throw new FORBIDDEN({displayMessage: `Not yours: ${String(requirementField(input, "id"))}`})
+        const user = USER.assert().name
+        const id = String(requirementField(input, "id"))
+        if (requirements.length && user !== "alice" && !(user === "carol" && id.startsWith("c"))) {
+            throw new FORBIDDEN({displayMessage: `Not yours: ${id}`})
         }
     },
+    canList: async (_call: unknown, requirements: readonly GGRequirement[]) => !requirements.length || USER.assert().name !== "bob",
 }))
 
 export class NotesService {
-    private notes: Note[] = [{id: "n1", ownerId: "u-alice", text: "hello"}]
+    private notes: Note[] = [{id: "n1", text: "hello"}]
 
     public list = async (): Promise<Note[]> => this.notes
     public get = async ({id}: {id: string}): Promise<Note> => {
@@ -170,87 +177,116 @@ export class NotesService {
         if (!note) throw new NOT_FOUND({displayMessage: `No note ${id}`})
         return note
     }
-    public create = async ({ownerId, text}: {ownerId: string, text: string}): Promise<Note> => {
+    public create = async ({text}: {text: string}): Promise<Note> => {
         if (text.length > 20) throw new TOO_LONG({max: 20})
-        const note = {id: `n${this.notes.length + 1}`, ownerId, text}
+        const note = {id: `n${this.notes.length + 1}`, text}
         this.notes.push(note)
         return note
     }
-    public byOwner = async ({owner}: {owner: string}): Promise<Note[]> => this.notes.filter(n => n.ownerId === owner)
     public remove = async ({id}: {id: string}): Promise<void> => {
         this.notes = this.notes.filter(n => n.id !== id)
     }
-    public stats = async (): Promise<number> => this.notes.length
     public reset = async (): Promise<void> => {
         this.notes = []
     }
 }
 
-/** The calls `onCall` saw, in order. The runtime runs inline in tests, so they read it directly. */
-export const CALLS_SEEN: string[] = []
+/** What `wait` saw, for the test to await: the runtime runs inline in tests. */
+function deferred(): {promise: Promise<void>, resolve: () => void} {
+    let resolve = () => {}
+    const promise = new Promise<void>(r => resolve = r)
+    return {promise, resolve}
+}
+
+export const WAITING = {
+    started: deferred(),
+    stopped: deferred(),
+    reset() {
+        this.started = deferred()
+        this.stopped = deferred()
+    },
+}
+
+export class ClockService {
+    public now = async (): Promise<string> => "12:00"
+    public broken = async (): Promise<{at: string}> => ({} as {at: string})
+    public count = async ({to}: {to: number}): Promise<number> => {
+        for (let i = 1; i <= to; i++) GGCall.progress(i, to)
+        return to
+    }
+    public wait = async (): Promise<string> => {
+        const signal = GGCall.signal
+        WAITING.started.resolve()
+        await new Promise(resolve => signal.addEventListener("abort", resolve))
+        WAITING.stopped.resolve()
+        return "stopped"
+    }
+}
+
+/** McpTestRuntime's server, for a request that skips the test router. */
+export const TEST_SERVER = {port: 0}
 
 export class McpTestRuntime extends GGRuntime {
     public static readonly NAME = "mcp-test"
 
     protected compose(): void {
         const server = new GGHttpServer()
+        server.onStart(() => {
+            TEST_SERVER.port = server.port ?? 0
+        })
         USER_WIRE_HANDLER.create(undefined)
         NOTES_AUTHORITY_HANDLER.create(undefined)
+        const notes = new NotesService()
+        const clock = new ClockService()
         new GGHttp(server)
-            .http(NotesApi, new NotesService())
-            .mcp(NotesMcp, {
-                version: "1.2.3",
-                implementations: {clock: {now: async () => "12:00", broken: async () => ({} as {at: string})}},
-                fill: {ownerId: () => USER.assert().id},
-                defaults: {owner: () => USER.assert().id},
-                visible: tools => tools.filter(tool => tool.name !== "notes_stats" || USER.assert().name === "alice"),
-                // Callable, and found by search, but not listed.
-                listed: tools => tools.filter(tool => tool.name !== "clock_broken"),
-                // notes_get takes `first` for the first note's id.
-                inputSchema: (tool, schema) => tool.name !== "notes_get" ? schema : {
-                    ...schema,
-                    properties: {...schema.properties, id: {type: "string", description: "The note's id, or first"}},
-                },
-                input: (tool, args) => {
-                    if (tool.name !== "notes_get" || typeof args.id !== "string" || !args.id.startsWith("first")) return args
-                    if (args.id !== "first") throw new VALIDATION_ERROR([{path: "id", code: "label", message: "Only first"}])
-                    return {...args, id: "n1"}
-                },
-                annotate: tool => tool.method === "remove" ? {destructiveHint: true} : {readOnlyHint: true},
-                format: (tool, output) => tool.name === "clock_now" ? `It is ${String(output)}` : JSON.stringify(output),
-                onCall: async (tool, _ctx, next) => {
-                    const result = await next()
-                    CALLS_SEEN.push(`${USER.assert().name} ${tool.name} ${result.isError ? "failed" : "ran"}`)
-                    return result
-                },
-                extraTools: [{
-                    tool: {
-                        name: "search",
-                        description: "Finds tools by a word in their name.",
-                        inputSchema: {type: "object", properties: {query: {type: "string"}}, required: ["query"]},
-                    },
-                    call: async (args, _ctx, tools) => {
-                        const hits = (await tools.list()).map(t => t.name).filter(name => name.includes(String(args.query)))
-                        return {content: [{type: "text", text: hits.join(",")}]}
-                    },
-                }, {
-                    tool: {name: "secret_helper", description: "Listed only when asked for.", inputSchema: {type: "object", properties: {}}},
-                    listed: ctx => ctx.request.headers["x-list-helper"] === "yes",
-                    call: async () => ({content: [{type: "text", text: "helped"}]}),
-                }],
-            })
-            .mcp(NotesLeanMcp, {
-                implementations: {clock: {now: async () => "12:00", broken: async () => ({} as {at: string})}},
-                fill: {ownerId: () => USER.assert().id},
-                defaults: {owner: () => USER.assert().id},
-                outputSchema: false,
-                output: (tool, output) => {
-                    if (tool.name !== "notes_get") return output
-                    const {ownerId: _hidden, ...shown} = output as Note
-                    return shown
-                },
-            })
+            .http(NotesApi, notes)
+            .mcp(NotesMcp, notes)
+        new GGHttp(server)
+            .http(ClockApi, clock)
+            .mcp(ClockMcp, clock)
+            .mcp(new GGMcpSchema({...CLOCK_MCP, path: "clock/*", tools: {now: {}, broken: false, count: false, wait: false}}), clock)
     }
 }
 
 McpTestRuntime.cli(import.meta.url).then()
+
+/** Two schemas of one path that both name a tool `clock_now`. */
+export class NameClashRuntime extends GGRuntime {
+    public static readonly NAME = "mcp-name-clash"
+
+    protected compose(): void {
+        USER_WIRE_HANDLER.create(undefined)
+        const other = new GGContractClass("OtherClockApi", {now: ClockApiContract.methods.now})
+        new GGHttp(new GGHttpServer())
+            .mcp(ClockMcp, new ClockService())
+            .mcp(new GGMcpSchema({contract: other, path: "mcp", namespace: "clock", use: [USER_WIRE], tools: {now: {}}}), {now: async () => "13:00"})
+    }
+}
+
+NameClashRuntime.cli(import.meta.url).then()
+
+/** A schema joining /mcp with a wire the first one doesn't have. */
+export class WireMismatchRuntime extends GGRuntime {
+    public static readonly NAME = "mcp-wire-mismatch"
+
+    protected compose(): void {
+        USER_WIRE_HANDLER.create(undefined)
+        new GGHttp(new GGHttpServer())
+            .mcp(ClockMcp, new ClockService())
+            .mcp(new GGMcpSchema({...NOTES_MCP, use: [USER_WIRE, OTHER_WIRE, NOTES_AUTHORITY]}), new NotesService())
+    }
+}
+
+WireMismatchRuntime.cli(import.meta.url).then()
+
+/** notes_remove has a requirement, and this schema has no authority to decide it. */
+export class NoAuthorityRuntime extends GGRuntime {
+    public static readonly NAME = "mcp-no-authority"
+
+    protected compose(): void {
+        USER_WIRE_HANDLER.create(undefined)
+        new GGHttp(new GGHttpServer()).mcp(new GGMcpSchema({...NOTES_MCP, use: [USER_WIRE]}), new NotesService())
+    }
+}
+
+NoAuthorityRuntime.cli(import.meta.url).then()

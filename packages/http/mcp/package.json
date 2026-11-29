@@ -4,7 +4,7 @@
   "version": "0.0.101",
   "type": "module",
   "license": "MIT",
-  "description": "Serve contract methods as MCP tools (Model Context Protocol, Streamable HTTP) on a grest-ts HTTP server",
+  "description": "Serve a contract's methods as MCP tools (Model Context Protocol 2026-07-28, Streamable HTTP) next to its HTTP routes",
   "exports": {
     ".": {
       "browser": {
@@ -54,12 +54,10 @@
   "engines": {
     "node": ">=24"
   },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2"
-  },
   "peerDependencies": {
     "@grest-ts/context": "0.0.101",
     "@grest-ts/http": "0.0.101",
+    "@grest-ts/locator": "0.0.101",
     "@grest-ts/logger": "0.0.101",
     "@grest-ts/openapi": "0.0.101",
     "@grest-ts/schema": "0.0.101"

@@ -6,15 +6,16 @@
 
 # @grest-ts/mcp
 
-Serves contract methods as [MCP](https://modelcontextprotocol.io) tools over Streamable HTTP. MCP is one more transport,
-like HTTP: a method opts in with a tag, and a call runs the same wires, input validation and `GGAuthority` as its HTTP
-route would.
+Serves a contract's methods as [MCP](https://modelcontextprotocol.io) tools (protocol revision **2026-07-28**, Streamable
+HTTP). MCP is one more transport next to HTTP: one contract, one implementation, served by `.http()` and `.mcp()`, and
+every MCP call runs the same wires, input validation and `GGAuthority` as its HTTP route.
 
-- **Shared schema** — `GGMcpSchema` holds no backend code; the contract stays shareable.
-- **Tool names by construction** — `<namespace>_<snake_case(method)>`: `listFiles` of `sites` is `sites_list_files`.
-- **One pipeline** — the schema's `use` (wires, a `GGAuthority`) decides every call, through the HTTP server's own call path.
-- **Schemas from the contract** — `inputSchema`/`outputSchema` are JSON Schema from the input and success schemas, `.docs()` included.
-- **Hooks** — annotations, per-caller visibility and listing, argument adapters, fields filled or defaulted from context, text format, extra tools, a wrapper per call.
+- **A schema per contract**, like `GGHttpSchema`: `GGMcpSchema` lists which methods are tools and how they read. Shared
+  code, no backend code. The contract doesn't change.
+- **Every method decided**: `tools` names each method of the contract, with options or `false`. A method added or removed
+  without updating it fails to compile.
+- **Schemas on one path are one endpoint**: each module mounts its own, the server merges them.
+- **The authority lists too**: an optional `canList` keeps a tool every call would refuse out of a caller's list.
 
 ## Installation
 
@@ -22,48 +23,39 @@ route would.
 npm install @grest-ts/mcp
 ```
 
-## Tag the methods
-
-Tags are a generic `@grest-ts/schema` method field. Declare yours once, so a misspelled tag fails to compile:
-
-```typescript
-declare module "@grest-ts/schema" {
-    interface GGMethodTags {
-        mcp: true
-    }
-}
-
-export const SitesApiContract = new GGContractClass("SitesApi", {
-    list: {success: IsArray(IsSite), errors: [SERVER_ERROR], permission: Sites.Read.list(), description: "Your sites.", tags: ["mcp"]},
-    rollback: {input: IsRollback, success: IsSite, errors: [SERVER_ERROR], permission: Sites.Rollback.on("siteId"), description: "Serves an earlier version.", tags: ["mcp"]},
-    save: {input: IsSaveSite, success: IsSite, errors: [SERVER_ERROR], permission: Sites.Create.on(Org.types.org)},   // untagged: no tool
-})
-```
-
 ## Define the MCP schema (shared)
 
 ```typescript
 import {GGMcpSchema} from "@grest-ts/mcp"
 
-export const AppMcp = new GGMcpSchema({
-    name: "my-app",                 // the server name reported on initialize
-    path: "mcp",                    // served at /mcp
-    subPaths: true,                 // and /mcp/<anything> (optional: a client adds the server more than once)
+export const SitesMcp = new GGMcpSchema({
+    contract: SitesApiContract,
+    path: "mcp",                                  // served at /mcp
+    namespace: "sites",                           // tool names: sites_<snake_case(method)>
     use: [USER_TOKEN_WIRE, APP_AUTHORITY],
-    tags: ["mcp"],                  // serves the methods carrying any of these
-    contracts: {sites: SitesApiContract, workspaces: WorkspaceApiContract},   // key = namespace
-})
-
-// Another server, a superset:
-export const AgentMcp = new GGMcpSchema({
-    name: "my-app-agent", path: "agent/mcp", use: [AGENT_WIRE, APP_AUTHORITY], tags: ["mcp", "mcp-agent"],
-    contracts: {...AppMcp.contracts, flows: FlowsApiContract},
+    tools: {
+        list: {readOnly: true},
+        setAccess: {description: "Who can open a site. `public` puts it on the internet."},
+        delete: {destructive: true, title: "Delete a site"},
+        presignUpload: false,                     // no tool
+    },
 })
 ```
 
-`AppMcp.tools` lists `{name, namespace, method, contract, def}` for each tool. The constructor throws when a name isn't
-`[a-zA-Z0-9_-]+`, is longer than `maxNameLength` (default 64) or is taken twice, when a listed contract has no tagged
-method, when a served method has no `description`, or when its input isn't an object.
+`tools` takes, per method, `false` or `GGMcpToolOptions`:
+
+| Option | MCP |
+|---|---|
+| `title` | `annotations.title` |
+| `description` | the tool's `description`, in place of the contract's |
+| `readOnly` | `annotations.readOnlyHint` |
+| `destructive` | `annotations.destructiveHint` |
+| `idempotent` | `annotations.idempotentHint` |
+| `openWorld` | `annotations.openWorldHint` |
+
+The constructor throws when a tool name isn't 1-64 characters of `[A-Za-z0-9_.-]`, when a tool has no description (in
+the contract or its options), or when a method's input isn't an object. `inputSchema` and `outputSchema` are JSON
+Schema from the contract's input and success, `.docs()` included; a method with no input lists `{type: "object"}`.
 
 ## Mount it (node)
 
@@ -74,110 +66,113 @@ protected compose(): void {
     const server = new GGHttpServer()
     USER_TOKEN_WIRE_HANDLER.create(users)
     APP_AUTHORITY_HANDLER.create(policy)
+    const sites = new SitesService(db)
     new GGHttp(server)
-        .http(SitesApi, sites)
-        .http(WorkspaceApi, workspaces)
-        .mcp(AppMcp, {version: "1.0.0"})
+        .http(SitesHttp, sites)
+        .mcp(SitesMcp, sites)                     // the same implementation
 }
 ```
 
-Each contract's implementation is the one its HTTP schema was mounted with on the same server (`implementationOf`), so
-mount `.mcp()` after those `.http()` calls. A contract with no HTTP mount takes `implementations: {namespace: impl}`;
-with neither, `.mcp()` throws at boot, naming the method.
+`.mcp(schema, implementation)` has `.http()`'s shape. Another module mounts its own schema at the same `path`, and its
+tools join the same endpoint, in mount order. At mount, the server refuses:
 
-The server is stateless: `POST /<path>` carries one MCP message; `GET`/`DELETE` answer 405.
+- a tool name two schemas of the path both have, naming both contracts;
+- caller wires that differ between schemas of the path, naming both schemas. The caller wires are every member of `use`
+  that isn't a `GGAuthority`, plus the `GGHttp`'s `.use()` middleware, compared by reference. `tools/list` belongs to
+  no one schema, so the path has to know who calls without picking one. Only the authority may differ per schema.
 
-### How a call runs
+The server's start checks (wires implemented, requirements need an authority, permission strict mode) cover each
+schema's tools as they cover HTTP schemas. `path` may use the HTTP router's wildcard: `"mcp/*"` serves every path under
+`/mcp/`.
 
-1. The schema's `use` and the `GGHttp`'s middlewares run on the HTTP request. A refused wire is the HTTP status of its
-   error with `{"error": "<type>", "message": "<displayMessage or type>"}` (a missing credential: 401, with
-   `wwwAuthenticate(req)` as its `WWW-Authenticate` header when given).
-2. `tools/call` runs in a context of its own: `input`, filled and defaulted fields, then the wires' scopes for `permission`, the contract's input
-   schema, the `GGAuthority` for its requirements, and the implementation, all as its HTTP route runs them.
-3. Success: `structuredContent` is the success value and the text content its JSON. MCP's structured content is an
-   object, so a success that isn't one (an array, a string, a nullable object) is `{result: value}`, and so is its
-   `outputSchema`. A method with no `success` has no `outputSchema` and answers the text `OK`.
-4. A contract error: `isError: true`, its text `{"error": "<type>", "message": "<displayMessage or type>", "data"?: …}`,
-   never its debug context. An error the contract doesn't declare, or any other failure, is a logged `SERVER_ERROR`.
+## The protocol
 
-The server's start checks (wires implemented, requirements decidable, permission strict mode) cover the MCP schema's
-tools the way they cover HTTP schemas.
+Every message is its own `POST /<path>`: `server/discover`, `tools/list` and `tools/call`. There are no sessions; `GET`
+and `DELETE` answer 405. A request needs the `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method` and (for `tools/call`)
+`Mcp-Name` headers, matching its body; else 400 with `-32020` (HeaderMismatch) or `-32022` (UnsupportedProtocolVersion).
+An unknown method is 404 with `-32601`.
 
-## Hooks
+1. **The caller wires** run on the request. A refused wire answers its error's status and `{"error", "message"}` (its
+   display message). On a 401, the wire handler's `challenge` is the `WWW-Authenticate` header (see below).
+2. **`tools/list`** lists the tools in mount order, 100 per page (`nextCursor`), with `ttlMs` (5 minutes) and
+   `cacheScope: "private"` when a schema's authority has `canList`, else `"public"`. `listChanged` is `false`.
+3. **`tools/call`** runs `contractMethodCall`: the wires' scopes, the contract's input schema, the authority, the
+   implementation.
+    - Success: `structuredContent` is the success value, and the text content its JSON. A method with no success
+      answers the text `OK`.
+    - A contract error, a validation failure or the authority's refusal: an `isError` result whose text is
+      `{"error": "<type>", "message": "<displayMessage or type>", "data"?: …}`, never its debug context. A success
+      the contract doesn't allow is a logged `SERVER_ERROR`.
+    - An unknown tool, or one the caller's `canList` hides: JSON-RPC `-32602`.
 
-All optional, in `.mcp(schema, options)`. A hook's `ctx` is the MCP request (`request`, `signal`, `progressToken`,
-`sendNotification`); who calls is in context, where the schema's wires put it.
+## Listing per caller: `canList`
+
+`tools/list` asks each schema's authority whether to show a tool. "May ever allow": a requirement on an input field
+can't be decided without the input, so answer false only when every call would be refused. Without `canList`, every
+tool is listed and each call is decided.
 
 ```typescript
-.mcp(AppMcp, {
-    // ToolAnnotations: readOnlyHint, destructiveHint, idempotentHint, openWorldHint, title
-    annotate: tool => ({readOnlyHint: tool.method.startsWith("list")}),
+APP_AUTHORITY.define((policy: Policy) => ({
+    authorize: async (call, requirements, input) => policy.assert(Caller.assert(), requirements, input),
+    canList: async (call, requirements) => policy.mayEverAllow(Caller.assert(), requirements),
+}))
+```
 
-    // The tools the caller may call, once per request; one left out is an unknown tool, and isn't listed.
-    visible: (tools, ctx) => UserContext.get().isAdmin ? tools : tools.filter(tool => tool.namespace !== "admin"),
+## Cancellation and progress: `GGCall`
 
-    // What tools/list lists, of the visible tools. Only the listing: the rest stay callable by name and through an
-    // extra tool's `tools` (list a few, search the rest).
-    listed: (tools, ctx) => tools.filter(tool => CORE.includes(tool.name)),
+Transport-neutral, from `@grest-ts/http`, read in the implementation:
 
-    // How a tool's arguments look, mapped back to its contract's input. The contract and its HTTP route don't change.
-    // `inputSchema` maps the listed JSON Schema (after fill and defaults); `input` maps a call's arguments, before fill,
-    // defaults and the contract's input schema. A contract error it throws is the tool's isError.
-    inputSchema: (tool, schema) => tool.name === "sites_rollback"
-        ? {...schema, properties: {...schema.properties, versionId: {type: "string", description: "A version id, or latest"}}}
-        : schema,
-    input: async (tool, args, ctx) => args.versionId === "latest" ? {...args, versionId: await latestVersion(args.siteId)} : args,
+```typescript
+import {GGCall} from "@grest-ts/http"
 
-    // false: listed tools carry no outputSchema (a smaller list); structuredContent is sent either way. Default true.
-    outputSchema: false,
+public export = async ({siteId}: {siteId: string}): Promise<Export> => {
+    const files = await this.files.list(siteId, {signal: GGCall.signal})
+    for (const [i, file] of files.entries()) {
+        GGCall.progress(i + 1, files.length)
+        await this.pack(file)
+    }
+    return this.finish()
+}
+```
 
-    // Input fields from the caller's context: left out of inputSchema, and a call that sends one is a VALIDATION_ERROR.
-    // A record applies to every tool whose input has the field; a function picks per tool.
-    fill: {orgUserId: () => OrgContext.get().orgUserId},
+- `GGCall.signal` aborts when the caller is gone: an HTTP client disconnected, an MCP call's stream dropped.
+- `GGCall.progress(progress, total?)`: over MCP, when the client sent a `progressToken`, each is a
+  `notifications/progress` and the answer becomes an SSE stream ending with the result. Elsewhere it does nothing.
+  Progress must increase with each call.
 
-    // Like fill, but the caller may set it: listed as optional (its description says it defaults), and only a call
-    // that leaves it out gets the context's value. A field can't be both filled and defaulted (throws at mount).
-    defaults: {workspaceId: () => AgentContext.get().workspaceId},
+## The 401 challenge
 
-    // The success as the caller gets it, structured and as text: e.g. leave out a signed URL. Keep it within the
-    // listed outputSchema, or list none (outputSchema: false).
-    output: (tool, output) => tool.name === "sites_list_files" ? withoutUrls(output) : output,
+A wire handler may give the `WWW-Authenticate` of the 401 it refuses with. `GGOAuthResourceServer.challenge(resource)`
+gives the OAuth resource-metadata one MCP clients start their sign-in from:
 
-    // The text content of a success (structuredContent stays the value).
-    format: (tool, output) => tool.name === "sites_list" ? (output as {result: Site[]}).result.map(s => s.name).join("\n") : JSON.stringify(output),
-
-    // Wraps every contract tool call: audit, in-flight caps, timeouts.
-    onCall: async (tool, ctx, next) => {
-        const result = await next()
-        await audit(tool.name, result.isError ? "failed" : "ran")
-        return result
+```typescript
+export const APP_TOKEN_WIRE_HANDLER = APP_TOKEN_WIRE.define((oauth: GGOAuthResourceServer) => ({
+    process: async () => {
+        const token = await oauth.verify(MCP_RESOURCE, GG_HTTP_REQUEST.assert().path, APP_TOKEN_WIRE.get())
+        if (!token) throw new NOT_AUTHORIZED()
+        Caller.set(callerOf(token))
     },
-
-    // Tools of your own, served alongside. `tools` lists and calls the caller's tools (a search, a dispatcher).
-    extraTools: [{
-        tool: {name: "app_search", description: "Finds a tool.", inputSchema: {type: "object", properties: {query: {type: "string"}}}},
-        listed: ctx => ctx.request.headers["x-tool-listing"] === "search",   // optional: listed only to some callers
-        call: async (args, ctx, tools) => ({content: [{type: "text", text: JSON.stringify(rank(await tools.list(), args.query))}]}),
-    }],
-})
+    challenge: oauth.challenge(MCP_RESOURCE),   // (sent) => `Bearer resource_metadata="…"`
+}))
 ```
 
 ## Testing
 
-Call it with the MCP SDK's client over real HTTP; the runtime's routing URL serves `/<path>`:
+Boot the runtime and POST JSON-RPC to the runtime's routing URL; `mockOf`/`spyOn` reach the implementation as for any
+request.
 
 ```typescript
-import {Client} from "@modelcontextprotocol/sdk/client/index.js"
-import {StreamableHTTPClientTransport} from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-
 GGTest.startInline(AppRuntime)
 
 test("lists the tools", async () => {
-    const url = `${GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl(SitesApi.name)}/mcp`
-    const client = new Client({name: "test", version: "0"})
-    await client.connect(new StreamableHTTPClientTransport(new URL(url), {requestInit: {headers: {authorization: "Bearer alice"}}}))
-    expect((await client.listTools()).tools.map(t => t.name)).toContain("sites_list")
+    const res = await fetch(`${GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl(SitesHttp.name)}/mcp`, {
+        method: "POST",
+        headers: {authorization: "Bearer alice", "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list"},
+        body: JSON.stringify({jsonrpc: "2.0", id: 1, method: "tools/list", params: {_meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }}}),
+    })
+    expect((await res.json()).result.tools.map((t: {name: string}) => t.name)).toContain("sites_list")
 })
 ```
-
-`mockOf`/`spyOn` reach the implementations a tool calls, as for any request.

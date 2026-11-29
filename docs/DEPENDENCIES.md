@@ -178,6 +178,7 @@ flowchart TB
     logger-console --> schema-file
     mcp --> context
     mcp --> http
+    mcp --> locator
     mcp --> logger
     mcp --> openapi
     mcp --> schema
@@ -415,9 +416,9 @@ flowchart TB
     linkStyle 107 stroke:#499894,stroke-width:2px
     linkStyle 108 stroke:#499894,stroke-width:2px
     linkStyle 109 stroke:#499894,stroke-width:2px
-    linkStyle 110 stroke:#D37295,stroke-width:2px
+    linkStyle 110 stroke:#499894,stroke-width:2px
     linkStyle 111 stroke:#D37295,stroke-width:2px
-    linkStyle 112 stroke:#A0CBE8,stroke-width:2px
+    linkStyle 112 stroke:#D37295,stroke-width:2px
     linkStyle 113 stroke:#A0CBE8,stroke-width:2px
     linkStyle 114 stroke:#A0CBE8,stroke-width:2px
     linkStyle 115 stroke:#A0CBE8,stroke-width:2px
@@ -425,11 +426,11 @@ flowchart TB
     linkStyle 117 stroke:#A0CBE8,stroke-width:2px
     linkStyle 118 stroke:#A0CBE8,stroke-width:2px
     linkStyle 119 stroke:#A0CBE8,stroke-width:2px
-    linkStyle 120 stroke:#FFBE7D,stroke-width:2px
+    linkStyle 120 stroke:#A0CBE8,stroke-width:2px
     linkStyle 121 stroke:#FFBE7D,stroke-width:2px
     linkStyle 122 stroke:#FFBE7D,stroke-width:2px
     linkStyle 123 stroke:#FFBE7D,stroke-width:2px
-    linkStyle 124 stroke:#4E79A7,stroke-width:2px
+    linkStyle 124 stroke:#FFBE7D,stroke-width:2px
     linkStyle 125 stroke:#4E79A7,stroke-width:2px
     linkStyle 126 stroke:#4E79A7,stroke-width:2px
     linkStyle 127 stroke:#4E79A7,stroke-width:2px
@@ -437,17 +438,17 @@ flowchart TB
     linkStyle 129 stroke:#4E79A7,stroke-width:2px
     linkStyle 130 stroke:#4E79A7,stroke-width:2px
     linkStyle 131 stroke:#4E79A7,stroke-width:2px
-    linkStyle 132 stroke:#E15759,stroke-width:2px
+    linkStyle 132 stroke:#4E79A7,stroke-width:2px
     linkStyle 133 stroke:#E15759,stroke-width:2px
-    linkStyle 134 stroke:#76B7B2,stroke-width:2px
-    linkStyle 135 stroke:#59A14F,stroke-width:2px
+    linkStyle 134 stroke:#E15759,stroke-width:2px
+    linkStyle 135 stroke:#76B7B2,stroke-width:2px
     linkStyle 136 stroke:#59A14F,stroke-width:2px
     linkStyle 137 stroke:#59A14F,stroke-width:2px
     linkStyle 138 stroke:#59A14F,stroke-width:2px
     linkStyle 139 stroke:#59A14F,stroke-width:2px
-    linkStyle 140 stroke:#EDC948,stroke-width:2px
+    linkStyle 140 stroke:#59A14F,stroke-width:2px
     linkStyle 141 stroke:#EDC948,stroke-width:2px
-    linkStyle 142 stroke:#FF9DA7,stroke-width:2px
+    linkStyle 142 stroke:#EDC948,stroke-width:2px
     linkStyle 143 stroke:#FF9DA7,stroke-width:2px
     linkStyle 144 stroke:#FF9DA7,stroke-width:2px
     linkStyle 145 stroke:#FF9DA7,stroke-width:2px
@@ -457,8 +458,8 @@ flowchart TB
     linkStyle 149 stroke:#FF9DA7,stroke-width:2px
     linkStyle 150 stroke:#FF9DA7,stroke-width:2px
     linkStyle 151 stroke:#FF9DA7,stroke-width:2px
-    linkStyle 152 stroke:#9C755F,stroke-width:2px
-    linkStyle 153 stroke:#BAB0AC,stroke-width:2px
+    linkStyle 152 stroke:#FF9DA7,stroke-width:2px
+    linkStyle 153 stroke:#9C755F,stroke-width:2px
     linkStyle 154 stroke:#BAB0AC,stroke-width:2px
     linkStyle 155 stroke:#BAB0AC,stroke-width:2px
     linkStyle 156 stroke:#BAB0AC,stroke-width:2px
@@ -476,12 +477,12 @@ flowchart TB
     linkStyle 168 stroke:#BAB0AC,stroke-width:2px
     linkStyle 169 stroke:#BAB0AC,stroke-width:2px
     linkStyle 170 stroke:#BAB0AC,stroke-width:2px
-    linkStyle 171 stroke:#86BCB6,stroke-width:2px
+    linkStyle 171 stroke:#BAB0AC,stroke-width:2px
     linkStyle 172 stroke:#86BCB6,stroke-width:2px
-    linkStyle 173 stroke:#8CD17D,stroke-width:2px
+    linkStyle 173 stroke:#86BCB6,stroke-width:2px
     linkStyle 174 stroke:#8CD17D,stroke-width:2px
     linkStyle 175 stroke:#8CD17D,stroke-width:2px
-    linkStyle 176 stroke:#B6992D,stroke-width:2px
+    linkStyle 176 stroke:#8CD17D,stroke-width:2px
     linkStyle 177 stroke:#B6992D,stroke-width:2px
     linkStyle 178 stroke:#B6992D,stroke-width:2px
     linkStyle 179 stroke:#B6992D,stroke-width:2px
@@ -490,6 +491,7 @@ flowchart TB
     linkStyle 182 stroke:#B6992D,stroke-width:2px
     linkStyle 183 stroke:#B6992D,stroke-width:2px
     linkStyle 184 stroke:#B6992D,stroke-width:2px
+    linkStyle 185 stroke:#B6992D,stroke-width:2px
 ```
 
 ---
@@ -1532,6 +1534,7 @@ flowchart TB
         job["job 🟢"]
         lock["lock 🟢"]
         logger["logger 🟢🌐"]
+        mcp["mcp 🟢🌐"]
         metrics["metrics 🟢"]
         openapi["openapi 🟢🌐"]
         runtime["runtime 🟢"]
@@ -1561,6 +1564,7 @@ flowchart TB
     job --> locator
     lock --> locator
     logger --> locator
+    mcp --> locator
     metrics --> locator
     openapi --> locator
     runtime --> locator
@@ -1585,6 +1589,7 @@ flowchart TB
     style job fill:#FF9DA7,stroke:#FF9DA7,color:#fff
     style lock fill:#BAB0AC,stroke:#BAB0AC,color:#fff
     style logger fill:#8CD17D,stroke:#8CD17D,color:#fff
+    style mcp fill:#499894,stroke:#499894,color:#fff
     style metrics fill:#D37295,stroke:#D37295,color:#fff
     style openapi fill:#FFBE7D,stroke:#FFBE7D,color:#fff
     style runtime fill:#4E79A7,stroke:#4E79A7,color:#fff
@@ -1608,14 +1613,15 @@ flowchart TB
     linkStyle 12 stroke:#FF9DA7,stroke-width:2px
     linkStyle 13 stroke:#BAB0AC,stroke-width:2px
     linkStyle 14 stroke:#8CD17D,stroke-width:2px
-    linkStyle 15 stroke:#D37295,stroke-width:2px
-    linkStyle 16 stroke:#FFBE7D,stroke-width:2px
-    linkStyle 17 stroke:#4E79A7,stroke-width:2px
-    linkStyle 18 stroke:#FF9DA7,stroke-width:2px
-    linkStyle 19 stroke:#9C755F,stroke-width:2px
-    linkStyle 20 stroke:#BAB0AC,stroke-width:2px
-    linkStyle 21 stroke:#B6992D,stroke-width:2px
-    linkStyle 22 stroke:#9C755F,stroke-width:2px
+    linkStyle 15 stroke:#499894,stroke-width:2px
+    linkStyle 16 stroke:#D37295,stroke-width:2px
+    linkStyle 17 stroke:#FFBE7D,stroke-width:2px
+    linkStyle 18 stroke:#4E79A7,stroke-width:2px
+    linkStyle 19 stroke:#FF9DA7,stroke-width:2px
+    linkStyle 20 stroke:#9C755F,stroke-width:2px
+    linkStyle 21 stroke:#BAB0AC,stroke-width:2px
+    linkStyle 22 stroke:#B6992D,stroke-width:2px
+    linkStyle 23 stroke:#9C755F,stroke-width:2px
 ```
 
 ### Lock
@@ -1838,18 +1844,21 @@ flowchart TB
     subgraph Dependencies[" "]
         context["context 🟢🌐"]
         http["http 🟢🌐"]
+        locator["locator 🟢"]
         logger["logger 🟢🌐"]
         openapi["openapi 🟢🌐"]
         schema["schema 🟢🌐"]
     end
     mcp --> context
     mcp --> http
+    mcp --> locator
     mcp --> logger
     mcp --> openapi
     mcp --> schema
     style mcp fill:#499894,stroke:#499894,color:#fff
     style context fill:#FF9DA7,stroke:#FF9DA7,color:#fff
     style http fill:#76B7B2,stroke:#76B7B2,color:#fff
+    style locator fill:#9C755F,stroke:#9C755F,color:#fff
     style logger fill:#8CD17D,stroke:#8CD17D,color:#fff
     style openapi fill:#FFBE7D,stroke:#FFBE7D,color:#fff
     style schema fill:#F28E2B,stroke:#F28E2B,color:#fff
@@ -1858,6 +1867,7 @@ flowchart TB
     linkStyle 2 stroke:#499894,stroke-width:2px
     linkStyle 3 stroke:#499894,stroke-width:2px
     linkStyle 4 stroke:#499894,stroke-width:2px
+    linkStyle 5 stroke:#499894,stroke-width:2px
 ```
 
 ### Metrics

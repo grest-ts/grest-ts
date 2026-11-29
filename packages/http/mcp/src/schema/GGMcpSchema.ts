@@ -1,88 +1,81 @@
-import type {GGContractClass, GGContractMethod, GGMethodTag} from "@grest-ts/schema";
+import type {GGContractApiDefinition, GGContractClass, GGContractMethod} from "@grest-ts/schema";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 
-export type GGMcpContracts = Record<string, GGContractClass<any>>
+/** How a method is shown to the model. Each field is the MCP tool annotation of the same name. */
+export interface GGMcpToolOptions {
+    title?: string
+    /** In place of the contract's description. */
+    description?: string
+    readOnly?: boolean
+    destructive?: boolean
+    idempotent?: boolean
+    openWorld?: boolean
+}
 
-export interface GGMcpSchemaConfig<TContracts extends GGMcpContracts> {
-    /** The MCP server name reported on `initialize`. */
-    name: string
-    /** Where it is served, like GGHttpSchema's `pathPrefix`: "mcp" serves `/mcp`. */
+export interface GGMcpSchemaConfig<TContract extends GGContractApiDefinition> {
+    contract: GGContractClass<TContract>
+    /** Where it is served, like GGHttpSchema's `pathPrefix`: "mcp" serves `/mcp`. Schemas with one path are one endpoint. */
     path: string
-    /** Also served at every path under `path` (`/mcp/<label>`), e.g. so a client can add the server more than once. */
-    subPaths?: boolean
-    /** Wires and a GGAuthority, as on GGHttpSchema: they decide every call. */
+    /** The tools' name prefix: `listFiles` of namespace `sites` is the tool `sites_list_files`. */
+    namespace: string
+    /** Wires and a GGAuthority, as on GGHttpSchema. The wires must be the same on every schema of the path. */
     use?: readonly GGTransportMiddleware[]
-    /** Serves the methods carrying any of these tags. */
-    tags: readonly GGMethodTag[]
-    /** The contracts it serves, keyed by namespace: the tool `sites_list_files` is `listFiles` of `sites`. */
-    contracts: TContracts
-    /** Longest tool name allowed. Default 64, what most MCP clients accept. */
-    maxNameLength?: number
+    /** Every method of the contract: its tool options, or `false` for no tool. */
+    tools: NoInfer<{readonly [K in keyof TContract]: GGMcpToolOptions | false}>
 }
 
 /** A contract method served as an MCP tool. */
 export interface GGMcpTool {
     /** `<namespace>_<snake_case(method)>` */
     readonly name: string
-    readonly namespace: string
     readonly method: string
-    readonly contract: GGContractClass<any>
     readonly def: GGContractMethod
+    readonly description: string
+    readonly options: GGMcpToolOptions
 }
 
-const TOOL_NAME = /^[a-zA-Z0-9_-]+$/;
-const DEFAULT_MAX_NAME_LENGTH = 64;
+const TOOL_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 
 /**
- * An MCP server's surface: the tagged methods of the contracts it lists, each a tool. Shared like GGHttpSchema;
- * mount it with `new GGHttp(server).mcp(schema)` (`@grest-ts/mcp` on node).
+ * A contract's MCP surface, the way GGHttpSchema is its HTTP one: which methods are tools, and how they read.
+ * Shared code; mount it with `new GGHttp(server).mcp(schema, implementation)` (`@grest-ts/mcp` on node).
  */
-export class GGMcpSchema<TContracts extends GGMcpContracts = GGMcpContracts> {
+export class GGMcpSchema<TContract extends GGContractApiDefinition = GGContractApiDefinition> {
 
     public readonly name: string
+    public readonly contract: GGContractClass<TContract>
     public readonly path: string
-    public readonly subPaths: boolean
+    public readonly namespace: string
     public readonly use: readonly GGTransportMiddleware[]
-    public readonly tags: readonly GGMethodTag[]
-    public readonly contracts: TContracts
     public readonly tools: readonly GGMcpTool[]
 
-    constructor(config: GGMcpSchemaConfig<TContracts>) {
-        this.name = config.name;
+    constructor(config: GGMcpSchemaConfig<TContract>) {
+        this.name = config.contract.name;
+        this.contract = config.contract;
         this.path = config.path;
-        this.subPaths = config.subPaths ?? false;
+        this.namespace = config.namespace;
         this.use = Object.freeze([...config.use ?? []]);
-        this.tags = Object.freeze([...config.tags]);
-        this.contracts = config.contracts;
         this.tools = Object.freeze(toolsOf(config));
         Object.freeze(this);
     }
 }
 
-function toolsOf(config: GGMcpSchemaConfig<GGMcpContracts>): GGMcpTool[] {
-    const at = `GGMcpSchema "${config.name}"`;
-    const maxNameLength = config.maxNameLength ?? DEFAULT_MAX_NAME_LENGTH;
+function toolsOf<TContract extends GGContractApiDefinition>(config: GGMcpSchemaConfig<TContract>): GGMcpTool[] {
+    const methods: GGContractApiDefinition = config.contract.methods;
     const tools: GGMcpTool[] = [];
-    const byName = new Map<string, string>();
-    for (const [namespace, contract] of Object.entries(config.contracts)) {
-        const tagged = Object.entries(contract.methods as Record<string, GGContractMethod>)
-            .filter(([, def]) => def.tags?.some(tag => config.tags.includes(tag)));
-        if (!tagged.length) throw new Error(`${at}: ${contract.name} (${namespace}) has no method tagged ${config.tags.join(" or ")}`);
-        for (const [method, def] of tagged) {
-            const where = `${contract.name}.${method}`;
-            const name = `${namespace}_${snakeCase(method)}`;
-            if (!TOOL_NAME.test(name)) throw new Error(`${at}: tool ${name} (${where}) may use only letters, digits, _ and -`);
-            if (name.length > maxNameLength) throw new Error(`${at}: tool ${name} (${where}) is longer than ${maxNameLength}`);
-            const taken = byName.get(name);
-            if (taken) throw new Error(`${at}: ${where} and ${taken} are both tool ${name}`);
-            if (!def.description) throw new Error(`${at}: ${where} needs a description to be a tool`);
-            const input = def.input?.toSchemaDescription();
-            if (input && (input.node.kind !== "object" || input.nullable || input.optional)) {
-                throw new Error(`${at}: ${where} takes no object, and a tool's arguments are one`);
-            }
-            byName.set(name, where);
-            tools.push(Object.freeze({name, namespace, method, contract, def}));
+    for (const [method, options] of Object.entries(config.tools)) {
+        if (options === false) continue;
+        const where = `GGMcpSchema ${config.contract.name}.${method}`;
+        const def = methods[method];
+        const name = `${config.namespace}_${snakeCase(method)}`;
+        if (!TOOL_NAME.test(name)) throw new Error(`${where}: tool ${name} must be 1-64 letters, digits, _, . or -`);
+        const description = options.description ?? def.description;
+        if (!description) throw new Error(`${where}: a tool needs a description, in the contract or the tool's options`);
+        const input = def.input?.toSchemaDescription();
+        if (input && (input.node.kind !== "object" || input.nullable || input.optional)) {
+            throw new Error(`${where}: a tool's arguments are an object, and its input isn't one`);
         }
+        tools.push(Object.freeze({name, method, def, description, options}));
     }
     return tools;
 }

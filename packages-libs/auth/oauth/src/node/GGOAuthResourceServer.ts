@@ -1,5 +1,5 @@
 import type {IncomingMessage, ServerResponse} from "node:http"
-import type {GGHttpServer} from "@grest-ts/http"
+import {GG_HTTP_REQUEST, type GGHttpServer} from "@grest-ts/http"
 import {SERVER_ERROR} from "@grest-ts/schema"
 import type {GGAccessPayload, GGAuthAccessToken, TokenVerifier} from "@grest-ts/auth"
 import {RESOURCE_METADATA, resourceMetadataUrl} from "../shared/resourceMetadata"
@@ -63,7 +63,7 @@ export class GGOAuthResourceServer<R extends GGOAuthProtectedResource<any> = GGO
                 }
             }
             if (!token) {
-                res.writeHead(401, {"www-authenticate": this.challenge(resource, path, auth !== undefined)})
+                res.writeHead(401, {"www-authenticate": this.challenge(resource)(auth !== undefined)})
                 res.end()
                 return
             }
@@ -89,10 +89,13 @@ export class GGOAuthResourceServer<R extends GGOAuthProtectedResource<any> = GGO
         return token.aud.some(aud => URL.parse(aud)?.href === url) ? token : undefined
     }
 
-    // The `WWW-Authenticate` of a 401 at `path`: the discovery MCP clients run first, `invalid_token` when one was sent.
-    public challenge(resource: GGOAuthProtectedResource<any>, path: string, tokenSent: boolean): string {
-        const url = urlAt(resource, path)
-        return `Bearer resource_metadata="${resourceMetadataUrl(url)}", scope="${resource.scopes.join(" ")}"${tokenSent ? `, error="invalid_token"` : ""}`
+    // A wire handler's `challenge`: the `WWW-Authenticate` of a 401 at the request's path, the discovery MCP clients run
+    // first, `invalid_token` when one was sent.
+    public challenge(resource: GGOAuthProtectedResource<any>): (sent: boolean) => string {
+        return sent => {
+            const url = urlAt(resource, GG_HTTP_REQUEST.assert().path)
+            return `Bearer resource_metadata="${resourceMetadataUrl(url)}", scope="${resource.scopes.join(" ")}"${sent ? `, error="invalid_token"` : ""}`
+        }
     }
 
     // What `url` is a resource of: a resource's own URL, or a plain URL (no query, fragment, `//`, `.` or `..`) under
