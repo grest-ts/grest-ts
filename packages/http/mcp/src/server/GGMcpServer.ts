@@ -143,6 +143,8 @@ class McpEndpoint {
             if (message.method === "tools/call") return await this.call(req, res, id, params);
             throw new RpcFailure(METHOD_NOT_FOUND, `Method not found: ${message.method}`);
         } catch (error: unknown) {
+            // Mid-stream, only the server can end it: it destroys a half-sent response.
+            if (res.headersSent) throw error;
             const failed = error instanceof RpcFailure ? error : internalError(error);
             sendJson(res, failed.status, {jsonrpc: "2.0", id, error: {code: failed.code, message: failed.message, data: failed.data}});
         }
