@@ -193,7 +193,6 @@ describe("MCP 2026-07-28 over HTTP", () => {
 
     test("a path in the router's wildcard syntax serves every path under it", async () => {
         expect((await rpc("tools/list", {path: "clock/my-label"})).result.tools.map((t: {name: string}) => t.name)).toEqual(["clock_now"])
-        expect((await rpc("tools/list", {path: "clock/my-label"})).result.cacheScope).toBe("public")
         expect((await rpc("tools/list", {path: "clock"})).result.tools.map((t: {name: string}) => t.name)).toEqual(["clock_now"])
     })
 

@@ -160,13 +160,13 @@ class McpEndpoint {
     private list(params: JsonObject): JsonObject {
         const cursor = params.cursor;
         const start = cursor === undefined ? 0 : typeof cursor === "string" && /^\d+$/.test(cursor) ? Number(cursor) : -1;
-        const visible = [...this.tools.values()];
-        if (start < 0 || start > visible.length) throw new RpcFailure(INVALID_PARAMS, "Invalid cursor");
+        const tools = [...this.tools.values()];
+        if (start < 0 || start > tools.length) throw new RpcFailure(INVALID_PARAMS, "Invalid cursor");
         const end = start + PAGE_SIZE;
         return {
             resultType: "complete",
-            tools: visible.slice(start, end).map(tool => tool.listed),
-            nextCursor: end < visible.length ? String(end) : undefined,
+            tools: tools.slice(start, end).map(tool => tool.listed),
+            nextCursor: end < tools.length ? String(end) : undefined,
             ttlMs: LIST_TTL_MS,
             cacheScope: "public",
         };
