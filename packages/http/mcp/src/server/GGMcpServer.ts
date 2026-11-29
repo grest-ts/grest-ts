@@ -12,7 +12,6 @@ export const MCP_PROTOCOL_VERSION = "2026-07-28";
 
 const PAGE_SIZE = 100;
 const LIST_TTL_MS = 5 * 60_000;
-/** How often a running tools/call with a progress token gets a progress notification. */
 const KEEPALIVE_MS = 10_000;
 
 const PARSE_ERROR = -32700;
@@ -203,7 +202,8 @@ class McpEndpoint {
         let keepalive: ReturnType<typeof setInterval> | undefined;
         if (typeof progressToken === "string" || typeof progressToken === "number") {
             // MCP requires each notification's progress to increase: a keepalive tick climbs toward the tool's next whole
-            // step (base + 1 - 2^-n), never reaching it.
+            // step (base + n/(n+1)), never reaching it. A tool reporting fractional steps can be overtaken; its report then
+            // waits for a higher value.
             let sent = -Infinity, base = 0, ticks = 0, lastTotal: number | undefined;
             const report = (progress: number, total?: number) => {
                 if (progress <= sent || res.writableEnded || res.closed) return;
@@ -217,7 +217,7 @@ class McpEndpoint {
                 report(progress, total);
             });
             // A client and the proxies between restart their idle timeouts on progress, so a long tool body stays alive.
-            keepalive = setInterval(() => report(base + 1 - 2 ** -++ticks, lastTotal), KEEPALIVE_MS);
+            keepalive = GGLocator.setInterval(() => report(base + ++ticks / (ticks + 1), lastTotal), KEEPALIVE_MS);
             res.once("close", () => clearInterval(keepalive));
         }
 

@@ -1,5 +1,6 @@
 import {GG_TEST_RUNNER, GGTest} from "@grest-ts/testkit"
 import {GG_NO_PERMISSIONS, GGContractClass, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema"
+import {GGLocator} from "@grest-ts/locator"
 import {GGMcpSchema, MCP_PROTOCOL_VERSION} from "../src/index-node"
 import {McpTestRuntime, NameClashRuntime, NoAuthorityRuntime, NotesApi, NotesApiContract, TEST_SERVER, WAITING, WireMismatchRuntime} from "./McpTestRuntime"
 
@@ -34,6 +35,8 @@ function post(method: string, {user = "alice", params = {}, headers = {}, path, 
 }
 
 const json = (res: Response): Promise<any> => res.json()
+const sseEvents = async (res: Response): Promise<unknown[]> =>
+    (await res.text()).split("\n\n").filter(Boolean).map(e => JSON.parse(e.replace(/^data: /, "")))
 
 async function rpc(method: string, options?: Rpc): Promise<{result?: any, error?: any}> {
     return await json(await post(method, options))
@@ -113,8 +116,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
     test("progress: notifications on an SSE stream when the client sent a progress token, else plain JSON", async () => {
         const res = await post("tools/call", {params: {name: "clock_count", arguments: {to: 2}, _meta: {progressToken: "p1"}}})
         expect(res.headers.get("content-type")).toBe("text/event-stream")
-        const events = (await res.text()).split("\n\n").filter(Boolean).map(e => JSON.parse(e.replace(/^data: /, "")))
-        expect(events).toEqual([
+        expect(await sseEvents(res)).toEqual([
             {jsonrpc: "2.0", method: "notifications/progress", params: {progressToken: "p1", progress: 1, total: 2}},
             {jsonrpc: "2.0", method: "notifications/progress", params: {progressToken: "p1", progress: 2, total: 2}},
             {jsonrpc: "2.0", id: 1, result: expect.objectContaining({structuredContent: 2})},
@@ -126,41 +128,37 @@ describe("MCP 2026-07-28 over HTTP", () => {
         expect(await json(viaHttp)).toMatchObject({data: 3})
     })
 
-    test("progress: a running call with a progress token gets a keepalive every 10 s, climbing, until it settles", async () => {
-        vi.useFakeTimers({toFake: ["setInterval", "clearInterval"]})
-        try {
+    describe("progress keepalive", () => {
+        /** `clock_wait` with `meta`, released after two 10 s steps of the clock. */
+        const waited = async (meta: Record<string, unknown>) => {
             WAITING.reset()
-            const pending = post("tools/call", {params: {name: "clock_wait", _meta: {progressToken: "k1"}}, direct: true})
+            const pending = post("tools/call", {params: {name: "clock_wait", _meta: meta}, direct: true})
             await WAITING.started.promise
-            vi.advanceTimersByTime(25_000)
+            await GGTest.clock.advance(10_000)
+            await GGTest.clock.advance(10_000)
             WAITING.released.resolve()
-            const events = (await (await pending).text()).split("\n\n").filter(Boolean).map(e => JSON.parse(e.replace(/^data: /, "")))
-            expect(events).toEqual([
+            return pending
+        }
+
+        test("a running call with a progress token gets one every 10 s, climbing, until it settles", async () => {
+            const set = vi.spyOn(GGLocator, "setInterval")
+            const cleared = vi.spyOn(globalThis, "clearInterval")
+            const res = await waited({progressToken: "k1"})
+            expect(await sseEvents(res)).toEqual([
                 {jsonrpc: "2.0", method: "notifications/progress", params: {progressToken: "k1", progress: 0.5}},
-                {jsonrpc: "2.0", method: "notifications/progress", params: {progressToken: "k1", progress: 0.75}},
+                {jsonrpc: "2.0", method: "notifications/progress", params: {progressToken: "k1", progress: 2 / 3}},
                 {jsonrpc: "2.0", id: 1, result: expect.objectContaining({structuredContent: "stopped"})},
             ])
-            expect(vi.getTimerCount()).toBe(0)
-        } finally {
-            vi.useRealTimers()
-        }
-    })
+            expect(cleared).toHaveBeenCalledWith(set.mock.results[0]?.value)
+            set.mockRestore()
+            cleared.mockRestore()
+        })
 
-    test("progress: without a progress token a running call gets no keepalive", async () => {
-        vi.useFakeTimers({toFake: ["setInterval", "clearInterval"]})
-        try {
-            WAITING.reset()
-            const pending = post("tools/call", {params: {name: "clock_wait"}, direct: true})
-            await WAITING.started.promise
-            expect(vi.getTimerCount()).toBe(0)
-            vi.advanceTimersByTime(25_000)
-            WAITING.released.resolve()
-            const res = await pending
+        test("without a progress token a running call gets none", async () => {
+            const res = await waited({})
             expect(res.headers.get("content-type")).toBe("application/json")
             expect((await json(res)).result.structuredContent).toBe("stopped")
-        } finally {
-            vi.useRealTimers()
-        }
+        })
     })
 
     test("cancellation: a dropped MCP stream aborts GGCall.signal", async () => {
