@@ -244,7 +244,7 @@ export class McpTestRuntime extends GGRuntime {
         new GGHttp(server)
             .http(ClockApi, clock)
             .mcp(ClockMcp, clock)
-            .mcp(new GGMcpSchema({...CLOCK_MCP, path: "clock/*", tools: {now: {}, broken: false, count: false, wait: false}}), clock)
+            .mcp(new GGMcpSchema({...CLOCK_MCP, path: "clock*", tools: {now: {}, broken: false, count: false, wait: false}}), clock)
     }
 }
 

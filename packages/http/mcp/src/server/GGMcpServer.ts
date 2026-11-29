@@ -94,7 +94,7 @@ class McpEndpoint {
                 res.writeHead(405, {allow: "POST"}).end();
             }, owner);
         }
-        http.announce(at.replace(/\/[*:].*$/, ""), owner);
+        http.announce(at.replace(/(\/[*:]|\*).*$/, ""), owner);
     }
 
     public add(schema: GGMcpSchema<any>, implementation: GGContractImplementation<any>, middlewares: readonly GGTransportMiddleware[]): void {
