@@ -223,6 +223,16 @@ export class GGHttpServer {
     }
 
     /**
+     * Whether a request's `Origin` may use this server, for an endpoint that must refuse other origins (MCP, against
+     * DNS rebinding): none sent (not a browser), one of `cors.origins`, or without a cors config the request's own host.
+     */
+    public allowsOrigin(req: http.IncomingMessage): boolean {
+        const origin = req.headers.origin;
+        if (origin === undefined) return true;
+        return this.cors ? corsAllows(origin, this.cors) : URL.parse(origin)?.host === req.headers.host;
+    }
+
+    /**
      * Current port the server is listening to.
      * May be undefined before start() is called.
      */
@@ -383,6 +393,11 @@ function recordRequest(labels: RouteStore["labels"], result: string, startTime: 
  */
 const PREFLIGHT_MAX_AGE_SEC = 600;
 
+// Never the literal "null" origin (sandboxed iframe / file:// / opaque origins): the classic null-origin credential-leak footgun.
+function corsAllows(origin: string, cors: GGCorsConfig): boolean {
+    return origin !== "null" && (Array.isArray(cors.origins) ? cors.origins.includes(origin) : cors.origins(origin));
+}
+
 /**
  * Computes CORS response headers for a request Origin. Pure (no req/res) so it is
  * unit-testable. Default (no config) = permissive `*`, no credentials. With config =
@@ -398,11 +413,8 @@ export function corsResponseHeaders(
     if (!origin) return {};
     const headers: Record<string, string> = {};
     if (cors) {
-        // Never reflect the literal "null" origin (sandboxed iframe / file:// / opaque
-        // origins) with credentials — the classic null-origin credential-leak footgun.
-        const allowed = origin !== "null" && (Array.isArray(cors.origins) ? cors.origins.includes(origin) : cors.origins(origin));
         headers['Vary'] = 'Origin';
-        if (!allowed) return headers;
+        if (!corsAllows(origin, cors)) return headers;
         headers['Access-Control-Allow-Origin'] = origin;
         if (cors.credentials) headers['Access-Control-Allow-Credentials'] = 'true';
     } else {

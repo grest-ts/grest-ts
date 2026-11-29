@@ -63,9 +63,6 @@ declare module "./GGAuthority" {
         /** @internal listing hook: the handler's canList, true without one. */
         canList(call: GGAuthorityCall, requirements: readonly GGRequirement[]): Promise<boolean>
 
-        /** @internal true when the handler has canList, so a listing differs per caller. */
-        listsPerCaller(): boolean
-
         /** @internal startup validation — true once .create() has run on the current runtime scope. */
         hasHandler(): boolean
     }
@@ -88,10 +85,6 @@ GGAuthority.prototype.authorize = async function (call, requirements, input) {
 GGAuthority.prototype.canList = async function (call, requirements) {
     const handler = handlerKeyFor(this).tryGet()
     return handler?.canList ? handler.canList(call, requirements) : true
-}
-
-GGAuthority.prototype.listsPerCaller = function () {
-    return !!handlerKeyFor(this).tryGet()?.canList
 }
 
 GGAuthority.prototype.hasHandler = function () {

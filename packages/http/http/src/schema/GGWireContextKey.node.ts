@@ -4,8 +4,7 @@
  * (permissions). Node-only — keeps @grest-ts/locator out of the browser bundle.
  */
 import {GGLocator, GGLocatorKey} from "@grest-ts/locator"
-import {GGContextKey} from "@grest-ts/context"
-import {IsString, NOT_AUTHORIZED} from "@grest-ts/schema"
+import {type ERROR, NOT_AUTHORIZED} from "@grest-ts/schema"
 import {GGWireContextKey} from "./GGWireContextKey"
 
 export interface GGWireServerHandler {
@@ -18,11 +17,12 @@ export interface GGWireServerHandler {
     challenge?: (sent: boolean) => string
 }
 
-const CHALLENGE = new GGContextKey<string>("ggWireChallenge", IsString)
+// ERRORs are frozen, so a refusal's challenge rides beside it.
+const CHALLENGES = new WeakMap<ERROR<string, unknown>, string>()
 
-/** The refusing wire's challenge, for a transport answering the request's NOT_AUTHORIZED. */
-export function wireChallenge(): string | undefined {
-    return CHALLENGE.get()
+/** The `WWW-Authenticate` a wire attached to its NOT_AUTHORIZED refusal, for the transport answering it. */
+export function wireChallengeOf(error: ERROR<string, unknown>): string | undefined {
+    return CHALLENGES.get(error)
 }
 
 const HANDLER_KEYS = new WeakMap<GGWireContextKey, GGLocatorKey<GGWireServerHandler>>()
@@ -115,7 +115,7 @@ GGWireContextKey.prototype.process = async function () {
     try {
         await handler.process()
     } catch (error) {
-        if (handler.challenge && error instanceof NOT_AUTHORIZED) CHALLENGE.set(handler.challenge(this.get() !== undefined))
+        if (handler.challenge && error instanceof NOT_AUTHORIZED) CHALLENGES.set(error, handler.challenge(this.get() !== undefined))
         throw error
     }
 }

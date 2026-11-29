@@ -165,6 +165,17 @@ describe("MCP 2026-07-28 over HTTP", () => {
         expect(await json(sent)).toEqual({error: "NOT_AUTHORIZED", message: "Sign in first."})
         const none = await fetch(url(), {method: "POST", body: "{}"})
         expect(none.headers.get("www-authenticate")).toBe(`Bearer realm="notes"`)
+        const viaHttp = await fetch(url("api/notes/remove"), {method: "POST", headers: {authorization: "Bearer mallory"}, body: `{"id":"n1"}`})
+        expect(viaHttp.status).toBe(401)
+        expect(viaHttp.headers.get("www-authenticate")).toBe(`Bearer realm="notes", error="invalid_token"`)
+    })
+
+    test("an Origin other than the server's own is 403; none (not a browser) passes", async () => {
+        const evil = await post("tools/list", {direct: true, headers: {origin: "http://evil.example"}})
+        expect(evil.status).toBe(403)
+        expect(await json(evil)).toEqual({error: "FORBIDDEN", message: "Origin not allowed"})
+        expect((await post("tools/list", {direct: true, headers: {origin: `http://127.0.0.1:${TEST_SERVER.port}`}})).status).toBe(200)
+        expect((await post("tools/list", {direct: true})).status).toBe(200)
     })
 
     describe("transport rules", () => {

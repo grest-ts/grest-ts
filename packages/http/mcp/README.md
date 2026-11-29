@@ -90,13 +90,16 @@ schema's tools as they cover HTTP schemas. `path` may use the HTTP router's wild
 Every message is its own `POST /<path>`: `server/discover`, `tools/list` and `tools/call`. There are no sessions; `GET`
 and `DELETE` answer 405. A request needs the `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method` and (for `tools/call`)
 `Mcp-Name` headers, matching its body; else 400 with `-32020` (HeaderMismatch) or `-32022` (UnsupportedProtocolVersion).
-An unknown method is 404 with `-32601`.
+An unknown method is 404 with `-32601`. A body over 1 MB is 413.
 
-1. **The caller wires** run on the request. A refused wire answers its error's status and `{"error", "message"}` (its
+1. **The `Origin`** of a browser request must be allowed, else 403 (against DNS rebinding): one of the
+   `GGHttpServer`'s `cors.origins`, or without a `cors` config the request's own host. A request without `Origin`
+   passes. Set `cors.origins` when browsers on other origins call the endpoint.
+2. **The caller wires** run on the request. A refused wire answers its error's status and `{"error", "message"}` (its
    display message). On a 401, the wire handler's `challenge` is the `WWW-Authenticate` header (see below).
-2. **`tools/list`** lists the tools in mount order, 100 per page (`nextCursor`), with `ttlMs` (5 minutes) and
-   `cacheScope: "private"` when a schema's authority has `canList`, else `"public"`. `listChanged` is `false`.
-3. **`tools/call`** runs `contractMethodCall`: the wires' scopes, the contract's input schema, the authority, the
+3. **`tools/list`** lists the tools in mount order, 100 per page (`nextCursor`), with `ttlMs` (5 minutes) and
+   `cacheScope: "private"` when any tool of the path has an authority, else `"public"`. `listChanged` is `false`.
+4. **`tools/call`** runs `contractMethodCall`: the wires' scopes, the contract's input schema, the authority, the
    implementation.
     - Success: `structuredContent` is the success value, and the text content its JSON. A method with no success
       answers the text `OK`.
@@ -142,8 +145,9 @@ public export = async ({siteId}: {siteId: string}): Promise<Export> => {
 
 ## The 401 challenge
 
-A wire handler may give the `WWW-Authenticate` of the 401 it refuses with. `GGOAuthResourceServer.challenge(resource)`
-gives the OAuth resource-metadata one MCP clients start their sign-in from:
+A wire handler may give the `WWW-Authenticate` of the 401 it refuses with, sent on the MCP endpoint and on the HTTP
+routes of a schema that uses the wire (RFC 6750). `GGOAuthResourceServer.challenge(resource)` gives the OAuth
+resource-metadata one MCP clients start their sign-in from:
 
 ```typescript
 export const APP_TOKEN_WIRE_HANDLER = APP_TOKEN_WIRE.define((oauth: GGOAuthResourceServer) => ({

@@ -13,6 +13,7 @@ import {GGHttpServer} from "./GGHttpServer";
 import {GGLog} from "@grest-ts/logger";
 import {contractMethodCall} from "./contractMethodCall";
 import {abortedOnClose, GGCall} from "./GGCall";
+import {wireChallengeOf} from "../schema/GGWireContextKey.node.js";
 
 export interface GGHttpRegisterConfig {
     http: GGHttpServer;
@@ -101,6 +102,9 @@ function setupRoutes<TContract extends GGContractApiDefinition>(
                 await requestParser.sendResponse(res, rpcResult) // can throw
             } catch (error: unknown) {
                 rpcResult = ERROR.fromUnknown(error)
+                // A refusing wire's challenge (RFC 6750); wires run in readRequest.
+                const challenge = wireChallengeOf(rpcResult)
+                if (challenge) res.setHeader("www-authenticate", challenge)
                 await requestParser.sendResponse(res, rpcResult) // Does not throw
                 GGLog.error(httpSchema, rpcResult)
             }

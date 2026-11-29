@@ -1,6 +1,6 @@
 import type http from "http";
 import {GGContextKey} from "@grest-ts/context";
-import {GGSchema, IsAny} from "@grest-ts/schema";
+import {IsAny} from "@grest-ts/schema";
 
 export type GGCallProgress = (progress: number, total?: number) => void
 
@@ -11,12 +11,13 @@ const NEVER_ABORTED = new AbortController().signal;
  * implementation reads `GGCall.signal` and reports with `GGCall.progress()`.
  */
 export class GGCall {
-    public static readonly SIGNAL = new GGContextKey<AbortSignal>("ggCallSignal", IsAny as unknown as GGSchema<AbortSignal>);
-    public static readonly PROGRESS = new GGContextKey<GGCallProgress>("ggCallProgress", IsAny as unknown as GGSchema<GGCallProgress>);
+    /** The call's signal, built on first read: most calls never read it. */
+    public static readonly SIGNAL = new GGContextKey<() => AbortSignal>("ggCallSignal", IsAny);
+    public static readonly PROGRESS = new GGContextKey<GGCallProgress>("ggCallProgress", IsAny);
 
     /** Aborts when the caller is gone: an HTTP client disconnected, an MCP call cancelled. Outside a call it never does. */
     public static get signal(): AbortSignal {
-        return GGCall.SIGNAL.get() ?? NEVER_ABORTED;
+        return GGCall.SIGNAL.get()?.() ?? NEVER_ABORTED;
     }
 
     /** Reports how far the call is, where the transport carries it (MCP, when the client asked); a no-op elsewhere. */
@@ -25,11 +26,17 @@ export class GGCall {
     }
 }
 
-/** For a transport: a signal that aborts when the connection closes before the response was sent. */
-export function abortedOnClose(res: http.ServerResponse): AbortSignal {
-    const controller = new AbortController();
-    res.once("close", () => {
-        if (!res.writableFinished) controller.abort();
-    });
-    return controller.signal;
+/** For a transport: a signal that aborts when the connection closes before the response was sent, built once on first call. */
+export function abortedOnClose(res: http.ServerResponse): () => AbortSignal {
+    let signal: AbortSignal | undefined;
+    return () => {
+        if (signal) return signal;
+        const controller = new AbortController();
+        const abort = () => {
+            if (!res.writableFinished) controller.abort();
+        };
+        if (res.closed) abort();
+        else res.once("close", abort);
+        return signal = controller.signal;
+    };
 }
