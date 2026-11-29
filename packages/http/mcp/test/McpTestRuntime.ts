@@ -202,10 +202,13 @@ export const WAITING = {
     started: deferred(),
     stopped: deferred(),
     released: deferred(),
+    /** Progress `wait` reports when it starts, if any. */
+    progress: undefined as {progress: number, total: number} | undefined,
     reset() {
         this.started = deferred()
         this.stopped = deferred()
         this.released = deferred()
+        this.progress = undefined
     },
 }
 
@@ -218,6 +221,7 @@ export class ClockService {
     }
     public wait = async (): Promise<string> => {
         const signal = GGCall.signal
+        if (WAITING.progress) GGCall.progress(WAITING.progress.progress, WAITING.progress.total)
         WAITING.started.resolve()
         await Promise.race([new Promise(resolve => signal.addEventListener("abort", resolve)), WAITING.released.promise])
         WAITING.stopped.resolve()

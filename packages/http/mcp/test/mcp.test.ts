@@ -130,8 +130,9 @@ describe("MCP 2026-07-28 over HTTP", () => {
 
     describe("progress keepalive", () => {
         /** `clock_wait` with `meta`, released after two 10 s steps of the clock. */
-        const waited = async (meta: Record<string, unknown>) => {
+        const waited = async (meta: Record<string, unknown>, progress?: {progress: number, total: number}) => {
             WAITING.reset()
+            WAITING.progress = progress
             const pending = post("tools/call", {params: {name: "clock_wait", _meta: meta}, direct: true})
             await WAITING.started.promise
             await GGTest.clock.advance(10_000)
@@ -139,19 +140,29 @@ describe("MCP 2026-07-28 over HTTP", () => {
             WAITING.released.resolve()
             return pending
         }
+        const tick = (progress: number, total?: number) =>
+            ({jsonrpc: "2.0", method: "notifications/progress", params: {progressToken: "k1", progress, total}})
 
-        test("a running call with a progress token gets one every 10 s, climbing, until it settles", async () => {
+        test("a running call with a progress token gets one every 10 s, increasing, until it settles", async () => {
             const set = vi.spyOn(GGLocator, "setInterval")
             const cleared = vi.spyOn(globalThis, "clearInterval")
+            onTestFinished(() => { vi.restoreAllMocks() })
             const res = await waited({progressToken: "k1"})
             expect(await sseEvents(res)).toEqual([
-                {jsonrpc: "2.0", method: "notifications/progress", params: {progressToken: "k1", progress: 0.5}},
-                {jsonrpc: "2.0", method: "notifications/progress", params: {progressToken: "k1", progress: 2 / 3}},
+                tick(0),
+                tick(1e-9),
                 {jsonrpc: "2.0", id: 1, result: expect.objectContaining({structuredContent: "stopped"})},
             ])
             expect(cleared).toHaveBeenCalledWith(set.mock.results[0]?.value)
-            set.mockRestore()
-            cleared.mockRestore()
+        })
+
+        test("a tick follows the tool's own report, just above it, with its total", async () => {
+            const res = await waited({progressToken: "k1"}, {progress: 3, total: 10})
+            const [own, first, second] = await sseEvents(res) as ReturnType<typeof tick>[]
+            expect(own).toEqual(tick(3, 10))
+            expect(first?.params).toEqual({progressToken: "k1", progress: expect.closeTo(3, 6), total: 10})
+            expect(second?.params.progress).toBeGreaterThan(first?.params.progress ?? Infinity)
+            expect(second?.params.progress).toBeLessThan(3.001)
         })
 
         test("without a progress token a running call gets none", async () => {

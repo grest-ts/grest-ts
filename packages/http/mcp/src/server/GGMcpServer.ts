@@ -201,24 +201,23 @@ class McpEndpoint {
         const progressToken = (params._meta as JsonObject | undefined)?.progressToken;
         let keepalive: ReturnType<typeof setInterval> | undefined;
         if (typeof progressToken === "string" || typeof progressToken === "number") {
-            // MCP requires each notification's progress to increase: a keepalive tick climbs toward the tool's next whole
-            // step (base + n/(n+1)), never reaching it. A tool reporting fractional steps can be overtaken; its report then
-            // waits for a higher value.
-            let sent = -Infinity, base = 0, ticks = 0, lastTotal: number | undefined;
+            // MCP requires each notification's progress to increase, so a report that doesn't is dropped. A keepalive tick
+            // nudges the last value sent up by a billionth of it: increasing, and invisible next to a tool's own steps.
+            let sent = -Infinity, lastTotal: number | undefined;
             const report = (progress: number, total?: number) => {
                 if (progress <= sent || res.writableEnded || res.closed) return;
                 sent = progress;
                 send({jsonrpc: "2.0", method: "notifications/progress", params: {progressToken, progress, total}});
             };
             GGCall.PROGRESS.set((progress, total) => {
-                base = progress;
-                ticks = 0;
                 lastTotal = total;
                 report(progress, total);
             });
             // A client and the proxies between restart their idle timeouts on progress, so a long tool body stays alive.
-            keepalive = GGLocator.setInterval(() => report(base + ++ticks / (ticks + 1), lastTotal), KEEPALIVE_MS);
-            res.once("close", () => clearInterval(keepalive));
+            const tick = () => report(sent === -Infinity ? 0 : sent + Math.max(Math.abs(sent), 1) * 1e-9, lastTotal);
+            keepalive = GGLocator.setInterval(tick, KEEPALIVE_MS);
+            if (res.closed) clearInterval(keepalive);
+            else res.once("close", () => clearInterval(keepalive));
         }
 
         const result = await tool.run(tool.tool.def.input ? args : undefined).finally(() => clearInterval(keepalive));
