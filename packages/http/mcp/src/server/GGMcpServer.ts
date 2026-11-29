@@ -286,7 +286,8 @@ function refuse(res: http.ServerResponse, error: unknown, wires: readonly GGTran
     res.end(JSON.stringify(shownError(refused)));
 }
 
-/** A throw past the protocol: logged, answered as JSON-RPC's internal error. */
+/** A throw that isn't an RpcFailure (a bug: what the protocol expects throws one): logged, answered as JSON-RPC's
+ *  internal error. */
 function internalError(error: unknown): RpcFailure {
     GGLog.error("MCP", ERROR.fromUnknown(error));
     return new RpcFailure(INTERNAL_ERROR, "Internal error");
