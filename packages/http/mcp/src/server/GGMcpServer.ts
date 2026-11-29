@@ -14,7 +14,7 @@ import {
 import {ERROR, GGContractExecutor, GGContractMethod, NOT_AUTHORIZED, OK, SERVER_ERROR, VALIDATION_ERROR} from "@grest-ts/schema";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GGContext, GGContextStore} from "@grest-ts/context";
-import {applyRequestMiddleware, contractMethodCall, GGContractMethodCall, GGHttpServer} from "@grest-ts/http";
+import {applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, GGContractMethodCall, GGHttpServer} from "@grest-ts/http";
 import {schemaDescriptionToOpenApi} from "@grest-ts/openapi";
 import {GGLog} from "@grest-ts/logger";
 import type {GGMcpSchema, GGMcpTool} from "../schema/GGMcpSchema";
@@ -102,7 +102,7 @@ export function startMcpServer(schema: GGMcpSchema, options: GGMcpOptions = {}, 
     const owner = `mcp:${schema.name}`;
     http.registerRoute("POST", path, async (req, res) => {
         try {
-            await applyRequestMiddleware(req, {}, pipeline);
+            await applyRequestMiddleware(req, queryOf(req), pipeline);
         } catch (error: unknown) {
             const refused = ERROR.fromUnknown(error);
             if (refused instanceof SERVER_ERROR) GGLog.error(owner, refused);
@@ -111,6 +111,7 @@ export function startMcpServer(schema: GGMcpSchema, options: GGMcpOptions = {}, 
             res.end(JSON.stringify({error: refused.type}));
             return;
         }
+        applyResponseMiddleware(res, pipeline);
         await handle(schema, options, served, extraTools, extraListed, req, res);
     }, owner);
     for (const method of ["GET", "DELETE"] as const) {
@@ -153,7 +154,13 @@ function serve(schema: GGMcpSchema, tool: GGMcpTool, options: GGMcpOptions, http
             ...outputSchema ? {outputSchema} : {},
             ...annotations ? {annotations} : {},
         },
-        run: contractMethodCall({api: tool.contract.name, method: tool.method, contract: tool.def, implementation, use: schema.use}),
+        run: contractMethodCall({
+            api: tool.contract.name,
+            method: tool.method,
+            contract: tool.def,
+            implementation,
+            use: schema.use,
+        }),
     };
 }
 
@@ -204,8 +211,8 @@ async function handle(
 
     const transport = new StreamableHTTPServerTransport({sessionIdGenerator: undefined});
     res.on("close", () => {
-        void transport.close();
-        void server.close();
+        transport.close().catch((error: unknown) => GGLog.warn(`mcp:${schema.name}`, "transport didn't close", {error: String(error)}));
+        server.close().catch((error: unknown) => GGLog.warn(`mcp:${schema.name}`, "server didn't close", {error: String(error)}));
     });
     await server.connect(transport);
     await transport.handleRequest(req, res);
@@ -216,18 +223,23 @@ function contextOf(
     extra: {signal: AbortSignal, sendNotification: (n: ServerNotification) => Promise<void>},
     progressToken?: string | number,
 ): GGMcpRequestContext {
-    return {request, signal: extra.signal, progressToken, sendNotification: extra.sendNotification};
+    return {
+        request,
+        signal: extra.signal,
+        progressToken,
+        sendNotification: extra.sendNotification,
+    };
 }
 
 async function runTool(tool: ServedTool, args: Record<string, unknown>, ctx: GGMcpRequestContext, options: GGMcpOptions): Promise<CallToolResult> {
-    let result: OK<unknown> | ERROR<string, unknown>;
     try {
-        result = await tool.run(await filled(tool, args, ctx));
+        const result = await tool.run(await filled(tool, args, ctx));
+        return result.success === true ? success(tool, result, options) : failure(tool.tool.def, result);
     } catch (error: unknown) {
-        result = ERROR.fromUnknown(error);
-        if (result instanceof SERVER_ERROR) GGLog.error(`MCP ${tool.tool.name}`, result);
+        const failed: ERROR<string, unknown> = ERROR.fromUnknown(error);
+        if (failed instanceof SERVER_ERROR) GGLog.error(`MCP ${tool.tool.name}`, failed);
+        return failure(tool.tool.def, failed);
     }
-    return result.success === true ? success(tool, result, options) : failure(tool.tool.def, result);
 }
 
 async function filled(tool: ServedTool, args: Record<string, unknown>, ctx: GGMcpRequestContext): Promise<Record<string, unknown>> {
@@ -244,11 +256,11 @@ function success(tool: ServedTool, result: OK<unknown>, options: GGMcpOptions): 
     const schema = tool.tool.def.success;
     if (!schema) return {content: [{type: "text", text: options.format?.(tool.tool, undefined) ?? "OK"}]};
     GGContractExecutor.assertResponse(schema, result);
-    const json = schema.unsafeStringify(result.data) ?? "null";
-    const value: unknown = JSON.parse(json);
+    const json = schema.unsafeStringify(result.data);
+    const value: unknown = json === undefined ? undefined : JSON.parse(json);
     return {
-        content: [{type: "text", text: options.format?.(tool.tool, value) ?? json}],
-        structuredContent: tool.wrapped ? {result: value} : value as Record<string, unknown>,
+        content: [{type: "text", text: options.format?.(tool.tool, value) ?? json ?? "null"}],
+        structuredContent: tool.wrapped ? (value === undefined ? {} : {result: value}) : value as Record<string, unknown>,
     };
 }
 
@@ -289,5 +301,12 @@ function outputSchemaOf(def: GGContractMethod, wrapped: boolean): JsonObjectSche
     if (!def.success) return undefined;
     const json = schemaDescriptionToOpenApi(def.success.toSchemaDescription());
     if (!wrapped) return json as JsonObjectSchema;
-    return {type: "object", properties: {result: json as Record<string, unknown>}, required: ["result"]};
+    const optional = def.success.toSchemaDescription().optional;
+    return {type: "object", properties: {result: json as Record<string, unknown>}, ...optional ? {} : {required: ["result"]}};
+}
+
+function queryOf(req: http.IncomingMessage): Record<string, string> {
+    const url = req.url ?? "/";
+    const at = url.indexOf("?");
+    return at === -1 ? {} : Object.fromEntries(new URLSearchParams(url.substring(at + 1)));
 }

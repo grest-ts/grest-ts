@@ -72,7 +72,8 @@ function toolsOf(config: GGMcpSchemaConfig<GGMcpContracts>): GGMcpTool[] {
             const taken = byName.get(name);
             if (taken) throw new Error(`${at}: ${where} and ${taken} are both tool ${name}`);
             if (!def.description) throw new Error(`${at}: ${where} needs a description to be a tool`);
-            if (def.input && def.input.toSchemaDescription().node.kind !== "object") {
+            const input = def.input?.toSchemaDescription();
+            if (input && (input.node.kind !== "object" || input.nullable || input.optional)) {
                 throw new Error(`${at}: ${where} takes no object, and a tool's arguments are one`);
             }
             byName.set(name, where);

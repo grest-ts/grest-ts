@@ -110,6 +110,13 @@ export const ClockApiContract = new GGContractClass("ClockApi", {
         description: "The server's clock.",
         tags: ["mcp"],
     },
+    broken: {
+        success: IsObject({at: IsString}),
+        errors: [SERVER_ERROR],
+        permission: GG_NO_PERMISSIONS,
+        description: "Answers what its contract doesn't allow.",
+        tags: ["mcp"],
+    },
 })
 
 export const NotesMcp = new GGMcpSchema({
@@ -180,7 +187,7 @@ export class McpTestRuntime extends GGRuntime {
             .http(NotesApi, new NotesService())
             .mcp(NotesMcp, {
                 version: "1.2.3",
-                implementations: {clock: {now: async () => "12:00"}},
+                implementations: {clock: {now: async () => "12:00", broken: async () => ({} as {at: string})}},
                 fill: {ownerId: () => USER.assert().id},
                 visible: tool => tool.name !== "notes_stats" || USER.assert().name === "alice",
                 annotate: tool => tool.method === "remove" ? {destructiveHint: true} : {readOnlyHint: true},

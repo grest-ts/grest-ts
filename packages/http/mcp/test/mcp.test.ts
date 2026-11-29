@@ -35,7 +35,7 @@ describe("MCP over HTTP", () => {
 
     test("lists the tagged methods of the listed contracts, by namespace and snake case", async () => {
         const {tools} = await (await connect("alice")).listTools()
-        expect(tools.map(t => t.name)).toEqual(["notes_list", "notes_get", "notes_create", "notes_remove", "notes_stats", "clock_now", "search"])
+        expect(tools.map(t => t.name)).toEqual(["notes_list", "notes_get", "notes_create", "notes_remove", "notes_stats", "clock_now", "clock_broken", "search"])
     })
 
     test("a tool's schemas come from its contract, docs included", async () => {
@@ -78,6 +78,13 @@ describe("MCP over HTTP", () => {
         const long = await client.callTool({name: "notes_create", arguments: {text: "far too long to be a note"}})
         expect(JSON.parse(text(long) ?? "")).toMatchObject({error: "TOO_LONG", data: {max: 20}})
         expect(CALLS_SEEN).toEqual(["alice notes_get failed", "alice notes_create failed"])
+    })
+
+    test("a success the contract doesn't allow is a SERVER_ERROR result", async () => {
+        const result = await (await connect("alice")).callTool({name: "clock_broken", arguments: {}})
+        expect(result.isError).toBe(true)
+        expect(JSON.parse(text(result) ?? "")).toMatchObject({error: "SERVER_ERROR"})
+        expect(CALLS_SEEN).toEqual(["alice clock_broken failed"])
     })
 
     test("input is validated by the contract", async () => {
@@ -166,6 +173,8 @@ describe("GGMcpSchema construction", () => {
 
     test("a non-object input throws", () => {
         expect(() => new GGMcpSchema({name: "s", path: "mcp", tags: ["mcp"], contracts: {a: new GGContractClass("A", {m: {...method, input: IsString}})}}))
+            .toThrow(/A\.m takes no object/)
+        expect(() => new GGMcpSchema({name: "s", path: "mcp", tags: ["mcp"], contracts: {a: new GGContractClass("A", {m: {...method, input: IsObject({x: IsString}).orNull}})}}))
             .toThrow(/A\.m takes no object/)
         expect(() => new GGMcpSchema({name: "s", path: "mcp", tags: ["mcp"], contracts: {a: new GGContractClass("A", {m: {...method, input: IsObject({x: IsString})}})}}))
             .not.toThrow()
