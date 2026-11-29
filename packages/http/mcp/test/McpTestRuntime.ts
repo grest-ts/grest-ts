@@ -121,7 +121,7 @@ export const ClockApiContract = new GGContractClass("ClockApi", {
         success: IsString,
         errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
-        description: "Waits until the caller goes away.",
+        description: "Waits until the caller goes away, or the test releases it.",
     },
 })
 
@@ -201,9 +201,11 @@ function deferred(): {promise: Promise<void>, resolve: () => void} {
 export const WAITING = {
     started: deferred(),
     stopped: deferred(),
+    released: deferred(),
     reset() {
         this.started = deferred()
         this.stopped = deferred()
+        this.released = deferred()
     },
 }
 
@@ -217,7 +219,7 @@ export class ClockService {
     public wait = async (): Promise<string> => {
         const signal = GGCall.signal
         WAITING.started.resolve()
-        await new Promise(resolve => signal.addEventListener("abort", resolve))
+        await Promise.race([new Promise(resolve => signal.addEventListener("abort", resolve)), WAITING.released.promise])
         WAITING.stopped.resolve()
         return "stopped"
     }

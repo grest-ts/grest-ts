@@ -12,6 +12,8 @@ export const MCP_PROTOCOL_VERSION = "2026-07-28";
 
 const PAGE_SIZE = 100;
 const LIST_TTL_MS = 5 * 60_000;
+/** How often a running tools/call with a progress token gets a progress notification. */
+const KEEPALIVE_MS = 10_000;
 
 const PARSE_ERROR = -32700;
 const INVALID_REQUEST = -32600;
@@ -198,14 +200,28 @@ class McpEndpoint {
         };
         GGCall.SIGNAL.set(abortedOnClose(res));
         const progressToken = (params._meta as JsonObject | undefined)?.progressToken;
+        let keepalive: ReturnType<typeof setInterval> | undefined;
         if (typeof progressToken === "string" || typeof progressToken === "number") {
-            GGCall.PROGRESS.set((progress, total) => {
-                if (res.writableEnded || res.closed) return;
+            // MCP requires each notification's progress to increase: a keepalive tick climbs toward the tool's next whole
+            // step (base + 1 - 2^-n), never reaching it.
+            let sent = -Infinity, base = 0, ticks = 0, lastTotal: number | undefined;
+            const report = (progress: number, total?: number) => {
+                if (progress <= sent || res.writableEnded || res.closed) return;
+                sent = progress;
                 send({jsonrpc: "2.0", method: "notifications/progress", params: {progressToken, progress, total}});
+            };
+            GGCall.PROGRESS.set((progress, total) => {
+                base = progress;
+                ticks = 0;
+                lastTotal = total;
+                report(progress, total);
             });
+            // A client and the proxies between restart their idle timeouts on progress, so a long tool body stays alive.
+            keepalive = setInterval(() => report(base + 1 - 2 ** -++ticks, lastTotal), KEEPALIVE_MS);
+            res.once("close", () => clearInterval(keepalive));
         }
 
-        const result = await tool.run(tool.tool.def.input ? args : undefined);
+        const result = await tool.run(tool.tool.def.input ? args : undefined).finally(() => clearInterval(keepalive));
         if (res.closed) return;
         const response = {jsonrpc: "2.0", id, result: result.success === true ? success(tool.tool.def, result) : failure(tool.tool.def, result)};
         if (!res.headersSent) return sendJson(res, 200, response);
