@@ -94,7 +94,8 @@ An unknown method is 404 with `-32601`. A body over 1 MB is 413.
 
 1. **The `Origin`** of a browser request must be allowed, else 403 (against DNS rebinding): one of the
    `GGHttpServer`'s `cors.origins`, or without a `cors` config the request's own host. A request without `Origin`
-   passes. Set `cors.origins` when browsers on other origins call the endpoint.
+   passes. Set `cors.origins` when browsers on other origins call the endpoint, or when a proxy in front rewrites
+   `Host`.
 2. **The caller wires** run on the request. A refused wire answers its error's status and `{"error", "message"}` (its
    display message). On a 401, the wire handler's `challenge` is the `WWW-Authenticate` header (see below).
 3. **`tools/list`** lists the tools in mount order, 100 per page (`nextCursor`), with `ttlMs` (5 minutes) and

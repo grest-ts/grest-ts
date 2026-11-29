@@ -93,7 +93,7 @@ export class GGOAuthResourceServer<R extends GGOAuthProtectedResource<any> = GGO
     // first, `invalid_token` when one was sent.
     public challenge(resource: GGOAuthProtectedResource<any>): (sent: boolean) => string {
         return sent => {
-            const url = urlAt(resource, GG_HTTP_REQUEST.assert().path)
+            const url = urlAt(resource, new URL(GG_HTTP_REQUEST.assert().path, "http://x").pathname)
             return `Bearer resource_metadata="${resourceMetadataUrl(url)}", scope="${resource.scopes.join(" ")}"${sent ? `, error="invalid_token"` : ""}`
         }
     }

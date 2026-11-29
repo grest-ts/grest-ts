@@ -17,12 +17,13 @@ export interface GGWireServerHandler {
     challenge?: (sent: boolean) => string
 }
 
-// ERRORs are frozen, so a refusal's challenge rides beside it.
-const CHALLENGES = new WeakMap<ERROR<string, unknown>, string>()
+// ERRORs are frozen, so a refusal's challenge rides beside it. Built by the transport that sends it: a socket
+// upgrade has no HTTP request for a challenge to read.
+const CHALLENGES = new WeakMap<ERROR<string, unknown>, () => string>()
 
 /** The `WWW-Authenticate` a wire attached to its NOT_AUTHORIZED refusal, for the transport answering it. */
 export function wireChallengeOf(error: ERROR<string, unknown>): string | undefined {
-    return CHALLENGES.get(error)
+    return CHALLENGES.get(error)?.()
 }
 
 const HANDLER_KEYS = new WeakMap<GGWireContextKey, GGLocatorKey<GGWireServerHandler>>()
@@ -115,7 +116,11 @@ GGWireContextKey.prototype.process = async function () {
     try {
         await handler.process()
     } catch (error) {
-        if (handler.challenge && error instanceof NOT_AUTHORIZED) CHALLENGES.set(error, handler.challenge(this.get() !== undefined))
+        if (handler.challenge && error instanceof NOT_AUTHORIZED) {
+            const {challenge} = handler
+            const sent = this.get() !== undefined
+            CHALLENGES.set(error, () => challenge(sent))
+        }
         throw error
     }
 }

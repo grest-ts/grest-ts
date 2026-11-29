@@ -75,7 +75,13 @@ function toolsOf<TContract extends GGContractApiDefinition>(config: GGMcpSchemaC
         if (input && (input.node.kind !== "object" || input.nullable || input.optional)) {
             throw new Error(`${where}: a tool's arguments are an object, and its input isn't one`);
         }
-        tools.push(Object.freeze({name, method, def, description, options}));
+        tools.push(Object.freeze({
+            name,
+            method,
+            def,
+            description,
+            options,
+        }));
     }
     return tools;
 }

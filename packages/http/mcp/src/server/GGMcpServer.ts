@@ -17,6 +17,7 @@ const PARSE_ERROR = -32700;
 const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
+const INTERNAL_ERROR = -32603;
 const HEADER_MISMATCH = -32020;
 const UNSUPPORTED_PROTOCOL_VERSION = -32022;
 
@@ -42,9 +43,9 @@ class RpcFailure extends Error {
         this.data = data;
     }
 
-    /** As the transport spec answers it: -32602 is 200, -32601 404, the rest 400. */
+    /** As the transport spec answers it: -32602 is 200, -32601 404, -32603 500, the rest 400. */
     public get status(): number {
-        return this.code === INVALID_PARAMS ? 200 : this.code === METHOD_NOT_FOUND ? 404 : 400;
+        return this.code === INVALID_PARAMS ? 200 : this.code === METHOD_NOT_FOUND ? 404 : this.code === INTERNAL_ERROR ? 500 : 400;
     }
 }
 
@@ -142,8 +143,8 @@ class McpEndpoint {
             if (message.method === "tools/call") return await this.call(req, res, id, params);
             throw new RpcFailure(METHOD_NOT_FOUND, `Method not found: ${message.method}`);
         } catch (error: unknown) {
-            if (!(error instanceof RpcFailure)) throw error;
-            sendJson(res, error.status, {jsonrpc: "2.0", id, error: {code: error.code, message: error.message, data: error.data}});
+            const failed = error instanceof RpcFailure ? error : internalError(error);
+            sendJson(res, failed.status, {jsonrpc: "2.0", id, error: {code: failed.code, message: failed.message, data: failed.data}});
         }
     };
 
@@ -219,7 +220,13 @@ function callerWires(schema: GGMcpSchema<any>, middlewares: readonly GGTransport
 /** As tools/list sends it, JSON leaving out what is undefined. */
 function listedTool(tool: GGMcpTool): JsonObject {
     const {title, readOnly, destructive, idempotent, openWorld} = tool.options;
-    const annotations = {title, readOnlyHint: readOnly, destructiveHint: destructive, idempotentHint: idempotent, openWorldHint: openWorld};
+    const annotations = {
+        title,
+        readOnlyHint: readOnly,
+        destructiveHint: destructive,
+        idempotentHint: idempotent,
+        openWorldHint: openWorld,
+    };
     return {
         name: tool.name,
         description: tool.description,
@@ -271,6 +278,12 @@ function refuse(res: http.ServerResponse, error: unknown, wires: readonly GGTran
     const challenge = wireChallengeOf(refused);
     res.writeHead(refused.statusCode, {"content-type": "application/json", ...challenge ? {"www-authenticate": challenge} : {}});
     res.end(JSON.stringify(shownError(refused)));
+}
+
+/** A throw past the protocol (an authority's canList): logged, answered as JSON-RPC's internal error. */
+function internalError(error: unknown): RpcFailure {
+    GGLog.error("MCP", ERROR.fromUnknown(error));
+    return new RpcFailure(INTERNAL_ERROR, "Internal error");
 }
 
 function shownError(error: ERROR<string, unknown>): JsonObject {
