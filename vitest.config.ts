@@ -28,6 +28,7 @@ export default defineConfig({
       'packages/context',
       'packages/discovery/discovery-local',
       'packages/http/http',
+      'packages/http/mcp',
       'packages/locator',
       'packages/logger/logger',
       'packages/schema/schema',

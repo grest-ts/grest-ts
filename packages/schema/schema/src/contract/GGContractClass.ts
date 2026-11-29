@@ -14,6 +14,14 @@ import {GGCheckRequirements, GGRequirementErrors, withRequirements} from "./perm
  */
 export interface GGContractMethodMeta {}
 
+/**
+ * The labels a method may carry in `tags`, which a binding filters on (e.g. an MCP schema serves the methods tagged
+ * `mcp`). Apps declare theirs by augmentation, so a misspelled tag fails to compile:
+ * `declare module "@grest-ts/schema" { interface GGMethodTags { mcp: true } }`
+ */
+export interface GGMethodTags {}
+export type GGMethodTag = keyof GGMethodTags
+
 export interface GGContractMethod<Request = any, Response = any, ErrorsUnion extends ANY_ERROR_CLS = any> {
     input?: GGSchema<Request>
     success?: GGSchema<Response>;
@@ -22,6 +30,7 @@ export interface GGContractMethod<Request = any, Response = any, ErrorsUnion ext
     maxBodyBytes?: number;
     /** What the method does, for a reader who sees only the contract at runtime: API docs, a tool catalog. */
     description?: string;
+    tags?: readonly GGMethodTag[];
     meta?: GGContractMethodMeta;
 }
 

@@ -1,0 +1,284 @@
+import type http from "http";
+import {Server} from "@modelcontextprotocol/sdk/server/index.js";
+import {StreamableHTTPServerTransport} from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import {
+    CallToolRequestSchema,
+    ErrorCode,
+    ListToolsRequestSchema,
+    McpError,
+    type CallToolResult,
+    type ServerNotification,
+    type Tool,
+    type ToolAnnotations,
+} from "@modelcontextprotocol/sdk/types.js";
+import {ERROR, GGContractExecutor, GGContractMethod, NOT_AUTHORIZED, OK, SERVER_ERROR, VALIDATION_ERROR} from "@grest-ts/schema";
+import type {GGTransportMiddleware} from "@grest-ts/context";
+import {GGContext, GGContextStore} from "@grest-ts/context";
+import {applyRequestMiddleware, contractMethodCall, GGContractMethodCall, GGHttpServer} from "@grest-ts/http";
+import {schemaDescriptionToOpenApi} from "@grest-ts/openapi";
+import {GGLog} from "@grest-ts/logger";
+import type {GGMcpSchema, GGMcpTool} from "../schema/GGMcpSchema";
+
+/** The MCP request a hook runs for. The caller's identity is in context, put there by the schema's wires. */
+export interface GGMcpRequestContext {
+    /** The HTTP request carrying the MCP message. */
+    request: http.IncomingMessage
+    /** Aborts when the client goes away. */
+    signal: AbortSignal
+    /** Set on a call whose client asked for progress (`notifications/progress` with it). */
+    progressToken?: string | number
+    sendNotification(notification: ServerNotification): Promise<void>
+}
+
+/** Input fields taken from the caller's context, never from the model: each by field name. */
+export type GGMcpFill = Record<string, (ctx: GGMcpRequestContext) => unknown | Promise<unknown>>
+
+/** Calls this server's tools as the caller in context, for an extra tool that searches or dispatches them. */
+export interface GGMcpTools {
+    /** The tools the caller sees, as `tools/list` lists them (extra tools excluded). */
+    list(): Promise<Tool[]>
+    /** Calls a tool the caller sees, as `tools/call` would (`onCall` included). Unknown or hidden: an McpError. */
+    call(name: string, args: Record<string, unknown>): Promise<CallToolResult>
+}
+
+/** A tool the host serves itself, next to the contract's. */
+export interface GGMcpExtraTool {
+    tool: Tool
+    call(args: Record<string, unknown>, ctx: GGMcpRequestContext, tools: GGMcpTools): Promise<CallToolResult>
+}
+
+export interface GGMcpOptions {
+    /** The server version reported on `initialize`. Default "0.0.0". */
+    version?: string
+    /** Implementations by namespace, for a contract no HTTP schema on this server serves. */
+    implementations?: Record<string, object>
+    annotate?(tool: GGMcpTool): ToolAnnotations | undefined
+    /** Whether the caller sees the tool. A hidden tool isn't listed, and a call to it is an unknown tool. */
+    visible?(tool: GGMcpTool, ctx: GGMcpRequestContext): boolean | Promise<boolean>
+    /** Fields every tool whose input has them takes from context, or the fields of each tool. A filled field isn't in
+     *  the listed inputSchema, and a call that sends it is a VALIDATION_ERROR. */
+    fill?: GGMcpFill | ((tool: GGMcpTool) => GGMcpFill | undefined)
+    /** The success's text content; default its JSON. `structuredContent` is the success either way. */
+    format?(tool: GGMcpTool, output: unknown): string
+    extraTools?: readonly GGMcpExtraTool[]
+    /** Wraps each contract tool call, in the call's own context: audit, in-flight caps, timeouts. */
+    onCall?(tool: GGMcpTool, ctx: GGMcpRequestContext, next: () => Promise<CallToolResult>): Promise<CallToolResult>
+    /** The `WWW-Authenticate` header of the 401 a refused wire answers, e.g. an OAuth resource metadata challenge. */
+    wwwAuthenticate?(request: http.IncomingMessage): string | undefined
+}
+
+interface ServedTool {
+    tool: GGMcpTool
+    listed: Tool
+    fill: GGMcpFill
+    run: GGContractMethodCall
+}
+
+type JsonObjectSchema = Tool["inputSchema"];
+
+export function startMcpServer(schema: GGMcpSchema, options: GGMcpOptions, http: GGHttpServer, middlewares: readonly GGTransportMiddleware[]): void {
+    const served = new Map(schema.tools.map(tool => [tool.name, serve(schema, tool, options, http)]));
+    const extraTools = new Map((options.extraTools ?? []).map(extra => [extra.tool.name, extra]));
+    for (const name of extraTools.keys()) {
+        if (served.has(name)) throw new Error(`GGMcpSchema "${schema.name}": extra tool ${name} is also a contract tool`);
+    }
+    for (const namespace of Object.keys(schema.contracts)) {
+        const methods = Object.fromEntries(schema.tools.filter(t => t.namespace === namespace).map(t => [t.method, t.def]));
+        http._registerContractSurface({name: `${schema.name}/${namespace}`, apiMiddlewares: schema.use, contract: {methods}});
+    }
+
+    const pipeline = [...schema.use, ...middlewares];
+    for (const mw of pipeline) http.registerCorsHeaders(Object.keys(mw.headers ?? {}));
+    http.registerCorsHeaders(["mcp-protocol-version"]);
+    http.registerCorsExposeHeaders(["mcp-session-id"]);
+
+    const path = "/" + schema.path;
+    const owner = `mcp:${schema.name}`;
+    http.registerRoute("POST", path, async (req, res) => {
+        try {
+            await applyRequestMiddleware(req, {}, pipeline);
+        } catch (error: unknown) {
+            const refused = ERROR.fromUnknown(error);
+            if (refused instanceof SERVER_ERROR) GGLog.error(owner, refused);
+            const challenge = refused instanceof NOT_AUTHORIZED ? options.wwwAuthenticate?.(req) : undefined;
+            res.writeHead(refused.statusCode, {"content-type": "application/json", ...challenge ? {"www-authenticate": challenge} : {}});
+            res.end(JSON.stringify({error: refused.type}));
+            return;
+        }
+        await handle(schema, options, served, extraTools, req, res);
+    }, owner);
+    for (const method of ["GET", "DELETE"] as const) {
+        // Stateless: no session to stream to or end.
+        http.registerRoute(method, path, async (_req, res) => {
+            res.writeHead(405, {allow: "POST"}).end();
+        }, owner);
+    }
+    http.announce(path, owner);
+}
+
+function serve(schema: GGMcpSchema, tool: GGMcpTool, options: GGMcpOptions, http: GGHttpServer): ServedTool {
+    const where = `GGMcpSchema "${schema.name}": ${tool.contract.name}.${tool.method}`;
+    const implementation = options.implementations?.[tool.namespace]
+        ?? implementationOf(http, tool);
+    if (!implementation) {
+        throw new Error(`${where} has no implementation: mount an HTTP schema of ${tool.contract.name} on this server first, or pass implementations.${tool.namespace}`);
+    }
+    const inputSchema = toJsonSchema(tool.def.input) ?? {type: "object" as const, properties: {}};
+    const fields = Object.keys(inputSchema.properties ?? {});
+    const fill = typeof options.fill === "function"
+        ? options.fill(tool) ?? {}
+        : Object.fromEntries(Object.entries(options.fill ?? {}).filter(([field]) => fields.includes(field)));
+    for (const field of Object.keys(fill)) {
+        if (!fields.includes(field)) throw new Error(`${where} fills ${field}, which its input doesn't have`);
+        delete inputSchema.properties?.[field];
+    }
+    if (inputSchema.required) inputSchema.required = inputSchema.required.filter(field => !(field in fill));
+    const outputSchema = outputSchemaOf(tool.def);
+    const annotations = options.annotate?.(tool);
+    return {
+        tool,
+        fill,
+        listed: {
+            name: tool.name,
+            description: tool.def.description,
+            inputSchema,
+            ...outputSchema ? {outputSchema} : {},
+            ...annotations ? {annotations} : {},
+        },
+        run: contractMethodCall({api: tool.contract.name, method: tool.method, contract: tool.def, implementation, use: schema.use}),
+    };
+}
+
+function implementationOf(http: GGHttpServer, tool: GGMcpTool): object | undefined {
+    const httpSchema = http.registeredSchemas.find(s => s.contract === tool.contract);
+    return httpSchema && http.implementationOf(httpSchema);
+}
+
+async function handle(
+    schema: GGMcpSchema,
+    options: GGMcpOptions,
+    served: ReadonlyMap<string, ServedTool>,
+    extraTools: ReadonlyMap<string, GGMcpExtraTool>,
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+): Promise<void> {
+    const server = new Server({name: schema.name, version: options.version ?? "0.0.0"}, {capabilities: {tools: {}}});
+    const visible = async (tool: ServedTool, ctx: GGMcpRequestContext) => !options.visible || await options.visible(tool.tool, ctx);
+    const listed = async (ctx: GGMcpRequestContext) => {
+        const tools: Tool[] = [];
+        for (const tool of served.values()) if (await visible(tool, ctx)) tools.push(tool.listed);
+        return tools;
+    };
+    const callTool = async (name: string, args: Record<string, unknown>, ctx: GGMcpRequestContext): Promise<CallToolResult> => {
+        const tool = served.get(name);
+        if (!tool || !await visible(tool, ctx)) throw new McpError(ErrorCode.InvalidParams, `Unknown tool: ${name}`);
+        // A context of its own per call, as an HTTP request has: one call's state never reaches the next.
+        return new GGContext("mcp-call", GGContextStore.tryGetContext()).run(() => {
+            const next = () => runTool(tool, args, ctx, options);
+            return options.onCall ? options.onCall(tool.tool, ctx, next) : next();
+        });
+    };
+
+    server.setRequestHandler(ListToolsRequestSchema, async (_request, extra) => {
+        const ctx = contextOf(req, extra);
+        return {tools: [...await listed(ctx), ...[...extraTools.values()].map(extra => extra.tool)]};
+    });
+    server.setRequestHandler(CallToolRequestSchema, async ({params}, extra) => {
+        const ctx = contextOf(req, extra, params._meta?.progressToken);
+        const args = params.arguments ?? {};
+        const extraTool = extraTools.get(params.name);
+        if (extraTool) {
+            return extraTool.call(args, ctx, {list: () => listed(ctx), call: (name, toolArgs) => callTool(name, toolArgs, ctx)});
+        }
+        return callTool(params.name, args, ctx);
+    });
+
+    const transport = new StreamableHTTPServerTransport({sessionIdGenerator: undefined});
+    res.on("close", () => {
+        void transport.close();
+        void server.close();
+    });
+    await server.connect(transport);
+    await transport.handleRequest(req, res);
+}
+
+function contextOf(
+    request: http.IncomingMessage,
+    extra: {signal: AbortSignal, sendNotification: (n: ServerNotification) => Promise<void>},
+    progressToken?: string | number,
+): GGMcpRequestContext {
+    return {request, signal: extra.signal, progressToken, sendNotification: extra.sendNotification};
+}
+
+async function runTool(tool: ServedTool, args: Record<string, unknown>, ctx: GGMcpRequestContext, options: GGMcpOptions): Promise<CallToolResult> {
+    let result: OK<unknown> | ERROR<string, unknown>;
+    try {
+        result = await tool.run(await filled(tool, args, ctx));
+    } catch (error: unknown) {
+        result = ERROR.fromUnknown(error);
+        if (result instanceof SERVER_ERROR) GGLog.error(`MCP ${tool.tool.name}`, result);
+    }
+    return result.success === true ? success(tool, result, options) : failure(tool.tool.def, result);
+}
+
+async function filled(tool: ServedTool, args: Record<string, unknown>, ctx: GGMcpRequestContext): Promise<Record<string, unknown>> {
+    const sent = Object.keys(tool.fill).filter(field => args[field] !== undefined);
+    if (sent.length) {
+        throw new VALIDATION_ERROR(sent.map(field => ({path: field, code: "mcp.filled", message: "Set by the server, not the caller"})), {displayMessage: "Invalid arguments"});
+    }
+    const input = {...args};
+    for (const [field, value] of Object.entries(tool.fill)) input[field] = await value(ctx);
+    return input;
+}
+
+function success(tool: ServedTool, result: OK<unknown>, options: GGMcpOptions): CallToolResult {
+    const schema = tool.tool.def.success;
+    if (!schema) return {content: [{type: "text", text: options.format?.(tool.tool, undefined) ?? "OK"}]};
+    GGContractExecutor.assertResponse(schema, result);
+    const json = schema.unsafeStringify(result.data) ?? "null";
+    const value: unknown = JSON.parse(json);
+    return {
+        content: [{type: "text", text: options.format?.(tool.tool, value) ?? json}],
+        structuredContent: isWrapped(schema) ? {result: value} : value as Record<string, unknown>,
+    };
+}
+
+/** The error as the caller reads it: its type, display message and declared data, never its debug context. */
+function failure(def: GGContractMethod, error: ERROR<string, unknown>): CallToolResult {
+    let shown: ERROR<string, unknown> = error;
+    let data: unknown;
+    try {
+        const dataSchema = GGContractExecutor.getResponseSchema(def, error);
+        if (dataSchema && error.data !== undefined) {
+            GGContractExecutor.assertResponse(dataSchema, error);
+            data = JSON.parse(dataSchema.unsafeStringify(error.data) ?? "null");
+        }
+    } catch (invalid: unknown) {
+        shown = ERROR.fromUnknown(invalid);
+        GGLog.error("MCP", shown);
+    }
+    const body = {
+        error: shown.type,
+        message: shown.context?.displayMessage ?? shown.type,
+        ...data !== undefined ? {data} : {},
+    };
+    return {isError: true, content: [{type: "text", text: JSON.stringify(body)}]};
+}
+
+function toJsonSchema(schema: GGContractMethod["input"]): JsonObjectSchema | undefined {
+    if (!schema) return undefined;
+    return schemaDescriptionToOpenApi(schema.toSchemaDescription()) as JsonObjectSchema;
+}
+
+/** MCP's outputSchema and structuredContent are objects: any other success is `{result}`. */
+function isWrapped(schema: NonNullable<GGContractMethod["success"]>): boolean {
+    const desc = schema.toSchemaDescription();
+    return desc.node.kind !== "object" || desc.nullable || desc.optional;
+}
+
+function outputSchemaOf(def: GGContractMethod): JsonObjectSchema | undefined {
+    if (!def.success) return undefined;
+    const json = schemaDescriptionToOpenApi(def.success.toSchemaDescription());
+    if (!isWrapped(def.success)) return json as JsonObjectSchema;
+    return {type: "object", properties: {result: json as Record<string, unknown>}, required: ["result"]};
+}

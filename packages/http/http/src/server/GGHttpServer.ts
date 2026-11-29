@@ -31,6 +31,13 @@ type AnyWebSocketSchema = {
     middlewares: readonly GGTransportMiddleware[];
 };
 
+/** Contract methods a transport serves over a route of its own, checked at start like a schema's. */
+export interface GGContractSurface {
+    name: string;
+    apiMiddlewares: readonly GGTransportMiddleware[];
+    contract: {methods: Record<string, GGContractMethod>};
+}
+
 export interface GGCorsConfig {
     /**
      * Allowed cross-origin origins. Either an exact-match list or a predicate.
@@ -94,6 +101,7 @@ export class GGHttpServer {
     private readonly _registeredSchemas: GGHttpSchema<any>[] = [];
     private readonly _implementations = new Map<GGHttpSchema<any>, object>();
     private readonly _registeredWebSocketSchemas: AnyWebSocketSchema[] = [];
+    private readonly _contractSurfaces: GGContractSurface[] = [];
 
     public readonly httpServer: http.Server;
     private readonly _routeOwners = new Map<string, string>();
@@ -261,6 +269,11 @@ export class GGHttpServer {
         this._registeredWebSocketSchemas.push(schema);
     }
 
+    /** @internal Called by transports that serve contract methods on their own route (@grest-ts/mcp). Do not call directly. */
+    public _registerContractSurface(surface: GGContractSurface): void {
+        this._contractSurfaces.push(surface);
+    }
+
     /**
      * All GGWebSocketSchema instances registered on this server, in registration order.
      * Populated when a socket schema is registered via GGHttp.ws()/.wsRaw().
@@ -291,9 +304,10 @@ export class GGHttpServer {
 
     public async start(): Promise<void> {
         Object.freeze(this._registeredSchemas);
-        checkWireConflicts(this.registeredSchemas, this.registeredWebSocketSchemas);
-        checkWiresImplemented(this.registeredSchemas, this.registeredWebSocketSchemas);
-        checkPermissionsAtStart(this.registeredSchemas, this.registeredWebSocketSchemas);
+        const surfaces = [...this.registeredSchemas, ...this._contractSurfaces];
+        checkWireConflicts(surfaces, this.registeredWebSocketSchemas);
+        checkWiresImplemented(surfaces, this.registeredWebSocketSchemas);
+        checkPermissionsAtStart(surfaces, this.registeredWebSocketSchemas);
         this._port = await new Promise((resolve, reject) => {
             this.httpServer.once('error', reject);
             this.httpServer.listen(this.configuredPort, this.configuredHost, () => {
