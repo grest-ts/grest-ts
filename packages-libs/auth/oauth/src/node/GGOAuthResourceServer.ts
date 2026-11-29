@@ -48,12 +48,12 @@ export class GGOAuthResourceServer<R extends GGOAuthProtectedResource<any> = GGO
         handle: (req: IncomingMessage, res: ServerResponse, token: GGAccessPayload<C>) => Promise<void>,
     ): void {
         const guarded = async (req: IncomingMessage, res: ServerResponse) => {
-            const url = new URL(new URL(req.url ?? "/", "http://x").pathname, resource.resource()).href
+            const path = new URL(req.url ?? "/", "http://x").pathname
             const auth = req.headers.authorization
             const bearer = auth?.toLowerCase().startsWith("bearer ") ? auth.slice(7) : undefined
             let token: GGAccessPayload<C> | undefined
             try {
-                token = bearer ? await resource.accessToken.verify(bearer) : undefined
+                token = await this.verify(resource, path, bearer)
             } catch (err) {
                 // The keys can't be fetched: an invalid_token answer would send the client to sign in again.
                 if (err instanceof SERVER_ERROR) {
@@ -62,10 +62,8 @@ export class GGOAuthResourceServer<R extends GGOAuthProtectedResource<any> = GGO
                     return
                 }
             }
-            if (!token?.aud.some(aud => URL.parse(aud)?.href === url)) {
-                res.writeHead(401, {
-                    "www-authenticate": `Bearer resource_metadata="${resourceMetadataUrl(url)}", scope="${resource.scopes.join(" ")}"${auth ? `, error="invalid_token"` : ""}`,
-                })
+            if (!token) {
+                res.writeHead(401, {"www-authenticate": this.challenge(resource, path, auth !== undefined)})
                 res.end()
                 return
             }
@@ -74,6 +72,27 @@ export class GGOAuthResourceServer<R extends GGOAuthProtectedResource<any> = GGO
         const paths = resource.subPaths ? [path, `${path.replace(/\/$/, "")}/*`] : [path]
         for (const method of ["GET", "POST", "DELETE"] as const) for (const p of paths) server.registerRoute(method, p, guarded, "GGOAuthResourceServer")
         server.announce(path, "GGOAuthResourceServer")
+    }
+
+    // `bearer` when it is a token of `resource` issued for exactly `path` (its query left out) on the resource's origin, else undefined. For a
+    // route that checks tokens itself (a wire), as `protect` does; a SERVER_ERROR means the keys can't be fetched.
+    public async verify<C extends object>(resource: GGOAuthProtectedResource<C>, path: string, bearer: string | undefined): Promise<GGAccessPayload<C> | undefined> {
+        if (!bearer) return undefined
+        const url = urlAt(resource, path)
+        let token: GGAccessPayload<C>
+        try {
+            token = await resource.accessToken.verify(bearer)
+        } catch (err) {
+            if (err instanceof SERVER_ERROR) throw err
+            return undefined
+        }
+        return token.aud.some(aud => URL.parse(aud)?.href === url) ? token : undefined
+    }
+
+    // The `WWW-Authenticate` of a 401 at `path`: the discovery MCP clients run first, `invalid_token` when one was sent.
+    public challenge(resource: GGOAuthProtectedResource<any>, path: string, tokenSent: boolean): string {
+        const url = urlAt(resource, path)
+        return `Bearer resource_metadata="${resourceMetadataUrl(url)}", scope="${resource.scopes.join(" ")}"${tokenSent ? `, error="invalid_token"` : ""}`
     }
 
     // What `url` is a resource of: a resource's own URL, or a plain URL (no query, fragment, `//`, `.` or `..`) under
@@ -106,6 +125,11 @@ export class GGOAuthResourceServer<R extends GGOAuthProtectedResource<any> = GGO
         res.writeHead(404)
         res.end()
     }
+}
+
+function urlAt(resource: GGOAuthProtectedResource<any>, path: string): string {
+    const url = new URL(path, resource.resource())
+    return url.origin + url.pathname
 }
 
 function isPlainUrl(url: string): boolean {
