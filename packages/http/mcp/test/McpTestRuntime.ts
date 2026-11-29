@@ -136,6 +136,9 @@ export const NotesMcp = new GGMcpSchema({
     contracts: {notes: NotesApiContract, clock: ClockApiContract},
 })
 
+/** The same tools at `mcp-lean`, listed without outputSchema. */
+export const NotesLeanMcp = new GGMcpSchema({...NotesMcp, name: "notes-lean", path: "mcp-lean"})
+
 const USERS: Record<string, {id: string, name: string}> = {
     alice: {id: "u-alice", name: "alice"},
     bob: {id: "u-bob", name: "bob"},
@@ -144,7 +147,7 @@ const USERS: Record<string, {id: string, name: string}> = {
 export const USER_WIRE_HANDLER = USER_WIRE.define(() => ({
     process: async () => {
         const user = USERS[USER_WIRE.get() ?? ""]
-        if (!user) throw new NOT_AUTHORIZED()
+        if (!user) throw new NOT_AUTHORIZED({displayMessage: "Sign in first."})
         USER.set(user)
     },
 }))
@@ -200,7 +203,19 @@ export class McpTestRuntime extends GGRuntime {
                 implementations: {clock: {now: async () => "12:00", broken: async () => ({} as {at: string})}},
                 fill: {ownerId: () => USER.assert().id},
                 defaults: {owner: () => USER.assert().id},
-                visible: tool => tool.name !== "notes_stats" || USER.assert().name === "alice",
+                visible: tools => tools.filter(tool => tool.name !== "notes_stats" || USER.assert().name === "alice"),
+                // Callable, and found by search, but not listed.
+                listed: tools => tools.filter(tool => tool.name !== "clock_broken"),
+                // notes_get takes `first` for the first note's id.
+                inputSchema: (tool, schema) => tool.name !== "notes_get" ? schema : {
+                    ...schema,
+                    properties: {...schema.properties, id: {type: "string", description: "The note's id, or first"}},
+                },
+                input: (tool, args) => {
+                    if (tool.name !== "notes_get" || typeof args.id !== "string" || !args.id.startsWith("first")) return args
+                    if (args.id !== "first") throw new VALIDATION_ERROR([{path: "id", code: "label", message: "Only first"}])
+                    return {...args, id: "n1"}
+                },
                 annotate: tool => tool.method === "remove" ? {destructiveHint: true} : {readOnlyHint: true},
                 format: (tool, output) => tool.name === "clock_now" ? `It is ${String(output)}` : JSON.stringify(output),
                 onCall: async (tool, _ctx, next) => {
@@ -219,6 +234,12 @@ export class McpTestRuntime extends GGRuntime {
                         return {content: [{type: "text", text: hits.join(",")}]}
                     },
                 }],
+            })
+            .mcp(NotesLeanMcp, {
+                implementations: {clock: {now: async () => "12:00", broken: async () => ({} as {at: string})}},
+                fill: {ownerId: () => USER.assert().id},
+                defaults: {owner: () => USER.assert().id},
+                outputSchema: false,
             })
     }
 }

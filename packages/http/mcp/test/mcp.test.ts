@@ -7,13 +7,13 @@ import {GGMcpSchema} from "../src/index-node"
 import {FillAndDefaultRuntime, MissingImplementationRuntime, NoAuthorityRuntime} from "./MissingImplementationRuntime"
 import {CALLS_SEEN, McpTestRuntime, NotesApi, NotesApiContract, NotesMcp} from "./McpTestRuntime"
 
-const mcpUrl = () => `${GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl(NotesApi.name)}/mcp`
+const mcpUrl = (path = "mcp") => `${GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl(NotesApi.name)}/${path}`
 
 const clients: Client[] = []
 
-async function connect(user: string): Promise<Client> {
+async function connect(user: string, path?: string): Promise<Client> {
     const client = new Client({name: "test", version: "0"})
-    await client.connect(new StreamableHTTPClientTransport(new URL(mcpUrl()), {requestInit: {headers: {authorization: `Bearer ${user}`}}}))
+    await client.connect(new StreamableHTTPClientTransport(new URL(mcpUrl(path)), {requestInit: {headers: {authorization: `Bearer ${user}`}}}))
     clients.push(client)
     return client
 }
@@ -35,7 +35,7 @@ describe("MCP over HTTP", () => {
 
     test("lists the tagged methods of the listed contracts, by namespace and snake case", async () => {
         const {tools} = await (await connect("alice")).listTools()
-        expect(tools.map(t => t.name)).toEqual(["notes_list", "notes_get", "notes_create", "notes_by_owner", "notes_remove", "notes_stats", "clock_now", "clock_broken", "search"])
+        expect(tools.map(t => t.name)).toEqual(["notes_list", "notes_get", "notes_create", "notes_by_owner", "notes_remove", "notes_stats", "clock_now", "search"])
     })
 
     test("a tool's schemas come from its contract, docs included", async () => {
@@ -43,7 +43,7 @@ describe("MCP over HTTP", () => {
         const get = tools.find(t => t.name === "notes_get")
         expect(get).toMatchObject({
             description: "One note.",
-            inputSchema: {type: "object", properties: {id: {type: "string", description: "The note's id"}}, required: ["id"]},
+            inputSchema: {type: "object", properties: {id: {type: "string", description: "The note's id, or first"}}, required: ["id"]},
             outputSchema: {type: "object", properties: {id: {type: "string"}, ownerId: {type: "string"}, text: {type: "string"}}},
             annotations: {readOnlyHint: true},
         })
@@ -106,6 +106,7 @@ describe("MCP over HTTP", () => {
             body: JSON.stringify({jsonrpc: "2.0", id: 1, method: "tools/list"}),
         })
         expect(res.status).toBe(401)
+        expect(await res.json()).toEqual({error: "NOT_AUTHORIZED", message: "Sign in first."})
         await expect(connect("mallory")).rejects.toThrow(/NOT_AUTHORIZED/)
     })
 
@@ -144,6 +145,31 @@ describe("MCP over HTTP", () => {
         await expect(bob.callTool({name: "notes_stats", arguments: {}})).rejects.toThrow(/Unknown tool: notes_stats/)
         const alice = await connect("alice")
         expect((await alice.callTool({name: "notes_stats", arguments: {}})).structuredContent).toEqual({result: expect.any(Number)})
+    })
+
+    test("listed: a tool left out of the list is still callable and found by extra tools", async () => {
+        const alice = await connect("alice")
+        expect((await alice.listTools()).tools.map(t => t.name)).not.toContain("clock_broken")
+        expect(text(await alice.callTool({name: "search", arguments: {query: "clock_"}}))).toBe("clock_now,clock_broken")
+        expect(JSON.parse(text(await alice.callTool({name: "clock_broken", arguments: {}})) ?? "")).toMatchObject({error: "SERVER_ERROR"})
+    })
+
+    test("inputSchema and input: a tool's arguments mapped to the contract's input", async () => {
+        const client = await connect("bob")
+        expect((await client.callTool({name: "notes_get", arguments: {id: "first"}})).structuredContent).toMatchObject({id: "n1"})
+        const refused = await client.callTool({name: "notes_get", arguments: {id: "firstly"}})
+        expect(refused.isError).toBe(true)
+        expect(JSON.parse(text(refused) ?? "")).toMatchObject({error: "VALIDATION_ERROR", data: [{path: "id", message: "Only first"}]})
+        // The contract's own route is untouched.
+        expect((await client.callTool({name: "notes_get", arguments: {id: "n1"}})).structuredContent).toMatchObject({id: "n1"})
+    })
+
+    test("outputSchema: false lists no outputSchema, and a call still answers structured content", async () => {
+        const lean = await connect("alice", "mcp-lean")
+        const {tools} = await lean.listTools()
+        expect(tools.find(t => t.name === "notes_get")).toMatchObject({inputSchema: {properties: {id: {description: "The note's id"}}}})
+        expect(tools.filter(t => t.outputSchema)).toEqual([])
+        expect((await lean.callTool({name: "notes_get", arguments: {id: "n1"}})).structuredContent).toEqual({id: "n1", ownerId: "u-alice", text: "hello"})
     })
 
     test("an untagged method is no tool", async () => {

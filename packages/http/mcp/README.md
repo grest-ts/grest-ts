@@ -14,7 +14,7 @@ route would.
 - **Tool names by construction** — `<namespace>_<snake_case(method)>`: `listFiles` of `sites` is `sites_list_files`.
 - **One pipeline** — the schema's `use` (wires, a `GGAuthority`) decides every call, through the HTTP server's own call path.
 - **Schemas from the contract** — `inputSchema`/`outputSchema` are JSON Schema from the input and success schemas, `.docs()` included.
-- **Hooks** — annotations, per-caller visibility, fields filled or defaulted from context, text format, extra tools, a wrapper per call.
+- **Hooks** — annotations, per-caller visibility and listing, argument adapters, fields filled or defaulted from context, text format, extra tools, a wrapper per call.
 
 ## Installation
 
@@ -89,8 +89,9 @@ The server is stateless: `POST /<path>` carries one MCP message; `GET`/`DELETE` 
 ### How a call runs
 
 1. The schema's `use` and the `GGHttp`'s middlewares run on the HTTP request. A refused wire is the HTTP status of its
-   error (a missing credential: 401, with `wwwAuthenticate(req)` as its `WWW-Authenticate` header when given).
-2. `tools/call` runs in a context of its own: filled and defaulted fields, then the wires' scopes for `permission`, the contract's input
+   error with `{"error": "<type>", "message": "<displayMessage or type>"}` (a missing credential: 401, with
+   `wwwAuthenticate(req)` as its `WWW-Authenticate` header when given).
+2. `tools/call` runs in a context of its own: `input`, filled and defaulted fields, then the wires' scopes for `permission`, the contract's input
    schema, the `GGAuthority` for its requirements, and the implementation, all as its HTTP route runs them.
 3. Success: `structuredContent` is the success value and the text content its JSON. MCP's structured content is an
    object, so a success that isn't one (an array, a string, a nullable object) is `{result: value}`, and so is its
@@ -111,8 +112,23 @@ All optional, in `.mcp(schema, options)`. A hook's `ctx` is the MCP request (`re
     // ToolAnnotations: readOnlyHint, destructiveHint, idempotentHint, openWorldHint, title
     annotate: tool => ({readOnlyHint: tool.method.startsWith("list")}),
 
-    // Per-caller listing; a hidden tool is also an unknown tool when called.
-    visible: (tool, ctx) => tool.namespace !== "admin" || UserContext.get().isAdmin,
+    // The tools the caller may call, once per request; one left out is an unknown tool, and isn't listed.
+    visible: (tools, ctx) => UserContext.get().isAdmin ? tools : tools.filter(tool => tool.namespace !== "admin"),
+
+    // What tools/list lists, of the visible tools. Only the listing: the rest stay callable by name and through an
+    // extra tool's `tools` (list a few, search the rest).
+    listed: (tools, ctx) => tools.filter(tool => CORE.includes(tool.name)),
+
+    // How a tool's arguments look, mapped back to its contract's input. The contract and its HTTP route don't change.
+    // `inputSchema` maps the listed JSON Schema (after fill and defaults); `input` maps a call's arguments, before fill,
+    // defaults and the contract's input schema. A contract error it throws is the tool's isError.
+    inputSchema: (tool, schema) => tool.name === "sites_rollback"
+        ? {...schema, properties: {...schema.properties, versionId: {type: "string", description: "A version id, or latest"}}}
+        : schema,
+    input: async (tool, args, ctx) => args.versionId === "latest" ? {...args, versionId: await latestVersion(args.siteId)} : args,
+
+    // false: listed tools carry no outputSchema (a smaller list); structuredContent is sent either way. Default true.
+    outputSchema: false,
 
     // Input fields from the caller's context: left out of inputSchema, and a call that sends one is a VALIDATION_ERROR.
     // A record applies to every tool whose input has the field; a function picks per tool.

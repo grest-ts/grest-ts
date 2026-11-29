@@ -35,7 +35,7 @@ export type GGMcpFill = Record<string, (ctx: GGMcpRequestContext) => unknown | P
 
 /** Calls this server's tools as the caller in context, for an extra tool that searches or dispatches them. */
 export interface GGMcpTools {
-    /** The tools the caller sees, as `tools/list` lists them (extra tools excluded). */
+    /** Every tool the caller may call (`visible`), listed or not, as `tools/list` would list it (extra tools excluded). */
     list(): Promise<Tool[]>
     /** Calls a tool the caller sees, as `tools/call` would (`onCall` included). Unknown or hidden: an McpError. */
     call(name: string, args: Record<string, unknown>): Promise<CallToolResult>
@@ -53,8 +53,20 @@ export interface GGMcpOptions {
     /** Implementations by namespace, for a contract no HTTP schema on this server serves. */
     implementations?: Record<string, object>
     annotate?(tool: GGMcpTool): ToolAnnotations | undefined
-    /** Whether the caller sees the tool. A hidden tool isn't listed, and a call to it is an unknown tool. */
-    visible?(tool: GGMcpTool, ctx: GGMcpRequestContext): boolean | Promise<boolean>
+    /** The tools the caller may call, of `tools`; once per request. A tool left out isn't listed, and a call to it is an
+     *  unknown tool. */
+    visible?(tools: readonly GGMcpTool[], ctx: GGMcpRequestContext): readonly GGMcpTool[] | Promise<readonly GGMcpTool[]>
+    /** The tools `tools/list` lists, of the visible ones; once per list. Only the listing: every visible tool stays
+     *  callable by name and through `GGMcpTools` (a client that lists a few and searches the rest). */
+    listed?(tools: readonly GGMcpTool[], ctx: GGMcpRequestContext): readonly GGMcpTool[] | Promise<readonly GGMcpTool[]>
+    /** The tool's listed inputSchema, from the one built (fill and defaults applied). Only how the tool looks: pair a
+     *  changed field with `input`, which maps the caller's arguments back to the contract's input. */
+    inputSchema?(tool: GGMcpTool, schema: Tool["inputSchema"]): Tool["inputSchema"]
+    /** The caller's arguments as the contract's input takes them, before fill, defaults and the input schema. A thrown
+     *  contract error (e.g. VALIDATION_ERROR) is the tool's isError. */
+    input?(tool: GGMcpTool, args: Record<string, unknown>, ctx: GGMcpRequestContext): Record<string, unknown> | Promise<Record<string, unknown>>
+    /** Whether a listed tool carries its success's outputSchema. Default true; structuredContent is sent either way. */
+    outputSchema?: boolean
     /** Fields every tool whose input has them takes from context, or the fields of each tool. A filled field isn't in
      *  the listed inputSchema, and a call that sends it is a VALIDATION_ERROR. */
     fill?: GGMcpFill | ((tool: GGMcpTool) => GGMcpFill | undefined)
@@ -112,7 +124,7 @@ export function startMcpServer(schema: GGMcpSchema, options: GGMcpOptions = {}, 
             if (refused instanceof SERVER_ERROR) GGLog.error(owner, refused);
             const challenge = refused instanceof NOT_AUTHORIZED ? options.wwwAuthenticate?.(req) : undefined;
             res.writeHead(refused.statusCode, {"content-type": "application/json", ...challenge ? {"www-authenticate": challenge} : {}});
-            res.end(JSON.stringify({error: refused.type}));
+            res.end(JSON.stringify({error: refused.type, message: refused.context?.displayMessage ?? refused.type}));
             return;
         }
         applyResponseMiddleware(res, pipeline);
@@ -151,7 +163,7 @@ function serve(schema: GGMcpSchema, tool: GGMcpTool, options: GGMcpOptions, http
     if (required?.length) inputSchema.required = required;
     else delete inputSchema.required;
     const wrapped = tool.def.success !== undefined && isWrapped(tool.def.success);
-    const outputSchema = outputSchemaOf(tool.def, wrapped);
+    const outputSchema = options.outputSchema === false ? undefined : outputSchemaOf(tool.def, wrapped);
     const annotations = options.annotate?.(tool);
     return {
         tool,
@@ -161,7 +173,7 @@ function serve(schema: GGMcpSchema, tool: GGMcpTool, options: GGMcpOptions, http
         listed: {
             name: tool.name,
             description: tool.def.description,
-            inputSchema,
+            inputSchema: options.inputSchema ? options.inputSchema(tool, inputSchema) : inputSchema,
             ...outputSchema ? {outputSchema} : {},
             ...annotations ? {annotations} : {},
         },
@@ -200,15 +212,26 @@ async function handle(
     res: http.ServerResponse,
 ): Promise<void> {
     const server = new Server({name: schema.name, version: options.version ?? "0.0.0"}, {capabilities: {tools: {}}});
-    const visible = async (tool: ServedTool, ctx: GGMcpRequestContext) => !options.visible || await options.visible(tool.tool, ctx);
+    let visibleOnce: Promise<ReadonlySet<string>> | undefined;
+    // One request, one decision: an extra tool's list and calls reuse it.
+    const visible = (ctx: GGMcpRequestContext): Promise<ReadonlySet<string>> => visibleOnce ??= (async () => {
+        const all = schema.tools;
+        const shown = options.visible ? await options.visible(all, ctx) : all;
+        return new Set(shown.map(tool => tool.name));
+    })();
+    const visibleTools = async (ctx: GGMcpRequestContext) => {
+        const names = await visible(ctx);
+        return [...served.values()].filter(tool => names.has(tool.tool.name));
+    };
     const listed = async (ctx: GGMcpRequestContext) => {
-        const tools = [...served.values()];
-        const shown = await Promise.all(tools.map(tool => visible(tool, ctx)));
-        return tools.filter((_, i) => shown[i]).map(tool => tool.listed);
+        const tools = await visibleTools(ctx);
+        if (!options.listed) return tools.map(tool => tool.listed);
+        const names = new Set((await options.listed(tools.map(tool => tool.tool), ctx)).map(tool => tool.name));
+        return tools.filter(tool => names.has(tool.tool.name)).map(tool => tool.listed);
     };
     const callTool = async (name: string, args: Record<string, unknown>, ctx: GGMcpRequestContext): Promise<CallToolResult> => {
         const tool = served.get(name);
-        if (!tool || !await visible(tool, ctx)) throw new McpError(ErrorCode.InvalidParams, `Unknown tool: ${name}`);
+        if (!tool || !(await visible(ctx)).has(name)) throw new McpError(ErrorCode.InvalidParams, `Unknown tool: ${name}`);
         // A context of its own per call, as an HTTP request has: one call's state never reaches the next.
         return new GGContext("mcp-call", GGContextStore.tryGetContext()).run(() => {
             const next = () => runTool(tool, args, ctx, options);
@@ -225,7 +248,10 @@ async function handle(
         const args = params.arguments ?? {};
         const extraTool = extraTools.get(params.name);
         if (extraTool) {
-            return extraTool.call(args, ctx, {list: () => listed(ctx), call: (name, toolArgs) => callTool(name, toolArgs, ctx)});
+            return extraTool.call(args, ctx, {
+                list: async () => (await visibleTools(ctx)).map(tool => tool.listed),
+                call: (name, toolArgs) => callTool(name, toolArgs, ctx),
+            });
         }
         return callTool(params.name, args, ctx);
     });
@@ -254,7 +280,8 @@ function contextOf(
 
 async function runTool(tool: ServedTool, args: Record<string, unknown>, ctx: GGMcpRequestContext, options: GGMcpOptions): Promise<CallToolResult> {
     try {
-        const result = await tool.run(await filled(tool, args, ctx));
+        const adapted = options.input ? await options.input(tool.tool, args, ctx) : args;
+        const result = await tool.run(await filled(tool, adapted, ctx));
         return result.success === true ? success(tool, result, options) : failure(tool.tool.def, result);
     } catch (error: unknown) {
         const failed: ERROR<string, unknown> = ERROR.fromUnknown(error);
