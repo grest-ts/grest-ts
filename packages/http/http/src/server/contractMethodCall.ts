@@ -15,8 +15,6 @@ export interface GGContractMethodCallConfig {
     use: readonly GGTransportMiddleware[]
     /** The transport's own input parsing (an HTTP codec's); by default the contract's input schema. */
     validateInput?: (rawInput: unknown) => unknown
-    /** What its failures are logged as; by default the api name. */
-    logAs?: object
 }
 
 /** Runs one call of a contract method once its transport has read the request and run its middleware. Never throws. */
@@ -36,24 +34,21 @@ export function contractMethodCall(config: GGContractMethodCallConfig): GGContra
     const scopes = contract.permission && GGPermissionChecker.scopesOf(contract.permission);
     const requirements = GGPermissionChecker.requirementsOf(contract.permission);
     const call = {api, method};
-    const logAs = config.logAs ?? {name: api};
+    const logAs = {name: api};
     const validate = config.validateInput ?? ((rawInput: unknown) => GGContractExecutor.parseInput(contract.input, rawInput));
 
     return async (rawInput) => {
-        let rpcResult: OK<unknown> | ERROR<string, unknown>;
         try {
             await permissionsChecker.assert(api, method, scopes);
             const input = validate(rawInput);
             if (authority) await authority.authorize(call, requirements, input);
             // checkPermissionsAtStart guarantees an authority when there are requirements; fail closed if it was bypassed.
             else if (requirements.length) throw new Error(`${api}.${method} has requirements but no authority`);
-            rpcResult = {success: true, type: "OK", data: await implFn(input)};
+            return {success: true, type: "OK", data: await implFn(input)};
         } catch (error: unknown) {
-            rpcResult = ERROR.fromUnknown(error);
-            if (rpcResult instanceof SERVER_ERROR || (rpcResult as ERROR<string, unknown>).hasDebugContext()) {
-                GGLog.error(logAs, rpcResult);
-            }
+            const failed: ERROR<string, unknown> = ERROR.fromUnknown(error);
+            if (failed instanceof SERVER_ERROR || (failed as ERROR<string, unknown>).hasDebugContext()) GGLog.error(logAs, failed);
+            return failed;
         }
-        return rpcResult;
     };
 }

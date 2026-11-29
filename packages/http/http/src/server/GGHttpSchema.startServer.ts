@@ -89,7 +89,6 @@ function setupRoutes<TContract extends GGContractApiDefinition>(
             implementation,
             use: apiMiddlewares,
             validateInput: requestParser.validateInput,
-            logAs: httpSchema,
         })
         const cookieWriteNames = new Set((codec.updatesCookies ?? []).map(k => k.name))
         server._registerRoute(codec.method, pathPrefix + codec.path, async (req: http.IncomingMessage, res: http.ServerResponse): Promise<string> => {

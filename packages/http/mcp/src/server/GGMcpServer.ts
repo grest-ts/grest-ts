@@ -71,12 +71,14 @@ interface ServedTool {
     tool: GGMcpTool
     listed: Tool
     fill: GGMcpFill
+    /** The success isn't an object, so it is `{result}`. */
+    wrapped: boolean
     run: GGContractMethodCall
 }
 
 type JsonObjectSchema = Tool["inputSchema"];
 
-export function startMcpServer(schema: GGMcpSchema, options: GGMcpOptions, http: GGHttpServer, middlewares: readonly GGTransportMiddleware[]): void {
+export function startMcpServer(schema: GGMcpSchema, options: GGMcpOptions = {}, http: GGHttpServer, middlewares: readonly GGTransportMiddleware[]): void {
     const served = new Map(schema.tools.map(tool => [tool.name, serve(schema, tool, options, http)]));
     const extraTools = new Map((options.extraTools ?? []).map(extra => [extra.tool.name, extra]));
     for (const name of extraTools.keys()) {
@@ -88,10 +90,14 @@ export function startMcpServer(schema: GGMcpSchema, options: GGMcpOptions, http:
     }
 
     const pipeline = [...schema.use, ...middlewares];
-    for (const mw of pipeline) http.registerCorsHeaders(Object.keys(mw.headers ?? {}));
+    for (const mw of pipeline) {
+        http.registerCorsHeaders(Object.keys(mw.headers ?? {}));
+        http.registerCorsExposeHeaders(Object.keys(mw.responseHeaders ?? {}));
+    }
     http.registerCorsHeaders(["mcp-protocol-version"]);
     http.registerCorsExposeHeaders(["mcp-session-id"]);
 
+    const extraListed = [...extraTools.values()].map(extra => extra.tool);
     const path = "/" + schema.path;
     const owner = `mcp:${schema.name}`;
     http.registerRoute("POST", path, async (req, res) => {
@@ -105,7 +111,7 @@ export function startMcpServer(schema: GGMcpSchema, options: GGMcpOptions, http:
             res.end(JSON.stringify({error: refused.type}));
             return;
         }
-        await handle(schema, options, served, extraTools, req, res);
+        await handle(schema, options, served, extraTools, extraListed, req, res);
     }, owner);
     for (const method of ["GET", "DELETE"] as const) {
         // Stateless: no session to stream to or end.
@@ -133,11 +139,13 @@ function serve(schema: GGMcpSchema, tool: GGMcpTool, options: GGMcpOptions, http
         delete inputSchema.properties?.[field];
     }
     if (inputSchema.required) inputSchema.required = inputSchema.required.filter(field => !(field in fill));
-    const outputSchema = outputSchemaOf(tool.def);
+    const wrapped = tool.def.success !== undefined && isWrapped(tool.def.success);
+    const outputSchema = outputSchemaOf(tool.def, wrapped);
     const annotations = options.annotate?.(tool);
     return {
         tool,
         fill,
+        wrapped,
         listed: {
             name: tool.name,
             description: tool.def.description,
@@ -159,15 +167,16 @@ async function handle(
     options: GGMcpOptions,
     served: ReadonlyMap<string, ServedTool>,
     extraTools: ReadonlyMap<string, GGMcpExtraTool>,
+    extraListed: readonly Tool[],
     req: http.IncomingMessage,
     res: http.ServerResponse,
 ): Promise<void> {
     const server = new Server({name: schema.name, version: options.version ?? "0.0.0"}, {capabilities: {tools: {}}});
     const visible = async (tool: ServedTool, ctx: GGMcpRequestContext) => !options.visible || await options.visible(tool.tool, ctx);
     const listed = async (ctx: GGMcpRequestContext) => {
-        const tools: Tool[] = [];
-        for (const tool of served.values()) if (await visible(tool, ctx)) tools.push(tool.listed);
-        return tools;
+        const tools = [...served.values()];
+        const shown = await Promise.all(tools.map(tool => visible(tool, ctx)));
+        return tools.filter((_, i) => shown[i]).map(tool => tool.listed);
     };
     const callTool = async (name: string, args: Record<string, unknown>, ctx: GGMcpRequestContext): Promise<CallToolResult> => {
         const tool = served.get(name);
@@ -181,7 +190,7 @@ async function handle(
 
     server.setRequestHandler(ListToolsRequestSchema, async (_request, extra) => {
         const ctx = contextOf(req, extra);
-        return {tools: [...await listed(ctx), ...[...extraTools.values()].map(extra => extra.tool)]};
+        return {tools: [...await listed(ctx), ...extraListed]};
     });
     server.setRequestHandler(CallToolRequestSchema, async ({params}, extra) => {
         const ctx = contextOf(req, extra, params._meta?.progressToken);
@@ -239,7 +248,7 @@ function success(tool: ServedTool, result: OK<unknown>, options: GGMcpOptions): 
     const value: unknown = JSON.parse(json);
     return {
         content: [{type: "text", text: options.format?.(tool.tool, value) ?? json}],
-        structuredContent: isWrapped(schema) ? {result: value} : value as Record<string, unknown>,
+        structuredContent: tool.wrapped ? {result: value} : value as Record<string, unknown>,
     };
 }
 
@@ -276,9 +285,9 @@ function isWrapped(schema: NonNullable<GGContractMethod["success"]>): boolean {
     return desc.node.kind !== "object" || desc.nullable || desc.optional;
 }
 
-function outputSchemaOf(def: GGContractMethod): JsonObjectSchema | undefined {
+function outputSchemaOf(def: GGContractMethod, wrapped: boolean): JsonObjectSchema | undefined {
     if (!def.success) return undefined;
     const json = schemaDescriptionToOpenApi(def.success.toSchemaDescription());
-    if (!isWrapped(def.success)) return json as JsonObjectSchema;
+    if (!wrapped) return json as JsonObjectSchema;
     return {type: "object", properties: {result: json as Record<string, unknown>}, required: ["result"]};
 }

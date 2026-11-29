@@ -10,6 +10,6 @@ declare module "@grest-ts/http" {
 }
 
 GGHttp.prototype.mcp = function (this: GGHttp, schema: GGMcpSchema<any>, options?: GGMcpOptions): GGHttp {
-    startMcpServer(schema, options ?? {}, this.httpServer, this.middlewares);
+    startMcpServer(schema, options, this.httpServer, this.middlewares);
     return this;
 };
