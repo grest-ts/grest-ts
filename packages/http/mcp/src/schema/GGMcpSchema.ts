@@ -8,6 +8,8 @@ export interface GGMcpSchemaConfig<TContracts extends GGMcpContracts> {
     name: string
     /** Where it is served, like GGHttpSchema's `pathPrefix`: "mcp" serves `/mcp`. */
     path: string
+    /** Also served at every path under `path` (`/mcp/<label>`), e.g. so a client can add the server more than once. */
+    subPaths?: boolean
     /** Wires and a GGAuthority, as on GGHttpSchema: they decide every call. */
     use?: readonly GGTransportMiddleware[]
     /** Serves the methods carrying any of these tags. */
@@ -39,6 +41,7 @@ export class GGMcpSchema<TContracts extends GGMcpContracts = GGMcpContracts> {
 
     public readonly name: string
     public readonly path: string
+    public readonly subPaths: boolean
     public readonly use: readonly GGTransportMiddleware[]
     public readonly tags: readonly GGMethodTag[]
     public readonly contracts: TContracts
@@ -47,6 +50,7 @@ export class GGMcpSchema<TContracts extends GGMcpContracts = GGMcpContracts> {
     constructor(config: GGMcpSchemaConfig<TContracts>) {
         this.name = config.name;
         this.path = config.path;
+        this.subPaths = config.subPaths ?? false;
         this.use = Object.freeze([...config.use ?? []]);
         this.tags = Object.freeze([...config.tags]);
         this.contracts = config.contracts;

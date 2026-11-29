@@ -136,8 +136,8 @@ export const NotesMcp = new GGMcpSchema({
     contracts: {notes: NotesApiContract, clock: ClockApiContract},
 })
 
-/** The same tools at `mcp-lean`, listed without outputSchema. */
-export const NotesLeanMcp = new GGMcpSchema({...NotesMcp, name: "notes-lean", path: "mcp-lean"})
+/** The same tools at `mcp-lean` and every path under it, listed without outputSchema. */
+export const NotesLeanMcp = new GGMcpSchema({...NotesMcp, name: "notes-lean", path: "mcp-lean", subPaths: true})
 
 const USERS: Record<string, {id: string, name: string}> = {
     alice: {id: "u-alice", name: "alice"},

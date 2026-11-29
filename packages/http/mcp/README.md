@@ -48,6 +48,7 @@ import {GGMcpSchema} from "@grest-ts/mcp"
 export const AppMcp = new GGMcpSchema({
     name: "my-app",                 // the server name reported on initialize
     path: "mcp",                    // served at /mcp
+    subPaths: true,                 // and /mcp/<anything> (optional: a client adds the server more than once)
     use: [USER_TOKEN_WIRE, APP_AUTHORITY],
     tags: ["mcp"],                  // serves the methods carrying any of these
     contracts: {sites: SitesApiContract, workspaces: WorkspaceApiContract},   // key = namespace

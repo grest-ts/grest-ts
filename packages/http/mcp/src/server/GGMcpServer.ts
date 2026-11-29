@@ -115,8 +115,9 @@ export function startMcpServer(schema: GGMcpSchema, options: GGMcpOptions = {}, 
 
     const extraListed = [...extraTools.values()].map(extra => extra.tool);
     const path = "/" + schema.path;
+    const paths = schema.subPaths ? [path, `${path}/*`] : [path];
     const owner = `mcp:${schema.name}`;
-    http.registerRoute("POST", path, async (req, res) => {
+    const post = async (req: http.IncomingMessage, res: http.ServerResponse) => {
         try {
             await applyRequestMiddleware(req, queryOf(req), pipeline);
         } catch (error: unknown) {
@@ -129,12 +130,15 @@ export function startMcpServer(schema: GGMcpSchema, options: GGMcpOptions = {}, 
         }
         applyResponseMiddleware(res, pipeline);
         await handle(schema, options, served, extraTools, extraListed, req, res);
-    }, owner);
-    for (const method of ["GET", "DELETE"] as const) {
-        // Stateless: no session to stream to or end.
-        http.registerRoute(method, path, async (_req, res) => {
-            res.writeHead(405, {allow: "POST"}).end();
-        }, owner);
+    };
+    for (const at of paths) {
+        http.registerRoute("POST", at, post, owner);
+        for (const method of ["GET", "DELETE"] as const) {
+            // Stateless: no session to stream to or end.
+            http.registerRoute(method, at, async (_req, res) => {
+                res.writeHead(405, {allow: "POST"}).end();
+            }, owner);
+        }
     }
     http.announce(path, owner);
 }

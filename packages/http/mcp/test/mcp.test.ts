@@ -172,6 +172,12 @@ describe("MCP over HTTP", () => {
         expect((await lean.callTool({name: "notes_get", arguments: {id: "n1"}})).structuredContent).toEqual({id: "n1", ownerId: "u-alice", text: "hello"})
     })
 
+    test("subPaths: served under its path too, and only there", async () => {
+        const labelled = await connect("alice", "mcp-lean/my-label")
+        expect((await labelled.listTools()).tools.map(t => t.name)).toContain("notes_get")
+        await expect(connect("alice", "mcp/my-label")).rejects.toThrow()
+    })
+
     test("an untagged method is no tool", async () => {
         await expect((await connect("alice")).callTool({name: "notes_reset", arguments: {}})).rejects.toThrow(/Unknown tool: notes_reset/)
     })
