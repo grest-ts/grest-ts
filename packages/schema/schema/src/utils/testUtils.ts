@@ -130,6 +130,7 @@ export function testStringify(name: string, schema: GGSchema<any>, cases: String
         cases.forEach(({value, expected}) => {
             it(`stringify ${label(value)}`, () => {
                 const result = schema.stringify(value);
+                expect(typeof result).toBe("string");
                 const parsed = JSON.parse(result!);
                 expect(parsed).toEqual(expected);
                 // For objects, also verify no extra keys

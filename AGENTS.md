@@ -634,7 +634,7 @@ const item = await client.get({id: 1}).orDefault(() => defaultItem)
 | MySQL | `@grest-ts/db-mysql` | `GGMysql`, `GGMysqlConfig` |
 | PostgreSQL | `@grest-ts/db-postgre` | `GGPostgre` |
 | Internal APIs between your services | `@grest-ts/service-auth` | `GGInternalOnly`, `GGSharedSecret` |
-| MCP tools: a contract served over MCP | `@grest-ts/mcp` | `GGMcpSchema`, `new GGHttp(server).mcp(schema, impl)` |
+| MCP tools: a contract served over MCP | `@grest-ts/mcp` | `GGMcpEndpoint`, `GGMcpSchema`, `GGMcp.tool`, `new GGHttp(server).mcp(schema, impl)` |
 
 ---
 

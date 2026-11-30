@@ -85,9 +85,9 @@ export class AOT_Stringify {
             case 'uint16':
             case 'uint32':
             case 'bit':
-                return v; // Numbers/bits stringify as themselves
             case 'boolean':
-                return v; // Booleans stringify as themselves
+                // A string even at the root: `0` and `false` as the whole value are falsy.
+                return `(''+${v})`;
             default:
                 return `JSON.stringify(${v})`;
         }
@@ -106,9 +106,9 @@ export class AOT_Stringify {
         const values = def.values;
         if (values.length === 1) {
             const val = values[0];
-            return typeof val === 'string' ? JSON.stringify(JSON.stringify(val)) : String(val);
+            return JSON.stringify(JSON.stringify(val));
         }
-        return values.some((val) => typeof val === 'string') ? `JSON.stringify(${v})` : v;
+        return values.some((val) => typeof val === 'string') ? `JSON.stringify(${v})` : `(''+${v})`;
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -195,7 +195,8 @@ export class AOT_Stringify {
                 elemDef.type === 'posInt' || elemDef.type === 'int8' || elemDef.type === 'int16' ||
                 elemDef.type === 'int32' || elemDef.type === 'uint8' || elemDef.type === 'uint16' ||
                 elemDef.type === 'uint32' || elemDef.type === 'bit') {
-                return `'['+${v}.join(',')+']'`;
+                // join writes a null element as nothing: `[1,]`.
+                return elemDef.nullable || elemDef.optional ? `JSON.stringify(${v})` : `'['+${v}.join(',')+']'`;
             }
         }
 

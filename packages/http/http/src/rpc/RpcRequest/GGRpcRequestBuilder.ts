@@ -1,9 +1,8 @@
 import type {HttpMethod} from "@grest-ts/common";
 import {GGContractMethod} from "@grest-ts/schema";
 import {ClientHttpRouteToRpcTransformClientConfig, GGHttpFetchRequest} from "../../schema/GGHttpSchema";
-import {GGContextKey, type GGConnectionSettings, type GGTransportMiddleware} from "@grest-ts/context";
-import {GGContextKeySynchronizer} from "../../client/GGContextKeySynchronizer";
-import {outboundWires} from "../../schema/GGWireAlternatives";
+import type {GGTransportMiddleware} from "@grest-ts/context";
+import {applyOutboundWires} from "../../client/applyOutboundWires";
 
 export class GGRpcRequestBuilder {
 
@@ -46,19 +45,7 @@ export class GGRpcRequestBuilder {
                 body: undefined
             }
         }
-        for (const mw of outboundWires(this.middlewares ?? [])) {
-            if (mw instanceof GGContextKey) {
-                await GGContextKeySynchronizer.waitFor(mw)
-            }
-        }
-        let settings: GGConnectionSettings | undefined
-        for (const mw of this.middlewares ?? []) {
-            mw.update?.(result)
-            if (mw.connectionSettings) {
-                settings ??= {}
-                mw.connectionSettings(settings)
-            }
-        }
+        const settings = await applyOutboundWires(this.middlewares, result)
         if (settings) result.connectionSettings = settings
         return result
     }

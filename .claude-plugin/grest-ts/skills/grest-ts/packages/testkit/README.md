@@ -266,6 +266,14 @@ await alice.user.create({name: "taken"})
     .withContext({displayMessage: expect.stringContaining("Validation Failed")});
 ```
 
+A schema call's `.result()` resolves to how it ended instead of throwing on an error it wasn't told to expect: an `OK`
+(`{success: true, data}`) or the error object. For a table of cases with different outcomes:
+
+```typescript
+const result = await alice.user.get({id}).result()
+expect(result.success ? "allowed" : result.type).toBe("FORBIDDEN")
+```
+
 ### Chaining with interceptors
 
 Assertions chain naturally with `.with()` and `.waitFor()`:
@@ -496,6 +504,25 @@ Don't construct a service in a test body and expect `mockOf`/`spyOn` to reach it
 
 A schema mock or spy sees the input the server would: the route's codec reads path params, query string and body,
 and the contract parses them (`.toEqual({id: 7})` on a `GET("items/:id")` route).
+
+### A default answer for a describe block: `.byDefault()`
+
+A method every call of a block depends on (a session check, a token endpoint) can be answered once, in the describe
+body, instead of with `.with()` on each call:
+
+```typescript
+describe("an app's calls", () => {
+    IdentityApi.mock.connection.byDefault({active: true})   // or byDefault(input => …)
+
+    test("a revoked connection", async () => {
+        await app.list().with(IdentityApi.mock.connection.andReturn({active: false})).toBeError(FORBIDDEN)
+    })
+})
+```
+
+It answers every call of the method from the block's `beforeAll` to its `afterAll`, a running service's included, and
+has no count to check. A test's own mock or spy of the method handles the call instead while it is active; an inner
+block's default wins over an outer one's.
 
 ### Which calls a schema mock or spy reaches
 

@@ -225,6 +225,14 @@ testUtils('IsLiteral', () => {
         {value: true, expected: true},
     ]);
 
+    testStringify('stringify a falsy single literal', IsLiteral(0), [
+        {value: 0, expected: 0},
+    ]);
+
+    testStringify('stringify a false single literal', IsLiteral(false), [
+        {value: false, expected: false},
+    ]);
+
     testStringify('stringify mixed literals', IsLiteral('auto', 0, false), [
         {value: 'auto', expected: 'auto'},
         {value: 0, expected: 0},

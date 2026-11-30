@@ -15,6 +15,13 @@ export class HttpHandler {
     constructor() {
         // Targets are services on this machine, often with self-signed certificates.
         this.proxy = httpProxy.createProxyServer({secure: false});
+        // http-proxy ends the upstream request on the request's 'aborted', which node doesn't emit once the body is
+        // read: a client that leaves mid-response would leave the call running (its GGCall.signal never aborts).
+        this.proxy.on("proxyReq", (proxyReq, _req, res) => {
+            res.on("close", () => {
+                if (!res.writableFinished) proxyReq.destroy();
+            });
+        });
     }
 
     public setResolver(resolver: HttpResolver) {

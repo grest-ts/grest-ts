@@ -66,6 +66,7 @@
     "packages/http/http/testkit/**/*",
     "packages/http/mcp/src/**/*",
     "packages/http/mcp/test/**/*",
+    "packages/http/mcp/testkit/**/*",
     "packages/http/websocket/src/**/*",
     "packages/http/websocket/testkit/**/*",
     "packages/ipc/src/**/*",

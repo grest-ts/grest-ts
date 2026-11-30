@@ -1,16 +1,21 @@
 import type http from "http";
-import {ERROR, FORBIDDEN, GGContractExecutor, GGContractImplementation, GGContractMethod, OK, SERVER_ERROR} from "@grest-ts/schema";
+import {ERROR, type ERROR_JSON, FORBIDDEN, GGContractExecutor, GGContractImplementation, GGContractMethod, OK, PAYLOAD_TOO_LARGE, SERVER_ERROR} from "@grest-ts/schema";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GGLocator} from "@grest-ts/locator";
-import {abortedOnClose, applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, DEFAULT_MAX_BODY_BYTES, GGAuthority, GGCall, GGContractMethodCall, GGHttpServer, readBody, wireChallengeOf} from "@grest-ts/http";
+import {abortedOnClose, announcedApi, applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, DEFAULT_MAX_BODY_BYTES, GGAuthority, GGCall, GGContractMethodCall, GGHttpServer, readBody, wireChallengeOf} from "@grest-ts/http";
 import {schemaDescriptionToOpenApi} from "@grest-ts/openapi";
 import {GGLog} from "@grest-ts/logger";
+import {GG_METRICS} from "@grest-ts/metrics";
+import type {GGMcpEndpoint} from "../schema/GGMcpEndpoint";
 import type {GGMcpSchema, GGMcpTool} from "../schema/GGMcpSchema";
 import {PACKAGE_VERSION} from "../_dedupCheck";
+import {GGMcpMetrics} from "./GGMcpMetrics";
 
 export const MCP_PROTOCOL_VERSION = "2026-07-28";
 
 const PAGE_SIZE = 100;
+/** Room for the JSON-RPC envelope around a tool's arguments, which the tool's maxBodyBytes doesn't count. */
+const ENVELOPE_BYTES = 64 * 1024;
 const LIST_TTL_MS = 5 * 60_000;
 const KEEPALIVE_MS = 10_000;
 
@@ -22,13 +27,25 @@ const INTERNAL_ERROR = -32603;
 const HEADER_MISMATCH = -32020;
 const UNSUPPORTED_PROTOCOL_VERSION = -32022;
 
+const RPC_ERROR_NAMES: Record<number, string> = {
+    [PARSE_ERROR]: "PARSE_ERROR",
+    [INVALID_REQUEST]: "INVALID_REQUEST",
+    [METHOD_NOT_FOUND]: "METHOD_NOT_FOUND",
+    [INVALID_PARAMS]: "INVALID_PARAMS",
+    [INTERNAL_ERROR]: "INTERNAL_ERROR",
+    [HEADER_MISMATCH]: "HEADER_MISMATCH",
+    [UNSUPPORTED_PROTOCOL_VERSION]: "UNSUPPORTED_PROTOCOL_VERSION",
+};
+const SERVED_METHODS = new Set(["server/discover", "tools/list", "tools/call"]);
+
 type JsonObject = Record<string, unknown>
 type RequestId = string | number
 
 interface ServedTool {
-    schema: GGMcpSchema<any>
+    /** Its schema's name, the contract's. */
+    api: string
     tool: GGMcpTool
-    listed: JsonObject
+    listed: GGMcpListedTool
     run: GGContractMethodCall
 }
 
@@ -48,19 +65,34 @@ class RpcFailure extends Error {
     }
 }
 
-const ENDPOINTS = new WeakMap<GGHttpServer, Map<string, McpEndpoint>>();
+/** The api name service discovery knows the endpoint by. */
+export function mcpDiscoveryApi(endpoint: GGMcpEndpoint): string {
+    return announcedApi(ownerOf(endpoint), "/" + endpoint.path);
+}
 
-/** Serves the schema's tools at its path, joining the endpoint an earlier schema of that path started. */
+function ownerOf(endpoint: GGMcpEndpoint): string {
+    return `mcp:${endpoint.path}`;
+}
+
+const ENDPOINTS = new WeakMap<GGHttpServer, Map<GGMcpEndpoint, McpEndpoint>>();
+
+/** Serves the schema's tools at its endpoint, joining the schemas mounted there before it. */
 export function mountMcp(schema: GGMcpSchema<any>, implementation: GGContractImplementation<any>, http: GGHttpServer, middlewares: readonly GGTransportMiddleware[]): void {
     http._registerContractSurface({
         name: `MCP ${schema.name}`,
-        apiMiddlewares: schema.use,
+        apiMiddlewares: schema.endpoint.use,
         contract: {methods: Object.fromEntries(schema.tools.map(tool => [tool.method, tool.def]))},
     });
-    let byPath = ENDPOINTS.get(http);
-    if (!byPath) ENDPOINTS.set(http, byPath = new Map());
-    let endpoint = byPath.get(schema.path);
-    if (!endpoint) byPath.set(schema.path, endpoint = new McpEndpoint(http, schema, middlewares));
+    let byEndpoint = ENDPOINTS.get(http);
+    if (!byEndpoint) ENDPOINTS.set(http, byEndpoint = new Map());
+    let endpoint = byEndpoint.get(schema.endpoint);
+    if (!endpoint) {
+        const path = schema.endpoint.path;
+        if ([...byEndpoint.keys()].some(other => other.path === path)) {
+            throw new Error(`MCP /${path}: ${schema.name}'s GGMcpEndpoint is another one than an earlier schema's on that path; share one GGMcpEndpoint`);
+        }
+        byEndpoint.set(schema.endpoint, endpoint = new McpEndpoint(http, schema, middlewares));
+    }
     endpoint.add(schema, implementation, middlewares);
 }
 
@@ -69,87 +101,127 @@ class McpEndpoint {
     private readonly tools = new Map<string, ServedTool>();
     private readonly serverInfo = {name: GGLocator.getScope().serviceName, version: PACKAGE_VERSION};
     private readonly http: GGHttpServer;
-    /** The schema whose caller wires every schema of the path has. */
-    private readonly wiresOf: string;
+    private readonly endpoint: GGMcpEndpoint;
+    private readonly at: string;
+    /** The first schema mounted, whose GGHttp's middleware every other schema's must be. */
+    private readonly firstName: string;
+    private readonly middlewares: readonly GGTransportMiddleware[];
     private readonly wires: readonly GGTransportMiddleware[];
 
     constructor(http: GGHttpServer, first: GGMcpSchema<any>, middlewares: readonly GGTransportMiddleware[]) {
         this.http = http;
-        this.wiresOf = first.name;
-        this.wires = callerWires(first, middlewares);
-        const at = "/" + first.path;
-        const owner = `mcp:${first.path}`;
+        this.endpoint = first.endpoint;
+        this.firstName = first.name;
+        this.middlewares = middlewares;
+        this.wires = [...this.endpoint.use.filter(mw => !(mw instanceof GGAuthority)), ...middlewares];
+        this.at = "/" + this.endpoint.path;
+        const owner = ownerOf(this.endpoint);
         http.registerCorsHeaders(["mcp-protocol-version", "mcp-method", "mcp-name"]);
         http.registerCorsExposeHeaders(["www-authenticate"]);
         for (const mw of this.wires) {
             http.registerCorsHeaders(Object.keys(mw.headers ?? {}));
             http.registerCorsExposeHeaders(Object.keys(mw.responseHeaders ?? {}));
         }
-        http.registerRoute("POST", at, this.post, owner);
-        for (const method of ["GET", "DELETE"] as const) {
-            http.registerRoute(method, at, async (_req, res) => {
-                res.writeHead(405, {allow: "POST"}).end();
-            }, owner);
+        for (const path of this.endpoint.subPaths ? [this.at, `${this.at}/*`] : [this.at]) {
+            http.registerRoute("POST", path, this.post, owner);
+            for (const method of ["GET", "DELETE"] as const) {
+                http.registerRoute(method, path, async (_req, res) => {
+                    res.writeHead(405, {allow: "POST"}).end();
+                }, owner);
+            }
         }
-        http.announce(at, owner);
+        http.announce(this.at, owner);
     }
 
     public add(schema: GGMcpSchema<any>, implementation: GGContractImplementation<any>, middlewares: readonly GGTransportMiddleware[]): void {
-        const wires = callerWires(schema, middlewares);
-        if (wires.length !== this.wires.length || wires.some((mw, i) => mw !== this.wires[i])) {
-            throw new Error(`MCP /${schema.path}: ${schema.name} and ${this.wiresOf} identify the caller with different wires; every schema of a path needs the same ones (its authority may differ)`);
+        if (middlewares.length !== this.middlewares.length || middlewares.some((mw, i) => mw !== this.middlewares[i])) {
+            throw new Error(`MCP ${this.at}: ${schema.name} and ${this.firstName} are mounted through GGHttps with different .use() middleware; mount an endpoint's schemas through the same`);
         }
         for (const tool of schema.tools) {
             const taken = this.tools.get(tool.name);
-            if (taken) throw new Error(`MCP /${schema.path}: tool ${tool.name} is both ${schema.name}.${tool.method} and ${taken.schema.name}.${taken.tool.method}`);
+            if (taken) throw new Error(`MCP ${this.at}: tool ${tool.name} is both ${schema.name}.${tool.method} and ${taken.api}.${taken.tool.method}`);
             this.tools.set(tool.name, {
-                schema,
+                api: schema.name,
                 tool,
                 listed: listedTool(tool),
-                run: contractMethodCall({api: schema.name, method: tool.method, contract: tool.def, implementation, use: schema.use}),
+                run: contractMethodCall({
+                    api: schema.name,
+                    method: tool.method,
+                    transport: "mcp",
+                    contract: tool.def,
+                    implementation,
+                    use: this.endpoint.use,
+                }),
             });
         }
     }
 
     private post = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
-        let body: string;
+        const startTime = performance.now();
+        const sent = header(req, "mcp-method");
+        const method = sent !== undefined && SERVED_METHODS.has(sent) ? sent : "other";
+        let result = "INTERNAL_ERROR";
+        try {
+            result = await this.answer(req, res);
+        } finally {
+            if (GG_METRICS.has()) {
+                const labels = {endpoint: this.at, method};
+                GGMcpMetrics.requests.inc(1, {...labels, result});
+                GGMcpMetrics.requestDuration.observe(performance.now() - startTime, labels);
+            }
+        }
+    };
+
+    /** Answers the request; returns its `result` label. */
+    private async answer(req: http.IncomingMessage, res: http.ServerResponse): Promise<string> {
+        let body: Buffer;
         try {
             if (!this.http.allowsOrigin(req)) throw new FORBIDDEN({displayMessage: "Origin not allowed"});
             await applyRequestMiddleware(req, queryOf(req), this.wires);
-            body = (await readBody(req, DEFAULT_MAX_BODY_BYTES)).toString("utf8");
+            body = await readBody(req, this.bodyLimitOf(req));
         } catch (error: unknown) {
-            refuse(res, error, this.wires);
-            return;
+            return refuse(res, error, this.wires);
         }
         applyResponseMiddleware(res, this.wires);
 
         let id: RequestId | null = null;
         try {
-            const message = parseMessage(body);
+            const message = parseMessage(body.toString("utf8"));
             if (!("id" in message)) {
                 // No client notification is defined on Streamable HTTP in this revision.
                 res.writeHead(202).end();
-                return;
+                return "OK";
             }
             id = requestIdOf(message.id);
             checkHeaders(req, message);
             const params = message.params ?? {};
-            if (message.method === "server/discover") return sendJson(res, 200, {jsonrpc: "2.0", id, result: this.discover()});
-            if (message.method === "tools/list") return sendJson(res, 200, {jsonrpc: "2.0", id, result: this.list(params)});
-            if (message.method === "tools/call") return await this.call(req, res, id, params);
-            throw new RpcFailure(METHOD_NOT_FOUND, `Method not found: ${message.method}`);
+            if (message.method === "server/discover") sendJson(res, 200, {jsonrpc: "2.0", id, result: this.discover()});
+            else if (message.method === "tools/list") sendJson(res, 200, {jsonrpc: "2.0", id, result: this.list(params)});
+            else if (message.method === "tools/call") return await this.call(res, id, params, body.length);
+            else throw new RpcFailure(METHOD_NOT_FOUND, `Method not found: ${message.method}`);
+            return "OK";
         } catch (error: unknown) {
             // Mid-stream, only the server can end it: it destroys a half-sent response.
             if (res.headersSent) throw error;
+            if (error instanceof PAYLOAD_TOO_LARGE) return refuse(res, error, this.wires);
             const failed = error instanceof RpcFailure ? error : internalError(error);
             sendJson(res, failed.status, {jsonrpc: "2.0", id, error: {code: failed.code, message: failed.message, data: failed.data}});
+            return RPC_ERROR_NAMES[failed.code];
         }
-    };
+    }
 
-    private discover(): JsonObject {
+    /** A tool call's own tool's limit and the envelope, the tool named by its Mcp-Name (checkHeaders holds the body
+     *  to it); else the default. */
+    private bodyLimitOf(req: http.IncomingMessage): number {
+        const tool = header(req, "mcp-method") === "tools/call" ? this.tools.get(decoded(header(req, "mcp-name")) ?? "") : undefined;
+        return tool ? (tool.tool.def.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES) + ENVELOPE_BYTES : DEFAULT_MAX_BODY_BYTES;
+    }
+
+    private discover(): GGMcpDiscovery {
         return {
             resultType: "complete",
             supportedVersions: [MCP_PROTOCOL_VERSION],
+            instructions: this.endpoint.instructions,
             capabilities: {tools: {listChanged: false}},
             _meta: {"io.modelcontextprotocol/serverInfo": this.serverInfo},
             ttlMs: LIST_TTL_MS,
@@ -172,13 +244,19 @@ class McpEndpoint {
         };
     }
 
-    private async call(req: http.IncomingMessage, res: http.ServerResponse, id: RequestId, params: JsonObject): Promise<void> {
+    /** Answers the call; returns its `result` label: OK, or CANCELLED when the caller left first. */
+    private async call(res: http.ServerResponse, id: RequestId, params: JsonObject, bodyBytes: number): Promise<string> {
         const name = params.name;
-        const args = params.arguments ?? {};
+        const args = params.arguments ?? undefined;
         if (typeof name !== "string") throw new RpcFailure(INVALID_PARAMS, "params.name must be a tool name");
-        if (!isObject(args)) throw new RpcFailure(INVALID_PARAMS, "params.arguments must be an object");
+        if (args !== undefined && !isObject(args)) throw new RpcFailure(INVALID_PARAMS, "params.arguments must be an object");
         const tool = this.tools.get(name);
-        if (!tool) throw new RpcFailure(INVALID_PARAMS, `Unknown tool: ${name}`);
+        if (!tool) throw new RpcFailure(INVALID_PARAMS, `Unknown tool: ${name}`, {[UNKNOWN_TOOL_KEY]: name});
+        // The body may be over the tool's limit by the envelope; its arguments, as over HTTP, may not.
+        const limit = tool.tool.def.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+        if (bodyBytes > limit && Buffer.byteLength(JSON.stringify(args ?? {})) > limit) {
+            throw new PAYLOAD_TOO_LARGE({debugMessage: `${name}'s arguments exceed its limit of ${limit} bytes`});
+        }
 
         const send = (message: JsonObject) => {
             if (!res.headersSent) {
@@ -209,23 +287,50 @@ class McpEndpoint {
             else res.once("close", () => clearInterval(keepalive));
         }
 
-        const result = await tool.run(tool.tool.def.input ? args : undefined).finally(() => clearInterval(keepalive));
-        if (res.closed) return;
+        // Missing arguments are an optional input's undefined, as over HTTP; else the empty object a client may leave out.
+        const input = tool.tool.def.input && (args ?? (tool.tool.def.input.def.optional ? undefined : {}));
+        const result = await tool.run(input).finally(() => clearInterval(keepalive));
+        if (res.closed) return "CANCELLED";
         const response = {jsonrpc: "2.0", id, result: result.success === true ? success(tool, result) : failure(tool.tool.def, result)};
-        if (!res.headersSent) return sendJson(res, 200, response);
-        send(response);
-        res.end();
+        if (res.headersSent) {
+            send(response);
+            res.end();
+        } else {
+            sendJson(res, 200, response);
+        }
+        return "OK";
     }
 }
 
-/** The non-GGAuthority members of `use`, then the GGHttp's middleware. */
-function callerWires(schema: GGMcpSchema<any>, middlewares: readonly GGTransportMiddleware[]): readonly GGTransportMiddleware[] {
-    return [...schema.use.filter(mw => !(mw instanceof GGAuthority)), ...middlewares];
+/** The endpoint as `server/discover` describes it. */
+export interface GGMcpDiscovery {
+    resultType: "complete"
+    supportedVersions: string[]
+    instructions?: string
+    capabilities: {tools: {listChanged: boolean}}
+    _meta: {"io.modelcontextprotocol/serverInfo": {name: string, version: string}}
+    ttlMs: number
+    cacheScope: "public"
+}
+
+/** A tool as `tools/list` lists it. */
+export interface GGMcpListedTool {
+    name: string
+    description: string
+    inputSchema: JsonObject
+    outputSchema?: JsonObject
+    annotations?: {
+        title?: string
+        readOnlyHint?: boolean
+        destructiveHint?: boolean
+        idempotentHint?: boolean
+        openWorldHint?: boolean
+    }
 }
 
 /** As tools/list sends it, JSON leaving out what is undefined. Only an object is structured output: what every client
  *  revision takes (an earlier one refuses a whole list with another `outputSchema`); any other result is its JSON text. */
-function listedTool(tool: GGMcpTool): JsonObject {
+function listedTool(tool: GGMcpTool): GGMcpListedTool {
     const {title, readOnly, destructive, idempotent, openWorld} = tool.options;
     const annotations = {
         title,
@@ -241,7 +346,7 @@ function listedTool(tool: GGMcpTool): JsonObject {
         name: tool.name,
         description: tool.description,
         inputSchema: tool.def.input ? jsonSchemaOf(tool.def.input) : {type: "object"},
-        outputSchema: structured ? schemaDescriptionToOpenApi(output) : undefined,
+        outputSchema: structured ? schemaDescriptionToOpenApi(output) as JsonObject : undefined,
         annotations: Object.values(annotations).some(value => value !== undefined) ? annotations : undefined,
     };
 }
@@ -259,8 +364,7 @@ function success({tool: {def}, listed}: ServedTool, result: OK<unknown>): JsonOb
         GGLog.error("MCP", error);
         return failure(def, error);
     }
-    // The compiled stringify answers a number or a boolean as itself; MCP's text is a string.
-    const json = String(def.success.unsafeStringify(result.data) ?? "null");
+    const json = def.success.unsafeStringify(result.data) ?? "null";
     return {resultType: "complete", content: [{type: "text", text: json}], structuredContent: listed.outputSchema ? JSON.parse(json) : undefined};
 }
 
@@ -282,13 +386,14 @@ function failure(def: GGContractMethod, error: ERROR<string, unknown>): JsonObje
 }
 
 /** Refused before the JSON-RPC message (origin, a wire, the body's size): its status, `{error, message}`, and on a 401 the wire's challenge. */
-function refuse(res: http.ServerResponse, error: unknown, wires: readonly GGTransportMiddleware[]): void {
+function refuse(res: http.ServerResponse, error: unknown, wires: readonly GGTransportMiddleware[]): string {
     const refused = ERROR.fromUnknown(error);
     applyResponseMiddleware(res, wires);
     if (refused instanceof SERVER_ERROR) GGLog.error("MCP", refused);
     const challenge = wireChallengeOf(refused);
     res.writeHead(refused.statusCode, {"content-type": "application/json", ...challenge ? {"www-authenticate": challenge} : {}});
     res.end(JSON.stringify(shownError(refused)));
+    return refused.type;
 }
 
 /** A throw that isn't an RpcFailure (a bug: what the protocol expects throws one): logged, answered as JSON-RPC's
@@ -298,8 +403,28 @@ function internalError(error: unknown): RpcFailure {
     return new RpcFailure(INTERNAL_ERROR, "Internal error");
 }
 
-function shownError(error: ERROR<string, unknown>): JsonObject {
+/** The `data` key of the -32602 an unknown tool answers, naming it. */
+export const UNKNOWN_TOOL_KEY = "unknownTool";
+
+/** An error as the caller reads it, in an `isError` result's text (with `data`) or a refusal's body. */
+export interface GGMcpShownError {
+    error: string
+    message: string
+    data?: unknown
+}
+
+function shownError(error: ERROR<string, unknown>): GGMcpShownError {
     return {error: error.type, message: error.context?.displayMessage ?? error.type};
+}
+
+/** The error a shown one was: a message that is its type was no display message. */
+export function errorJsonOf(shown: GGMcpShownError): ERROR_JSON {
+    return {
+        success: false,
+        type: shown.error,
+        data: shown.data,
+        context: shown.message === shown.error ? undefined : {displayMessage: shown.message},
+    };
 }
 
 type RpcMessage = JsonObject & {method: string, params?: JsonObject}

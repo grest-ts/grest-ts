@@ -185,8 +185,12 @@ provides the discovery handshake MCP clients run:
 - That metadata (RFC 9728) names exactly that URL as the resource, this server and the resource's scopes.
   `mount` publishes it for every resource, protected or not, at the resource URL's path under that prefix,
   and for one with `subPaths` at every plain path below it (the innermost resource answers).
-- Your handler receives the verified token payload. For example, run the official MCP SDK's
-  `StreamableHTTPServerTransport` on the raw `req`/`res`.
+- Your handler receives the verified token payload, on the raw `req`/`res`.
+
+To serve a contract's methods as MCP tools, use `@grest-ts/mcp` instead of `protect`: `new GGHttp(server).mcp(schema, impl)`
+serves the endpoint, and a wire on its `GGMcpEndpoint` checks the token with `verify(resource, path, token)` and answers a
+refusal with `challenge(resource)`. See the `@grest-ts/mcp` README, "The 401 challenge". `mount` still publishes the
+resource's metadata.
 
 ### Which clients may sign in
 

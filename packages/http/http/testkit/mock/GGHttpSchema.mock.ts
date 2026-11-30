@@ -1,9 +1,9 @@
-import {GGCallInterceptor, GGCallInterceptorConfig, GGMockWith, GGSpyWith, GGTestRunner} from "@grest-ts/testkit"
-import {GGHttpInterceptorsServer, GGHttpRoute} from "./GGHttpInterceptorsServer";
+import {GG_TEST_RUNNER, GGCallInterceptor, GGCallInterceptorConfig, GGMockWith, GGSpyWith, GGTestRunner} from "@grest-ts/testkit"
+import {GGHttpDefaultAnswer, GGHttpInterceptorsServer, GGHttpRoute} from "./GGHttpInterceptorsServer";
 import {parseContractResponse} from "../utils/validateContractResponse";
 import {HttpMethod} from "@grest-ts/common";
 import {GGHttpCodec, GGHttpSchema} from "../../src/schema/GGHttpSchema";
-import {ANY_ERROR_CLS, ERROR, GGContractApiDefinition, GGContractExecutor} from "@grest-ts/schema";
+import {ANY_ERROR_CLS, ERROR, GGContractApiDefinition, GGContractExecutor, Raw} from "@grest-ts/schema";
 
 declare module "../../src/schema/GGHttpSchema" {
     interface GGHttpSchema<TContract extends GGContractApiDefinition> {
@@ -13,7 +13,36 @@ declare module "../../src/schema/GGHttpSchema" {
 }
 
 type ApiMockMethods<TContract> = {
-    readonly [K in keyof TContract]: GGMockWith
+    readonly [K in keyof TContract]: GGHttpMockWith
+}
+
+/** A schema method's mock; `.byDefault()` answers it for a whole describe block. */
+export class GGHttpMockWith extends GGMockWith {
+
+    private readonly config: HttpMockConfig;
+
+    constructor(config: HttpMockConfig) {
+        super(GGHttpInterceptor, config);
+        this.config = config;
+    }
+
+    /**
+     * Called in a describe body: answers every call of the method in the block, a running service's included, as
+     * `.andReturn()` does. A test's own mock of the method answers instead while it is active.
+     */
+    public byDefault(reply: Raw<unknown> | ((input: any) => Raw<unknown> | Promise<Raw<unknown>>)): void {
+        const {method, apiName, pathPrefix, pathSuffix, route} = this.config;
+        const path = pathPrefix + pathSuffix;
+        const key = `${method} ${path}`;
+        const answer: GGHttpDefaultAnswer = {
+            apiName,
+            route,
+            answer: async input => typeof reply === "function" ? reply(input) : reply,
+        };
+        const server = () => GG_TEST_RUNNER.get().getExtensionInstance(GGHttpInterceptorsServer);
+        beforeAll(() => server().addStanding(key, answer, method, path));
+        afterAll(() => server().removeStanding(key, answer, method, path));
+    }
 }
 
 type ApiSpyMethods<TContract> = {
@@ -32,7 +61,7 @@ Object.defineProperty(GGHttpSchema.prototype, 'mock', {
                 if (!methodDef) {
                     return undefined
                 }
-                return new GGMockWith(GGHttpInterceptor, {
+                return new GGHttpMockWith({
                     apiName: name,
                     method: methodDef.method,
                     pathPrefix: fullPathPrefix,
@@ -72,6 +101,8 @@ Object.defineProperty(GGHttpSchema.prototype, 'spy', {
     enumerable: false,
     configurable: true
 })
+
+type HttpMockConfig = Pick<HttpInterceptorConfig, "apiName" | "method" | "pathPrefix" | "pathSuffix" | "route">
 
 export interface HttpInterceptorConfig extends GGCallInterceptorConfig {
     method: HttpMethod;

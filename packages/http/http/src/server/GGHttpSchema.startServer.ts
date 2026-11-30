@@ -87,6 +87,7 @@ function setupRoutes<TContract extends GGContractApiDefinition>(
         const call = contractMethodCall({
             api: httpSchema.name,
             method: methodName,
+            transport: "http",
             contract: contractFunctionSchema,
             implementation,
             use: apiMiddlewares,
