@@ -33,8 +33,8 @@ export interface GGRequirement<Field extends string = string, Errors extends ANY
     readonly action: string
     /** Omitted only with `list`. */
     readonly resource?: GGRequirementResource<Field>
-    /** For an upsert: check this resource (the parent) instead when `resource`'s id field is absent from the input. One
-     *  `in` a parent may also be decided there while the id names nothing; the authority says which. */
+    /** For an upsert: check this resource (the parent) instead when `resource`'s id field is absent from the input. A
+     *  `createOn` with `in` (the parent the input names) also applies while the id names nothing, yet or any more. */
     readonly createOn?: GGRequirementResource<Field>
     /** No check before the handler; the handler filters what it returns. */
     readonly list?: true
