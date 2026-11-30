@@ -1,6 +1,6 @@
 import type http from "http";
 import {ERROR, GGContractExecutor, GGContractMethod, GGErrorData, GGSchemaNonJsonDefinition, OK, isNonJsonDef} from "@grest-ts/schema";
-import {ClientHttpRouteToRpcTransformServerConfig, applyResponseMiddleware} from "@grest-ts/http";
+import {ClientHttpRouteToRpcTransformServerConfig, applyResponseMiddleware, errorResponseSchema} from "@grest-ts/http";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 
 export class GGFileDownloadResponseBuilder {
@@ -19,7 +19,7 @@ export class GGFileDownloadResponseBuilder {
         this.encodeToRaw = def.encodeToRaw.bind(def);
     }
 
-    public sendResponse = async (res: http.ServerResponse, rpcResult: ERROR<string, unknown> | OK<unknown>, beforeMethod?: boolean): Promise<void> => {
+    public sendResponse = async (res: http.ServerResponse, rpcResult: ERROR<string, unknown> | OK<unknown>): Promise<void> => {
         applyResponseMiddleware(res, this.middlewares);
         if (rpcResult.success === true) {
             const raw = await this.encodeToRaw(rpcResult.data, "");
@@ -34,7 +34,7 @@ export class GGFileDownloadResponseBuilder {
             res.writeHead(200, headers);
             res.end(buffer);
         } else {
-            const json = this.makeError(rpcResult, beforeMethod);
+            const json = this.makeError(rpcResult);
             res.writeHead(rpcResult.statusCode, {
                 'Content-Type': 'application/json',
                 'Content-Length': Buffer.byteLength(json)
@@ -43,8 +43,8 @@ export class GGFileDownloadResponseBuilder {
         }
     }
 
-    private makeError(rpcResult: ERROR<string, unknown>, beforeMethod?: boolean): string {
-        const schema = beforeMethod ? undefined : GGContractExecutor.getResponseSchema(this.contract, rpcResult);
+    private makeError(rpcResult: ERROR<string, unknown>): string {
+        const schema = errorResponseSchema(this.contract, rpcResult);
         return '{' +
             '"success":false,' +
             '"type":' + JSON.stringify(rpcResult.type) + ',' +

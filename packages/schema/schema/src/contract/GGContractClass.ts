@@ -67,7 +67,7 @@ export type GGContractMethodErrors<Method> = (Method extends { errors: infer E }
  *  public method can still refuse with NOT_AUTHORIZED: it arrives as itself, though this type doesn't name it. */
 export type GGFrameworkErrors<Method> = typeof SERVER_ERROR.infer
     | (Method extends {input: {infer: any}} ? typeof VALIDATION_ERROR.infer : never)
-    | (Method extends {permission: infer P} ? [P] extends [GG_NO_PERMISSIONS] ? never : typeof NOT_AUTHORIZED.infer | typeof FORBIDDEN.infer : never);
+    | (Method extends {permission: infer P} ? [P] extends [GG_NO_PERMISSIONS | undefined] ? never : typeof NOT_AUTHORIZED.infer | typeof FORBIDDEN.infer : never);
 
 /** The runtime half of GGFrameworkErrors. */
 export function frameworkErrors(method: GGContractMethod): ANY_ERROR_CLS[] {

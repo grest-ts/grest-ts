@@ -12,6 +12,7 @@ import {GG_COOKIE_WRITES} from "../schema/GGCookie";
 import {GGHttpServer} from "./GGHttpServer";
 import {GGLog} from "@grest-ts/logger";
 import {contractMethodCall} from "./contractMethodCall";
+import {markRefusal} from "./refusal";
 import {abortedOnClose, GGCall} from "./GGCall";
 import {wireChallengeOf} from "../schema/GGWireContextKey.node.js";
 
@@ -98,10 +99,12 @@ function setupRoutes<TContract extends GGContractApiDefinition>(
             GG_COOKIE_WRITES.set(cookieWriteNames);
             GGCall.SIGNAL.set(abortedOnClose(res));
             let rpcResult: ERROR<string, unknown> | OK<unknown>
-            let beforeMethod = true
             try {
-                const input = await requestParser.readRequest(req)
-                beforeMethod = false
+                const input = await requestParser.readRequest(req).catch((error: unknown) => {
+                    const refused = ERROR.fromUnknown(error)
+                    markRefusal(refused)
+                    throw refused
+                })
                 rpcResult = await call(input)
                 await requestParser.sendResponse(res, rpcResult) // can throw
             } catch (error: unknown) {
@@ -109,7 +112,7 @@ function setupRoutes<TContract extends GGContractApiDefinition>(
                 // A refusing wire's challenge (RFC 6750); wires run in readRequest.
                 const challenge = wireChallengeOf(rpcResult)
                 if (challenge) res.setHeader("www-authenticate", challenge)
-                await requestParser.sendResponse(res, rpcResult, beforeMethod) // Does not throw
+                await requestParser.sendResponse(res, rpcResult) // Does not throw
                 GGLog.error(httpSchema, rpcResult)
             }
             return rpcResult.type

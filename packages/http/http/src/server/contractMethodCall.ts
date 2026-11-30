@@ -6,6 +6,7 @@ import {GGHttpPermissionsChecker} from "../schema/GGHttpPermissionsChecker";
 import {GGAuthority} from "../schema/GGAuthority";
 import "../schema/GGAuthority.node.js";
 import {GGRpcMetrics} from "./GGRpcMetrics";
+import {markRefusal} from "./refusal";
 
 export interface GGContractMethodCallConfig {
     /** The contract's name: what the authority and the logs see as the call's api. */
@@ -48,6 +49,7 @@ export function contractMethodCall(config: GGContractMethodCallConfig): GGContra
     return async (rawInput) => {
         const startTime = performance.now();
         let result: OK<unknown> | ERROR<string, unknown>;
+        let ranImplementation = false;
         try {
             if (grantedScopes) permissionsChecker.assertGrants(api, method, grantedScopes, scopes);
             else await permissionsChecker.assert(api, method, scopes);
@@ -55,11 +57,13 @@ export function contractMethodCall(config: GGContractMethodCallConfig): GGContra
             if (authority) await authority.authorize(call, requirements, input);
             // checkPermissionsAtStart guarantees an authority when there are requirements; fail closed if it was bypassed.
             else if (requirements.length) throw new Error(`${api}.${method} has requirements but no authority`);
+            ranImplementation = true;
             const data = await implFn(input);
             if (data instanceof ERROR) throw data;
             result = {success: true, type: "OK", data};
         } catch (error: unknown) {
             const failed: ERROR<string, unknown> = ERROR.fromUnknown(error);
+            if (!ranImplementation) markRefusal(failed);
             if (failed instanceof SERVER_ERROR || (failed as ERROR<string, unknown>).hasDebugContext()) GGLog.error(logAs, failed);
             result = failed;
         }

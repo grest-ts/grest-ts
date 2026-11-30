@@ -7,7 +7,7 @@ import {GGAsyncApiDocsGroups} from "../src/GGAsyncApiDocsGroups";
 const ChatContract = new GGDuplexContract("ChatApi", {
     connect: {},
     clientToServer: {
-        send: {input: IsObject({text: IsString}), success: IsObject({id: IsString}), 
+        send: {input: IsObject({text: IsString}), success: IsObject({id: IsString}),
             permission: GG_NO_PERMISSIONS
         }
     },
@@ -20,7 +20,7 @@ const ChatContract = new GGDuplexContract("ChatApi", {
 const NotificationContract = new GGDuplexContract("NotificationApi", {
     connect: {},
     clientToServer: {
-        subscribe: {input: IsObject({topic: IsString}), success: IsObject({ok: IsString}), 
+        subscribe: {input: IsObject({topic: IsString}), success: IsObject({ok: IsString}),
             permission: GG_NO_PERMISSIONS
         }
     },

@@ -4,7 +4,7 @@ import {
     GGContractClass,
     GGDuplexContract,
     IsString,
-    } from "@grest-ts/schema"
+} from "@grest-ts/schema"
 import {GGWebSocketSchema} from "@grest-ts/websocket"
 
 /**

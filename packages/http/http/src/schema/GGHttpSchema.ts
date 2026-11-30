@@ -67,9 +67,7 @@ export interface ClientHttpRouteToRpcTransformServerConfig {
 export interface ClientHttpRouteToRpcTransformServerCodec {
     readRequest: (req: http.IncomingMessage) => Promise<unknown>,
     validateInput: (rawInput: unknown) => unknown,
-    /** `beforeMethod`: the request was refused before the method ran (a wire, the body read), so the error is sent as it
-     *  is: the contract only lists what its method can answer. */
-    sendResponse: (res: http.ServerResponse, rpcResult: ERROR<string, unknown> | OK<unknown>, beforeMethod?: boolean) => Promise<void>
+    sendResponse: (res: http.ServerResponse, rpcResult: ERROR<string, unknown> | OK<unknown>) => Promise<void>
 }
 
 // --------------------------------------------------------------------------------------------------------

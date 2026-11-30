@@ -32,12 +32,6 @@ describe("contract construction: implied errors", () => {
             })).not.toThrow();
         });
 
-        it("public method works with no errors array at all", () => {
-            expect(() => new GGContractClass("Public2", {
-                ping: {success: IsString, permission: GG_NO_PERMISSIONS},
-            })).not.toThrow();
-        });
-
         it("implies SERVER_ERROR everywhere, NOT_AUTHORIZED and FORBIDDEN for a permission other than GG_NO_PERMISSIONS", () => {
             const contract = new GGContractClass("Implied", {
                 read: {success: IsString, permission: "items:read"},

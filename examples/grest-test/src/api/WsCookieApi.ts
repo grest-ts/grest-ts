@@ -6,7 +6,7 @@ import {
     GGDuplexContract,
     IsString,
     NOT_AUTHORIZED,
-    } from "@grest-ts/schema"
+} from "@grest-ts/schema"
 import {AppPermission} from "./PermissionsApi"
 
 // WsCookieApi's own credential wire over the same "session" cookie. Unlike CookieTestApi's

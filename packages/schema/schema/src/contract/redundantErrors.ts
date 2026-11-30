@@ -21,7 +21,7 @@ export function redundantErrors(contract: AnyContract, prefix = ""): Redundant[]
         return Object.entries<GGContractMethod>(contract.methods).flatMap(([name, def]) => inMethod(prefix + name, def));
     }
     const parts = contract instanceof GGDuplexContract
-        ? [redundantErrors(contract.clientToServer, "clientToServer."), redundantErrors(contract.serverToClient, "serverToClient.")]
+        ? [redundantErrors(contract.clientToServer, `${prefix}clientToServer.`), redundantErrors(contract.serverToClient, `${prefix}serverToClient.`)]
         : [];
-    return [...redundantErrors(contract.connect, "connect"), ...parts.flat()];
+    return [...redundantErrors(contract.connect, `${prefix}connect`), ...parts.flat()];
 }

@@ -7,7 +7,7 @@ import {
     IsObject,
     IsString,
     NOT_AUTHORIZED,
-    } from "@grest-ts/schema"
+} from "@grest-ts/schema"
 import {enumOf, type Values} from "@grest-ts/common"
 
 /**

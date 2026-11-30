@@ -10,7 +10,7 @@ import {
     IsString,
     NOT_AUTHORIZED,
     NOT_FOUND,
-    } from "@grest-ts/schema";
+} from "@grest-ts/schema";
 import {GGAuthority, GGRpc, GGHttpSchema} from "@grest-ts/http";
 import {GGWebSocketSchema} from "@grest-ts/websocket";
 import {buildContractDoc} from "../src/buildContractDoc";

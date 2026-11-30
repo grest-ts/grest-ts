@@ -5,7 +5,7 @@ import {
         GG_NO_PERMISSIONS,
     GGDuplexContract,
     IsString,
-        } from "@grest-ts/schema"
+} from "@grest-ts/schema"
 import {AppPermission, TEST_RESOLVER_THROW_SCOPE, TEST_SCOPES_WIRE} from "./PermissionsApi"
 
 /** See PermissionsApi.TEST_RESOLVER_THROW_SCOPE — same sentinel, reused for WS. */

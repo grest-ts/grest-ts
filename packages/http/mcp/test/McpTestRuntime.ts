@@ -16,7 +16,7 @@ import {
     NOT_AUTHORIZED,
     NOT_FOUND,
     requirementField,
-    } from "@grest-ts/schema"
+} from "@grest-ts/schema"
 import {GGMcp, GGMcpEndpoint, GGMcpSchema} from "../src/index-node"
 
 export const USER_WIRE = new GGHeader("authorization", {scheme: "bearer"})

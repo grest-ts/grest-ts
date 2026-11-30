@@ -7,7 +7,7 @@ import {GGWebSocketSchema} from "../schema/GGWebSocketSchema";
 import {GGSocketServer} from "./GGSocketServer";
 import {WebSocketIncoming, WebSocketOutgoing} from "../socket/WebSocketTypes";
 import {GGConnectQuery, GGContractClient, GGContractExecutor, GGContractImplementation, GGDuplexContractDefinition, GGPromise} from "@grest-ts/schema";
-import {contractMethodCall} from "@grest-ts/http";
+import {contractMethodCall, isUnlistedRefusal} from "@grest-ts/http";
 import {GGLog} from "@grest-ts/logger";
 import {SocketServerConfig, prepareSocketServer} from "./prepareSocketServer";
 
@@ -89,7 +89,7 @@ export function startWebSocketServer(
                     socket.registerHandler({
                         path: `${schemaName}.${methodName}`,
                         handler: (data: any) => new GGPromise(call(data).then(result => {
-                            const answer = GGContractExecutor.toContractResult(method, result)
+                            const answer = !result.success && isUnlistedRefusal(method, result) ? result : GGContractExecutor.toContractResult(method, result)
                             // contractMethodCall already logged an error with debug context; a SERVER_ERROR keeps its type.
                             if (!answer.success && answer.type !== result.type && (result.success || !result.hasDebugContext())) GGLog.error(logAs, answer)
                             return answer

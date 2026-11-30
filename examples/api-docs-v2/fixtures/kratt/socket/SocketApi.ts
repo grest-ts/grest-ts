@@ -26,7 +26,7 @@ export const SocketContract = new GGDuplexContract("KrattSocket", {
     clientToServer: {
         subscribe:   {input: IsTopicRequest, errors: [UNAUTHORIZED, NOT_FOUND],
         },
-        unsubscribe: {input: IsTopicRequest, 
+        unsubscribe: {input: IsTopicRequest,
         },
     },
     serverToClient: {
