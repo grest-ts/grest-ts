@@ -6,7 +6,7 @@ import type {GGSocket} from "../socket/GGSocket"
 import {GGWebSocketSchema} from "../schema/GGWebSocketSchema";
 import {GGSocketServer} from "./GGSocketServer";
 import {WebSocketIncoming, WebSocketOutgoing} from "../socket/WebSocketTypes";
-import {GGConnectQuery, GGContractClient, GGContractImplementation, GGContractMethod, GGDuplexContractDefinition, GGPromise} from "@grest-ts/schema";
+import {GGConnectQuery, GGContractClient, GGContractImplementation, GGDuplexContractDefinition, GGPromise} from "@grest-ts/schema";
 import {contractMethodCall} from "@grest-ts/http";
 import {SocketServerConfig, prepareSocketServer} from "./prepareSocketServer";
 
@@ -63,18 +63,21 @@ export function startWebSocketServer(
         const scopesOnConnection = await permissionsChecker.assert(schemaName, "", connectPermission)
         const incoming: any = {
             on(handlers: any) {
-                for (const methodName of Object.keys(clientToServerContract.methods)) {
-                    const method: GGContractMethod = clientToServerContract.methods[methodName]
-                    const call = contractMethodCall({
+                // Built before any is registered: a missing handler throws without leaving the socket half-served.
+                const calls = Object.keys(clientToServerContract.methods).map(methodName => ({
+                    methodName,
+                    call: contractMethodCall({
                         api: schemaName,
                         method: methodName,
                         transport: "ws",
-                        contract: method,
+                        contract: clientToServerContract.methods[methodName],
                         implementation: handlers,
                         use: schema.middlewares,
                         grantedScopes: scopesOnConnection,
                         checkResult: true,
-                    })
+                    }),
+                }))
+                for (const {methodName, call} of calls) {
                     socket.registerHandler({
                         path: `${schemaName}.${methodName}`,
                         handler: (data: any) => new GGPromise(call(data)),

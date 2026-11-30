@@ -51,6 +51,7 @@ export function contractMethodCall(config: GGContractMethodCallConfig): GGContra
         const startTime = performance.now();
         let result: OK<unknown> | ERROR<string, unknown>;
         let ranImplementation = false;
+        let logged = false;
         try {
             if (grantedScopes) permissionsChecker.assertGrants(api, method, grantedScopes, scopes);
             else await permissionsChecker.assert(api, method, scopes);
@@ -59,16 +60,18 @@ export function contractMethodCall(config: GGContractMethodCallConfig): GGContra
             // checkPermissionsAtStart guarantees an authority when there are requirements; fail closed if it was bypassed.
             else if (requirements.length) throw new Error(`${api}.${method} has requirements but no authority`);
             ranImplementation = true;
-            result = {success: true, type: "OK", data: await implFn(input)};
+            const data = await implFn(input);
+            result = data instanceof ERROR ? data : {success: true, type: "OK", data};
         } catch (error: unknown) {
             const failed: ERROR<string, unknown> = ERROR.fromUnknown(error);
-            if (failed instanceof SERVER_ERROR || (failed as ERROR<string, unknown>).hasDebugContext()) GGLog.error(logAs, failed);
+            logged = failed instanceof SERVER_ERROR || (failed as ERROR<string, unknown>).hasDebugContext();
+            if (logged) GGLog.error(logAs, failed);
             result = failed;
         }
         // The pipeline's own refusals (wires, input, authority) pass unchecked: a method needn't list them.
         if (checkResult && ranImplementation) {
             const checked = GGContractExecutor.toContractResult(contract, result);
-            if (!checked.success && checked.type !== result.type) GGLog.error(logAs, checked);
+            if (!checked.success && checked.type !== result.type && !logged) GGLog.error(logAs, checked);
             result = checked;
         }
         if (GG_METRICS.has()) {

@@ -54,10 +54,11 @@ function checkAuthorities(schemas: readonly {name: string, use: readonly GGTrans
         const withRequirements = Object.keys(methods).filter(method => GGPermissionChecker.requirementsOf(methods[method].permission).length)
         if (!withRequirements.length) continue
         const authorities = use.filter((mw): mw is GGAuthority => mw instanceof GGAuthority)
-        if (authorities.length !== 1) {
+        const [authority] = authorities
+        if (authorities.length !== 1 || !authority) {
             problems.push(`  ${name}: ${withRequirements.join(", ")} declare requirements, but the schema .use()s ${authorities.length} authorities (needs exactly one)`)
-        } else if (!authorities[0]!.hasHandler()) {
-            problems.push(`  ${name}: authority "${authorities[0]!.name}" is not created - call ${authorities[0]!.name}.define(...).create(deps) in compose()`)
+        } else if (!authority.hasHandler()) {
+            problems.push(`  ${name}: authority "${authority.name}" is not created - call ${authority.name}.define(...).create(deps) in compose()`)
         }
     }
     if (problems.length) {

@@ -116,9 +116,9 @@ describe("GGRequirement on contracts", () => {
             serverToClient: {},
         })).toThrow("which the input doesn't have")
         expect(() => new GGDuplexContract("Live", {connect: watch, clientToServer: {}, serverToClient: {}}))
-            .toThrow("requirements are only supported on clientToServer methods")
+            .toThrow("requirements are decided per call")
         expect(() => new GGDuplexContract("Live", {connect: {errors: [SERVER_ERROR]}, clientToServer: {}, serverToClient: {watch}}))
-            .toThrow("requirements are only supported on clientToServer methods")
+            .toThrow("requirements are decided per call")
     })
 })
 

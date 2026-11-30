@@ -41,6 +41,6 @@ export class RequirementDocsService {
 export class RequirementDocsLiveService {
     public handleConnection = (incoming: typeof RequirementDocsLiveApi.clientToServer): void => {
         const docs = new RequirementDocsService()
-        incoming.on({read: docs.read, publish: docs.publish, ping: async () => "pong"})
+        incoming.on({read: docs.read, publish: docs.publish, ping: async () => "pong", gone: async () => new NOT_FOUND()})
     }
 }

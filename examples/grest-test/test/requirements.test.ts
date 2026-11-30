@@ -87,7 +87,8 @@ describe("requirements — WebSocket end-to-end", () => {
     })
 
     async function connectedAs<R>(user: string, fn: (live: ReturnType<typeof RequirementDocsLiveApi.createClient>["outgoing"]) => Promise<R>): Promise<R> {
-        return await as(user).run(async () => {
+        const scope = as(user)
+        return await scope.run(async () => {
             const client = RequirementDocsLiveApi.createClient({url: GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl("RequirementDocsLiveApi")})
             await client.connect()
             try {
@@ -95,7 +96,7 @@ describe("requirements — WebSocket end-to-end", () => {
             } finally {
                 await client.disconnect()
             }
-        })
+        }).finally(() => scope.reset())
     }
 
     test("each call goes to the authority with its own input: allowed, then hidden as NOT_FOUND", async () => {
@@ -124,6 +125,12 @@ describe("requirements — WebSocket end-to-end", () => {
     test("a GG_NO_PERMISSIONS method runs for any connected caller", async () => {
         await connectedAs("bob", async live => {
             expect(await live.ping()).toBe("pong")
+        })
+    })
+
+    test("a handler that returns an error answers with it", async () => {
+        await connectedAs("bob", async live => {
+            await expect(live.gone()).rejects.toMatchObject({type: "NOT_FOUND"})
         })
     })
 })
