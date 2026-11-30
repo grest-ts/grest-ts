@@ -105,12 +105,20 @@ describe("GGRequirement on contracts", () => {
         expect(fn.method.errors).toContain(APPROVAL_REQUIRED)
     })
 
-    it("is refused on socket contracts, where no authority runs", () => {
+    it("is checked on a socket's clientToServer methods and refused on connect and serverToClient", () => {
+        const watch = {input: IsObject({docId: IsString}), errors: [SERVER_ERROR], permission: on("docs:Read", "docs:doc", "docId")}
+        const live = new GGDuplexContract("Live", {connect: {errors: [SERVER_ERROR]}, clientToServer: {watch}, serverToClient: {}})
+        expect(live.clientToServer.methods.watch.errors).toContain(APPROVAL_REQUIRED)
         expect(() => new GGDuplexContract("Live", {
             connect: {errors: [SERVER_ERROR]},
-            clientToServer: {watch: {input: IsObject({docId: IsString}), errors: [SERVER_ERROR], permission: on("docs:Read", "docs:doc", "docId")}},
+            // @ts-expect-error the requirement reads a field the input doesn't have
+            clientToServer: {watch: {...watch, input: IsObject({id: IsString})}},
             serverToClient: {},
-        })).toThrow("requirements are only supported on HTTP methods")
+        })).toThrow("which the input doesn't have")
+        expect(() => new GGDuplexContract("Live", {connect: watch, clientToServer: {}, serverToClient: {}}))
+            .toThrow("requirements are only supported on clientToServer methods")
+        expect(() => new GGDuplexContract("Live", {connect: {errors: [SERVER_ERROR]}, clientToServer: {}, serverToClient: {watch}}))
+            .toThrow("requirements are only supported on clientToServer methods")
     })
 })
 

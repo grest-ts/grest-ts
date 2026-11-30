@@ -1,5 +1,5 @@
 import {FORBIDDEN, type GGRequirement, NOT_FOUND, requirementField} from "@grest-ts/schema"
-import {DOCS_AUTHORITY} from "./api/RequirementApi"
+import {DOCS_AUTHORITY, RequirementDocsLiveApi} from "./api/RequirementApi"
 import {USER_DATA} from "./WireAuthService"
 
 // `${user} ${action} ${type}/${id}` the authority allows.
@@ -36,4 +36,11 @@ export class RequirementDocsService {
     public save = async ({docId, folderId}: {docId?: string, folderId: string}): Promise<string> => docId ? `updated:${docId}` : `created-in:${folderId}`
     public file = async ({docId, place}: {docId: string, place: {type: string}}): Promise<string> => `filed:${docId}:${place.type}`
     public list = async (): Promise<string[]> => ["d1"]
+}
+
+export class RequirementDocsLiveService {
+    public handleConnection = (incoming: typeof RequirementDocsLiveApi.clientToServer): void => {
+        const docs = new RequirementDocsService()
+        incoming.on({read: docs.read, publish: docs.publish, ping: async () => "pong"})
+    }
 }

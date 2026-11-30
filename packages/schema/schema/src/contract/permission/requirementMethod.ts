@@ -106,9 +106,9 @@ export function withRequirements<M extends GGContractMethod>(method: M, at: stri
     return {...method, errors}
 }
 
-/** Requirements need an authority, which only the HTTP server runs. */
+/** Requirements are decided per call, so a socket's connect and server-pushed messages can't carry them. */
 export function assertNoRequirements(name: string, methods: Record<string, GGContractMethod | undefined>): void {
     for (const [at, m] of Object.entries(methods)) {
-        if (GGPermissionChecker.requirementsOf(m?.permission).length) throw new Error(`Socket contract ${name}.${at}: requirements are only supported on HTTP methods`)
+        if (GGPermissionChecker.requirementsOf(m?.permission).length) throw new Error(`Socket contract ${name}.${at}: requirements are only supported on clientToServer methods`)
     }
 }

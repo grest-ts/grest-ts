@@ -255,8 +255,8 @@ DOCS_AUTHORITY_HANDLER.create(engine)                                     // in 
 - **Inside a parent:** a requirement whose resource has `in: {field, types}` reads a `{type, id}` from that input
   field and is decided on that parent (e.g. a create or a list in a project). Contract construction checks the field is
   a required `{type, id}` whose `type` can only be one of `types`.
-- **Startup:** a schema whose methods declare requirements must `use:` exactly one authority, and that authority must be created in the runtime; otherwise the server refuses to start. A requirement-only method needs no permission-resolving wire.
-- **HTTP only.** WebSocket and raw socket contracts refuse requirements.
+- **Startup:** a schema (HTTP, MCP or WebSocket) whose methods declare requirements must `use:` exactly one authority, and that authority must be created in the runtime; otherwise the server refuses to start. A requirement-only method needs no permission-resolving wire.
+- **Sockets:** a WebSocket `clientToServer` method takes requirements too, decided on every message (see `@grest-ts/websocket` → "Requirements"). A socket's `connect`, its `serverToClient` methods and raw socket contracts refuse them.
 - The handler still loads data through its own tenancy-checked queries: the authority decides access, not existence.
 
 ## Authentication & Context

@@ -1,6 +1,6 @@
 import {GGContractApiDefinition, GGContractClass, GGContractMethod} from "./GGContractClass";
 import {GGContractFunction} from "./GGContractFunction";
-import {assertNoRequirements} from "./permission/requirementMethod";
+import {assertNoRequirements, type GGCheckRequirements} from "./permission/requirementMethod";
 
 export interface GGDuplexContractDefinition {
     connect: GGContractMethod
@@ -15,9 +15,8 @@ export class GGDuplexContract<TDef extends GGDuplexContractDefinition> {
     public readonly clientToServer: GGContractClass<TDef["clientToServer"]>
     public readonly serverToClient: GGContractClass<TDef["serverToClient"]>
 
-    constructor(name: string, def: TDef) {
+    constructor(name: string, def: TDef & NoInfer<{clientToServer: GGCheckRequirements<TDef["clientToServer"]>}>) {
         assertNoRequirements(name, {connect: def.connect});
-        assertNoRequirements(`${name}.clientToServer`, def.clientToServer);
         assertNoRequirements(`${name}.serverToClient`, def.serverToClient);
         this.name = name;
         this.connect = new GGContractFunction(def.connect);

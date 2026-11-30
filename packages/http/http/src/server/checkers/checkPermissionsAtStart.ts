@@ -11,8 +11,8 @@
  *
  * Scopes come only from the schema's wires; there is no resolver wiring.
  *
- * Plus one for requirements: an HTTP schema whose methods declare a GGRequirement must .use() exactly one
- * GGAuthority, and that authority must be created in this runtime.
+ * Plus one for requirements: a schema whose methods (a socket's clientToServer ones) declare a GGRequirement must
+ * .use() exactly one GGAuthority, and that authority must be created in this runtime.
  */
 import {GG_NO_PERMISSIONS, GGContractMethod, GGPermission, GGPermissionChecker} from "@grest-ts/schema"
 import type {GGTransportMiddleware} from "@grest-ts/context"
@@ -48,17 +48,16 @@ function needsWireGrants(permission: GGPermission | undefined): boolean {
     return permission !== undefined && !GGPermissionChecker.satisfies(GGPermissionChecker.scopesOf(permission), [])
 }
 
-function checkAuthorities(httpSchemas: readonly HttpSchemaLike[]): void {
+function checkAuthorities(schemas: readonly {name: string, use: readonly GGTransportMiddleware[], methods: Record<string, GGContractMethod>}[]): void {
     const problems: string[] = []
-    for (const schema of httpSchemas) {
-        const methods = schema.contract?.methods ?? {}
-        const withRequirements = Object.keys(methods).filter(name => GGPermissionChecker.requirementsOf(methods[name].permission).length)
+    for (const {name, use, methods} of schemas) {
+        const withRequirements = Object.keys(methods).filter(method => GGPermissionChecker.requirementsOf(methods[method].permission).length)
         if (!withRequirements.length) continue
-        const authorities = schema.apiMiddlewares.filter((mw): mw is GGAuthority => mw instanceof GGAuthority)
+        const authorities = use.filter((mw): mw is GGAuthority => mw instanceof GGAuthority)
         if (authorities.length !== 1) {
-            problems.push(`  ${schema.name}: ${withRequirements.join(", ")} declare requirements, but the schema .use()s ${authorities.length} authorities (needs exactly one)`)
+            problems.push(`  ${name}: ${withRequirements.join(", ")} declare requirements, but the schema .use()s ${authorities.length} authorities (needs exactly one)`)
         } else if (!authorities[0]!.hasHandler()) {
-            problems.push(`  ${schema.name}: authority "${authorities[0]!.name}" is not created - call ${authorities[0]!.name}.define(...).create(deps) in compose()`)
+            problems.push(`  ${name}: authority "${authorities[0]!.name}" is not created - call ${authorities[0]!.name}.define(...).create(deps) in compose()`)
         }
     }
     if (problems.length) {
@@ -114,7 +113,10 @@ export function checkPermissionsAtStart(
         )
     }
 
-    checkAuthorities(httpSchemas)
+    checkAuthorities([
+        ...httpSchemas.map(s => ({name: s.name, use: s.apiMiddlewares, methods: s.contract?.methods ?? {}})),
+        ...webSocketSchemas.map(ws => ({name: ws.name, use: ws.middlewares, methods: ws.contract.clientToServer?.methods ?? {}})),
+    ])
 
     const unsatisfiable = surfaces.filter(s => needsWireGrants(s.permission) && !s.hasWire)
     if (unsatisfiable.length > 0) {

@@ -6,7 +6,8 @@ import type {GGSocket} from "../socket/GGSocket"
 import {GGWebSocketSchema} from "../schema/GGWebSocketSchema";
 import {GGSocketServer} from "./GGSocketServer";
 import {WebSocketIncoming, WebSocketOutgoing} from "../socket/WebSocketTypes";
-import {GGConnectQuery, GGContractClient, GGContractImplementation, GGDuplexContractDefinition} from "@grest-ts/schema";
+import {ERROR, GGConnectQuery, GGContractClient, GGContractExecutor, GGContractImplementation, GGContractMethod, GGDuplexContractDefinition, GGPromise, OK} from "@grest-ts/schema";
+import {contractMethodCall} from "@grest-ts/http";
 import {SocketServerConfig, prepareSocketServer} from "./prepareSocketServer";
 
 export type GGWebSocketHandler<TDef extends GGDuplexContractDefinition> = (
@@ -33,6 +34,16 @@ function groupSocketServer(group: object, http: object, create: () => GGSocketSe
         byHttp.set(http, server);
     }
     return server;
+}
+
+/** Success data as the method's `success` schema shapes it; an error the method doesn't list becomes SERVER_ERROR. */
+function contractResponse(method: GGContractMethod, result: OK<unknown> | ERROR<string, unknown>): OK<unknown> | ERROR<string, unknown> {
+    try {
+        const schema = GGContractExecutor.getResponseSchema(method, result)
+        return result.success ? {...result, data: GGContractExecutor.parseOutputData(schema, result.data)} : result
+    } catch (error: unknown) {
+        return ERROR.fromUnknown(error)
+    }
 }
 
 export function startWebSocketServer(
@@ -62,23 +73,20 @@ export function startWebSocketServer(
         const scopesOnConnection = await permissionsChecker.assert(schemaName, "", connectPermission)
         const incoming: any = {
             on(handlers: any) {
-                const impl: Record<string, any> = {};
                 for (const methodName of Object.keys(clientToServerContract.methods)) {
-                    impl[methodName] = (data: any) => handlers[methodName](data);
-                }
-
-                const incomingInstance = clientToServerContract.implement(impl, {skipLocatorRegistration: true});
-
-                for (const methodName of Object.keys(clientToServerContract.methods)) {
-                    const methodDef = clientToServerContract.methods[methodName] as any
-                    const required = methodDef.permission
-                    const inner = (incomingInstance as any)[methodName]
+                    const method: GGContractMethod = clientToServerContract.methods[methodName]
+                    const call = contractMethodCall({
+                        api: schemaName,
+                        method: methodName,
+                        transport: "ws",
+                        contract: method,
+                        implementation: handlers,
+                        use: schema.middlewares,
+                        grantedScopes: scopesOnConnection,
+                    })
                     socket.registerHandler({
                         path: `${schemaName}.${methodName}`,
-                        handler: (data: any) => {
-                            permissionsChecker.assertGrants(schemaName, methodName, scopesOnConnection, required)
-                            return inner(data)
-                        }
+                        handler: (data: any) => new GGPromise(call(data).then(result => contractResponse(method, result))),
                     });
                 }
             }

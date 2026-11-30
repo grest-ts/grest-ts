@@ -153,6 +153,8 @@ Two gating levels combine:
 - **`connect.permission`** (optional) is checked at handshake. Use it where lacking permission means there's no point opening the connection at all. Failure closes the socket immediately.
 - **Per-c2s-method `permission`** is checked on every incoming message, against scopes resolved **once** at handshake and cached on the connection. No per-message token re-parsing.
 
+A `clientToServer` method runs the same pipeline as an HTTP route, on every message: the scopes cached at handshake → input validation → the schema's authority with the method's **requirements** and the validated input → the handler. Errors reach the caller as the message's error response.
+
 Scopes come from the **wires** the schema `use`s — exactly as on HTTP. The wire's `process()` verifies the credential at handshake and its `permissions()` resolver returns the caller's grants; the schema's wires are the only source of scopes:
 
 ```typescript
@@ -163,9 +165,23 @@ export const ChatApi = new GGWebSocketSchema({
 })
 ```
 
-The refuse-to-start guarantee from HTTP applies: a `use`d wire must be implemented (`.define(...).create(deps)` in `compose()`) or the server fails to start; a permissioned route on a wire-less schema fails closed. The strict-mode trigger is shared with HTTP across the same `GGHttpServer`.
+### Requirements
 
-**Revocation, accepted limitation.** Scopes are resolved at handshake and cached for the connection's life. Mid-session revocation does not take effect until the socket closes — the same constraint that applies to bearer tokens generally. Apps needing strong revocation should avoid long-lived sockets on that surface or close affected connections externally.
+A `clientToServer` method may declare resource requirements (`GGRequirement`, see `@grest-ts/http` → "Resource requirements and authorities"), decided per message with that message's input. List the authority in the schema's `use` next to its wires:
+
+```typescript
+export const DocsLive = new GGWebSocketSchema({
+    contract: DocsLiveContract,      // clientToServer.watch declares permission: Docs.Read.on("docId")
+    path: "ws/docs",
+    use: [USER_TOKEN_WIRE, DOCS_AUTHORITY],
+})
+```
+
+The authority runs in the message's context, a child of the connection's, so it reads the principal the wire minted at handshake. `connect` and `serverToClient` methods can't declare requirements (there is no per-call input to decide on), and neither can a raw socket's `connect`; the contract refuses them.
+
+The refuse-to-start guarantee from HTTP applies: a `use`d wire must be implemented (`.define(...).create(deps)` in `compose()`) or the server fails to start; a permissioned route on a wire-less schema fails closed; a method with requirements needs exactly one authority in its schema's `use`, created in `compose()`. The strict-mode trigger is shared with HTTP across the same `GGHttpServer`.
+
+**Revocation, accepted limitation.** Scopes are resolved at handshake and cached for the connection's life. Mid-session revocation of a scope does not take effect until the socket closes (requirements are asked of the authority on every message) — the same constraint that applies to bearer tokens generally. Apps needing strong revocation should avoid long-lived sockets on that surface or close affected connections externally.
 
 ## Wires & Middleware
 
