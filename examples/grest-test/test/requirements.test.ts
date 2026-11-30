@@ -68,6 +68,11 @@ describe("requirements — HTTP end-to-end", () => {
         AUTHORITY_SEEN.splice(0)
     })
 
+    test("the authority refusing a public method answers NOT_AUTHORIZED, unlisted, not SERVER_ERROR", async () => {
+        scope = as("alice")
+        expect(await callOn(RequirementDocsApi, scope).refused().result()).toMatchObject({type: "NOT_AUTHORIZED"})
+    })
+
     test("list: the authority is asked, with no resource", async () => {
         scope = as("bob")
         expect(await callOn(RequirementDocsApi, scope).list()).toEqual(["d1"])
@@ -128,6 +133,12 @@ describe("requirements — WebSocket end-to-end", () => {
             await expect(live.publish({docId: "d1", text: "hi"})).rejects.toMatchObject({type: "FORBIDDEN"})
         })
         expect(AUTHORITY_SEEN.splice(0)).toEqual([])
+    })
+
+    test("the authority refusing a public method reaches the typed client as NOT_AUTHORIZED", async () => {
+        await connectedAs("alice", async live => {
+            await expect(live.refused()).rejects.toMatchObject({type: "NOT_AUTHORIZED"})
+        })
     })
 
     test("a GG_NO_PERMISSIONS method runs for any connected caller", async () => {

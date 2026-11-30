@@ -37,6 +37,7 @@ export const RequirementDocsApiContract = new GGContractClass("RequirementDocsAp
         success: IsString,
         permission: {allOf: [on("docs:Write", "docs:doc", "docId"), within("docs:Write", "docs:doc", "place", ["docs:desk", "docs:folder"])]},
     },
+    refused: {success: IsString, permission: GG_NO_PERMISSIONS},
     list: {
         success: IsArray(IsString),
         permission: list("docs:Read"),
@@ -53,6 +54,7 @@ export const RequirementDocsApi = new GGHttpSchema({
         save: GGRpc.POST("save"),
         file: GGRpc.POST("file"),
         list: GGRpc.GET("list"),
+        refused: GGRpc.GET("refused"),
     },
 })
 
@@ -70,6 +72,7 @@ export const RequirementDocsLiveApiContract = new GGDuplexContract("RequirementD
             permission: {allOf: [WirePermission.ADMIN, on("docs:Write", "docs:doc", "docId")]},
         },
         ping: {success: IsString, permission: GG_NO_PERMISSIONS},
+        refused: {success: IsString, permission: GG_NO_PERMISSIONS},
         gone: {success: IsString, errors: [NOT_FOUND], permission: GG_NO_PERMISSIONS},
         oops: {success: IsString, permission: GG_NO_PERMISSIONS},
     },

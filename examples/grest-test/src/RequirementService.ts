@@ -1,4 +1,4 @@
-import {FORBIDDEN, type GGRequirement, NOT_FOUND, requirementField} from "@grest-ts/schema"
+import {FORBIDDEN, type GGRequirement, NOT_AUTHORIZED, NOT_FOUND, requirementField} from "@grest-ts/schema"
 import {DOCS_AUTHORITY, RequirementDocsLiveApi} from "./api/RequirementApi"
 import {USER_DATA} from "./WireAuthService"
 
@@ -15,7 +15,9 @@ const ALLOWED = new Set([
 export const AUTHORITY_SEEN: string[] = []
 
 export const DOCS_AUTHORITY_HANDLER = DOCS_AUTHORITY.define((seen: string[]) => ({
-    authorize: async (_call: unknown, requirements: readonly GGRequirement[], input: unknown) => {
+    authorize: async (call: {method: string}, requirements: readonly GGRequirement[], input: unknown) => {
+        // A public method the authority refuses anyway, as it would a caller it can't place.
+        if (call.method === "refused") throw new NOT_AUTHORIZED()
         for (const r of requirements) {
             seen.push(`${r.action} ${JSON.stringify(input ?? null)}`)
             if (r.list) continue
@@ -36,6 +38,7 @@ export class RequirementDocsService {
     public save = async ({docId, folderId}: {docId?: string, folderId: string}): Promise<string> => docId ? `updated:${docId}` : `created-in:${folderId}`
     public file = async ({docId, place}: {docId: string, place: {type: string}}): Promise<string> => `filed:${docId}:${place.type}`
     public list = async (): Promise<string[]> => ["d1"]
+    public refused = async (): Promise<string> => "never"
 }
 
 export class RequirementDocsLiveService {
@@ -45,6 +48,7 @@ export class RequirementDocsLiveService {
             read: docs.read,
             publish: docs.publish,
             ping: async () => "pong",
+            refused: docs.refused,
             // The types say throw; an untyped handler returning the error must still answer with it.
             gone: async () => new NOT_FOUND() as never,
             oops: async () => new NOT_FOUND() as never,

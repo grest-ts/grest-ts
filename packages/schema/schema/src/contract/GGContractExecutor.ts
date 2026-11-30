@@ -5,6 +5,8 @@ import {EXISTS, FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND, PAYLOAD_TOO_LARGE, ROUTE_N
 import {OK} from "./OK";
 import {GGPromise} from "./GGPromise";
 
+const REFUSAL_TYPES: ReadonlySet<string> = new Set([NOT_AUTHORIZED.TYPE, FORBIDDEN.TYPE]);
+
 export class GGContractExecutor {
 
     private static readonly SYSTEM_ERRORS: readonly ANY_ERROR_CLS[] = [NOT_AUTHORIZED, FORBIDDEN, NOT_FOUND, ROUTE_NOT_FOUND, EXISTS, VALIDATION_ERROR, SERVER_ERROR];
@@ -152,11 +154,19 @@ export class GGContractExecutor {
                 resData = (error instanceof ERROR ? error : ERROR.fromUnknown(error)).toJSON();
             }
 
-            if (!noValidation) return this.toContractResult(contract, resData);
+            if (!noValidation) return this.toContractResult(contract, resData, options?.acceptRefusals);
             return resData.success === true ? resData as OK<ResponseData> : this.createErrorObj(resData as any, contract.errors);
         } catch (error) {
             return ERROR.fromUnknown(error);
         }
+    }
+
+    /**
+     * A NOT_AUTHORIZED or FORBIDDEN its contract doesn't list. A server sends one only as a refusal raised before the
+     * method ran (a wire, the permission gate, the authority), so a client accepts it.
+     */
+    public static isUnlistedRefusal(contract: GGContractMethod, type: string): boolean {
+        return REFUSAL_TYPES.has(type) && !contract.errors?.some(e => e.TYPE === type);
     }
 
     /**
@@ -166,10 +176,11 @@ export class GGContractExecutor {
     public static toContractResult<ResponseData>(
         contract: GGContractMethod<any, ResponseData, any>,
         result: ANY_ERROR | {success: boolean, type: string, data: unknown},
+        acceptRefusals = false,
     ): OK<ResponseData> | ANY_ERROR {
         try {
             const resData = result instanceof ERROR ? result.toJSON() : result;
-            const schema = this.getResponseSchema(contract, resData);
+            const schema = acceptRefusals && this.isUnlistedRefusal(contract, resData.type) ? undefined : this.getResponseSchema(contract, resData);
             const data = schema ? this.parseOutputData(schema, resData.data) : undefined;
             return resData.success ? {success: true, type: "OK", data} as OK<ResponseData> : this.createErrorObj({...resData, data} as any, contract.errors);
         } catch (error) {
@@ -193,5 +204,8 @@ export interface GGContractExecutorOptions {
      * in createClient).
      */
     skipLocatorRegistration?: boolean
+
+    /** A client's: accept an unlisted NOT_AUTHORIZED / FORBIDDEN, which a server sends only as a refusal (isUnlistedRefusal). */
+    acceptRefusals?: boolean
 }
 
