@@ -232,7 +232,8 @@ A **requirement** (`GGRequirement`, from `@grest-ts/schema`) says "the caller mu
 |---|---|
 | `resource.id: {field}` | The id is that input field, or a path into it (`"scope.projectId"`). It must exist in the input and be required; checked at compile time and when the contract is built. |
 | `resource.id: {context}` / no `id` | The authority resolves the resource from the request (e.g. the caller's own workspace, or their tenant). |
-| `createOn` | An upsert: when the id field is absent, check this resource (the parent) instead. |
+| `resource.in: {field, types}` | The input field holding a parent as `{type, id}`. Without an `id`: a create or a list, decided on that parent. With an `id: {field}`: the resource that id names inside the parent, for ids unique only within their parent. |
+| `createOn` | An upsert: while the resource doesn't exist yet (its id field is absent, or names nothing), check this resource (the parent) instead. |
 | `hidden` | The authority should refuse with `NOT_FOUND`, so the resource's existence doesn't leak. |
 | `list` | No resource; the handler filters what it returns. |
 | `errors` | What the authority may throw. Added to the method's `errors`, values and types alike, so you don't list them per method. |

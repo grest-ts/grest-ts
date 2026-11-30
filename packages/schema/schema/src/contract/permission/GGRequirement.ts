@@ -18,7 +18,8 @@ export interface GGRequirementParent<Field extends string = string> {
 export interface GGRequirementResource<Field extends string = string> {
     readonly type: string
     readonly id?: GGRequirementId<Field>
-    /** In place of `id`: a `type` inside the parent the input names, decided on that parent. */
+    /** The parent the input names. Alone: a `type` inside it, decided on that parent (a create or a list). With an `id`
+     *  field: the `type` that id names inside that parent, for ids unique only within their parent. */
     readonly in?: GGRequirementParent<Field>
 }
 
@@ -32,7 +33,8 @@ export interface GGRequirement<Field extends string = string, Errors extends ANY
     readonly action: string
     /** Omitted only with `list`. */
     readonly resource?: GGRequirementResource<Field>
-    /** For an upsert: when `resource`'s id field is absent from the input, check this resource (the parent) instead. */
+    /** For an upsert: check this resource (the parent) instead while `resource` doesn't exist yet: its id field is
+     *  absent from the input, or names nothing. */
     readonly createOn?: GGRequirementResource<Field>
     /** No check before the handler; the handler filters what it returns. */
     readonly list?: true

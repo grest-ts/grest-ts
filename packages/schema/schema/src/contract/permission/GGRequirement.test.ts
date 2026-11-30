@@ -155,7 +155,22 @@ describe("requirements inside a parent", () => {
     it("describe and validate", () => {
         expect(GGPermissionChecker.describePermission(within("docs:Write", "parent"))).toBe("docs:Write on docs:doc in input.parent (org:org | org:project | org:member)")
         expect(() => GGPermissionChecker.validatePermission({...within("docs:Write", "parent"), resource: {type: "docs:doc", in: {field: "parent", types: []}}} as never)).toThrow("an `in` that is not {field, types}")
-        expect(() => GGPermissionChecker.validatePermission({...within("docs:Write", "parent"), resource: {type: "docs:doc", id: {field: "docId"}, in: {field: "parent", types: PLACES}}} as never)).toThrow("both an id and `in`")
+        expect(() => GGPermissionChecker.validatePermission({...within("docs:Write", "parent"), resource: {type: "docs:doc", id: {context: "open"}, in: {field: "parent", types: PLACES}}} as never)).toThrow("the id must be an input field")
+    })
+
+    it("name an item by its id inside the parent, both fields required", () => {
+        const inParent = Object.freeze({__permission: "requirement", action: "docs:Write", resource: {type: "docs:doc", id: {field: "docId"}, in: {field: "parent", types: PLACES}}, errors: ERRORS}) as GGRequirement<"docId" | "parent", Errors>
+        expect(GGPermissionChecker.describePermission(inParent)).toBe("docs:Write on docs:doc from input.docId in input.parent (org:org | org:project | org:member)")
+        new GGContractClass("Docs", {
+            save: {input: IsObject({parent: IsPlace, docId: IsString}), errors: [SERVER_ERROR], permission: inParent},
+        })
+        expect(() => new GGContractClass("Docs", {
+            save: {input: IsObject({parent: IsPlace, docId: IsString.orUndefined}), errors: [SERVER_ERROR], permission: inParent},
+        })).toThrow("reads input.docId, which is optional")
+        expect(() => new GGContractClass("Docs", {
+            // @ts-expect-error the input has no parent
+            save: {input: IsObject({docId: IsString}), errors: [SERVER_ERROR], permission: inParent},
+        })).toThrow("reads input.parent, which the input doesn't have")
     })
 })
 

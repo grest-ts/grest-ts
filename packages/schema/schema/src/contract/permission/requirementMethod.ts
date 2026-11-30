@@ -61,7 +61,7 @@ function nodeAt(input: GGSchemaDescription | undefined, path: string, at: string
 }
 
 function checkField(resource: GGRequirementResource | undefined, required: boolean, input: GGSchemaDescription | undefined, at: string): void {
-    if (resource?.in) return checkParent(resource.in.field, resource.in.types, input, at)
+    if (resource?.in) checkParent(resource.in.field, resource.in.types, input, at)
     const id = resource?.id
     if (!id || !("field" in id)) return
     nodeAt(input, id.field, at, id.field, required)

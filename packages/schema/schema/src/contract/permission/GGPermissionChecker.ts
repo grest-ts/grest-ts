@@ -99,8 +99,8 @@ export class GGPermissionChecker {
 }
 
 function describeResource(r: GGRequirementResource): string {
-    if (r.in) return `${r.type} in input.${r.in.field} (${r.in.types.join(" | ")})`
     const id = r.id === undefined ? "" : "field" in r.id ? ` from input.${r.id.field}` : ` from context ${r.id.context}`
+    if (r.in) return `${r.type}${id} in input.${r.in.field} (${r.in.types.join(" | ")})`
     return `${r.type}${id}`
 }
 
@@ -120,8 +120,6 @@ function validateResource(r: unknown, path: string): void {
         const ok = typeof parent === "object" && parent !== null && "field" in parent && typeof parent.field === "string" && parent.field.length > 0 &&
             "types" in parent && Array.isArray(parent.types) && parent.types.length > 0
         if (!ok) throw new Error(`Requirement at ${path} has an \`in\` that is not {field, types}`)
-        if (res.id !== undefined) throw new Error(`Requirement at ${path} has both an id and \`in\``)
-        return
     }
     const id = res.id as unknown
     if (id === undefined) return
@@ -129,6 +127,7 @@ function validateResource(r: unknown, path: string): void {
         ("field" in id && typeof id.field === "string" && id.field.length > 0) ||
         ("context" in id && typeof id.context === "string" && id.context.length > 0))
     if (!ok) throw new Error(`Requirement at ${path} has an id that is neither {field} nor {context}`)
+    if (parent !== undefined && !("field" in id)) throw new Error(`Requirement at ${path} names its id inside \`in\`, so the id must be an input field`)
 }
 
 function validateRequirement(r: GGRequirement, path: string): void {
