@@ -1,6 +1,6 @@
 import {GGRpc, GGHeader, GGHttpSchema, GGWireAlternatives} from "@grest-ts/http"
 import {GGWebSocketSchema} from "@grest-ts/websocket"
-import {GGContractClass, GG_NO_PERMISSIONS, IsArray, IsEnum, IsObject, IsString, NOT_AUTHORIZED, GGDuplexContract} from "@grest-ts/schema"
+import {GGContractClass, GG_NO_PERMISSIONS, IsArray, IsEnum, IsObject, IsString, GGDuplexContract} from "@grest-ts/schema"
 import {enumOf, type Values} from "@grest-ts/common"
 
 export const WirePermission = enumOf({
@@ -34,7 +34,6 @@ export const WireUserApiContract = new GGContractClass("WireUserApi", {
     // after process() (a handler reads undefined, never the token).
     echoToken: {
         success: IsString,
-        errors: [NOT_AUTHORIZED],
         permission: GG_NO_PERMISSIONS,
     },
 })
@@ -97,7 +96,7 @@ export const WireLiveApiContract = new GGDuplexContract("WireLiveApi", {
     connect: {},
     clientToServer: {
         // Anyone authenticated (the wire is required-or-throw at handshake) can call.
-        whoami: {success: IsString, errors: [NOT_AUTHORIZED], permission: GG_NO_PERMISSIONS},
+        whoami: {success: IsString, permission: GG_NO_PERMISSIONS},
         // Per-message gate: needs the user wire's ADMIN permission.
         adminPing: {success: IsString, permission: WirePermission.ADMIN},
     },
@@ -117,7 +116,6 @@ export const AGENT_WORKSPACE_WIRE = new GGHeader("x-agent-workspace")
 export const WireEitherApiContract = new GGContractClass("WireEitherApi", {
     whoami: {
         success: IsString,
-        errors: [NOT_AUTHORIZED],
         permission: GG_NO_PERMISSIONS,
     },
     adminOnly: {

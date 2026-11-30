@@ -90,7 +90,7 @@ Contracts are the single source of truth. They define input/output types with ru
 
 ```typescript
 // api/src/api/ItemApi.ts
-import {GGContractClass, IsObject, IsString, IsNumber, IsArray, NOT_FOUND, SERVER_ERROR} from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString, IsNumber, IsArray, NOT_FOUND} from "@grest-ts/schema"
 import {GGHttpSchema, GGRpc} from "@grest-ts/http"
 
 export const IsItem = IsObject({

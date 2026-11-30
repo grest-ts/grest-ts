@@ -18,7 +18,7 @@ For production systems handling large files or high throughput, consider uploadi
 ```typescript
 import { GGHttpSchema } from "@grest-ts/http"
 import { GGFileUpload, GGFileDownload } from "@grest-ts/http-file"
-import { GGContractClass, IsObject, IsString, IsArray, SERVER_ERROR } from "@grest-ts/schema"
+import { GGContractClass, IsObject, IsString, IsArray } from "@grest-ts/schema"
 import { IsFile } from "@grest-ts/schema-file"
 
 const FileApiContract = new GGContractClass("FileApi", {

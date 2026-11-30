@@ -1,6 +1,5 @@
 import {describe, expect, it} from 'vitest';
 import {GGDuplexExtendableContract, getExtendableContractParent} from './GGDuplexExtendableContract';
-import {} from './ERROR';
 import {IsObject} from '../schemas/IsObject';
 import {IsString} from '../schemas/IsString';
 

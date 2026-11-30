@@ -7,7 +7,7 @@ import {GGMcpCall} from "./GGMcpCall";
 import type {GGMcpDiscovery, GGMcpListedTool} from "../src/server/GGMcpServer";
 import {callMcpTool, discoverMcp, listMcpTools, type MCP_CANCELLED, type MCP_UNKNOWN_TOOL} from "./mcpTestClient";
 
-type McpErrors = typeof SERVER_ERROR.infer | typeof MCP_UNKNOWN_TOOL.infer | typeof MCP_CANCELLED.infer
+type McpErrors = typeof MCP_UNKNOWN_TOOL.infer | typeof MCP_CANCELLED.infer
 
 type Input<M extends GGContractMethod> = NonNullable<M["input"]>["infer"]
 type Success<M extends GGContractMethod> = NonNullable<M["success"]>["infer"]

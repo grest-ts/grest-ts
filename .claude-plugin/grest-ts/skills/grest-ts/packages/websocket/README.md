@@ -104,10 +104,8 @@ connect: {
 }
 ```
 
-**Important — `connect.errors` convention:**
-- Public socket (no auth) → `[SERVER_ERROR]`.
-- Authenticated (a `use:[wire]` whose `process()` can reject) → `[NOT_AUTHORIZED, SERVER_ERROR]`.
-- Has a `connect.permission` → also include `FORBIDDEN`.
+**`connect.errors`:** usually none. `SERVER_ERROR` is implied, a `connect.permission` implies `NOT_AUTHORIZED` and
+`FORBIDDEN`, and a wire refusing the handshake (`NOT_AUTHORIZED`) reaches the client without being listed.
 
 `connect.input` is the typed handshake query: the connection handler receives the validated query as its 3rd argument, and `createClient({query})` is typed from it. `connect.permission` gates the whole connection — failure closes the socket before any message.
 
@@ -337,7 +335,7 @@ scopes — the same smart-wire model as a token wire, just over a cookie:
 import {GGCookie} from "@grest-ts/http"
 import {GGWebSocketSchema} from "@grest-ts/websocket"
 import {GGContextKey} from "@grest-ts/context"
-import {GGDuplexContract, NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR, IsString, GG_NO_PERMISSIONS} from "@grest-ts/schema"
+import {GGDuplexContract, NOT_AUTHORIZED, IsString, GG_NO_PERMISSIONS} from "@grest-ts/schema"
 
 // A GGCookie wire over the "session" cookie, required-or-throw.
 export const SESSION = new GGCookie("session")
@@ -354,7 +352,7 @@ export const SESSION_HANDLER = SESSION.define(() => ({
 
 export const ChatApi = new GGWebSocketSchema({
     contract: new GGDuplexContract("Chat", {
-        // process() can 401, connect.permission can 403 → both errors listed.
+        // process() can 401, connect.permission can 403: neither needs listing.
         connect: {permission: CHAT_USE},
         clientToServer: {/* ... */},
         serverToClient: {},
@@ -598,12 +596,11 @@ there's no message contract — you own the wire as opaque frames. Two client mo
 
 ```typescript
 import {GGRawWebSocketSchema} from "@grest-ts/websocket"
-import {GGRawSocketContract, IsObject, IsString, NOT_AUTHORIZED, SERVER_ERROR} from "@grest-ts/schema"
+import {GGRawSocketContract, IsObject, IsString} from "@grest-ts/schema"
 
 export const PtyContract = new GGRawSocketContract("Pty", {
     connect: {
         input: IsObject({vmId: IsString}),   // same connect.input as a typed socket
-        errors: [NOT_AUTHORIZED],
     },
 })
 
@@ -657,7 +654,7 @@ A `customClient` contract has **no grest-ts client** — the foreign client conn
 
 ```typescript
 export const DesktopContract = new GGRawSocketContract("Desktop", {
-    connect: {errors: [NOT_AUTHORIZED]},
+    connect: {},
     customClient: true,
     protocols: ["binary"],          // optional
 })
@@ -719,7 +716,7 @@ Messages are serialized as: `type:path:id:jsonData`
 Declare expected errors in the contract — they're type-checked on both sides:
 
 ```typescript
-import {ERROR, NOT_FOUND, SERVER_ERROR, GGDuplexContract, IsObject, IsString, IsBoolean, GG_NO_PERMISSIONS} from "@grest-ts/schema"
+import {ERROR, NOT_FOUND, GGDuplexContract, IsObject, IsString, IsBoolean, GG_NO_PERMISSIONS} from "@grest-ts/schema"
 import {GGWebSocketSchema} from "@grest-ts/websocket"
 
 const ROOM_FULL = ERROR.define("ROOM_FULL", 400)

@@ -1,7 +1,6 @@
 import {describe, it, expect, vi} from 'vitest'
 import {GGContext} from '@grest-ts/context'
 import {GGHeader, GGRpcRequestBuilder} from '@grest-ts/http'
-import {} from '@grest-ts/schema'
 
 const minimalContract = {}
 

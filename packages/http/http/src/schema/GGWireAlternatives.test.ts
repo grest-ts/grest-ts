@@ -1,6 +1,5 @@
 import {describe, expect, it, vi} from "vitest"
 import {GGContext} from "@grest-ts/context"
-import {} from "@grest-ts/schema"
 import {GGRpcRequestBuilder} from "../rpc/RpcRequest/GGRpcRequestBuilder"
 import {GGHeader} from "./GGHeader"
 import {GGWireAlternatives} from "./GGWireAlternatives"

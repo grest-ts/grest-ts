@@ -18,7 +18,7 @@ A schema is a plain object passed to `new GGHttpSchema({...})`: a `contract`, a
 ```typescript
 // MyApi.ts
 import { GGRpc, GGHttpSchema } from "@grest-ts/http"
-import { GGContractClass, IsArray, IsObject, IsString, IsBoolean, IsUint, NOT_FOUND, FORBIDDEN, SERVER_ERROR } from "@grest-ts/schema"
+import { GGContractClass, IsArray, IsObject, IsString, IsBoolean, IsUint, NOT_FOUND, FORBIDDEN } from "@grest-ts/schema"
 
 // ---------------------------------------------------------
 // Type Schemas
@@ -481,7 +481,7 @@ permission — see "Permissions" → strict mode.)
 ### Declaring Errors in Contract
 
 ```typescript
-import { GGContractClass, NOT_FOUND, FORBIDDEN, SERVER_ERROR, BAD_REQUEST, ERROR } from "@grest-ts/schema"
+import { GGContractClass, NOT_FOUND, FORBIDDEN, BAD_REQUEST, ERROR } from "@grest-ts/schema"
 
 // Custom error type
 const INVALID_CREDENTIALS = ERROR.define("INVALID_CREDENTIALS", 400)
@@ -850,7 +850,7 @@ follows the same object-config shape as HTTP: a `GGDuplexContract` (with `connec
 
 ```typescript
 import { GGWebSocketSchema } from "@grest-ts/websocket"
-import { GGDuplexContract, IsObject, IsString, IsBoolean, GG_NO_PERMISSIONS, NOT_AUTHORIZED, SERVER_ERROR } from "@grest-ts/schema"
+import { GGDuplexContract, IsObject, IsString, IsBoolean, GG_NO_PERMISSIONS, NOT_AUTHORIZED } from "@grest-ts/schema"
 
 export const IsItemMarkedEvent = IsObject({ item: IsItem, markedBy: IsString })
 export type ItemMarkedEvent = typeof IsItemMarkedEvent.infer
@@ -859,9 +859,7 @@ export const IsUpdateItemRequest = IsObject({ item: IsItem, reason: IsString.orU
 export const IsUpdateItemResponse = IsObject({ success: IsBoolean, message: IsString })
 
 export const NotificationApiContract = new GGDuplexContract("NotificationApi", {
-    connect: {
-        errors: [NOT_AUTHORIZED],   // thrown at handshake (auth, etc.)
-    },
+    connect: {},   // a wire refusing the handshake (NOT_AUTHORIZED) needs no listing
     clientToServer: {
         updateItem: {
             input: IsUpdateItemRequest,

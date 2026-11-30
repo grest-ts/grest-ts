@@ -134,8 +134,8 @@ allowed; `redundantErrors(contract)` names those, for a test that keeps contract
 ```typescript
 import {
     NOT_FOUND,        // 404 - Resource not found
-    NOT_AUTHORIZED,   // 401 - Authentication required
-    FORBIDDEN,        // 403 - Permission denied
+    NOT_AUTHORIZED,   // 401 - Authentication required (implied by a permission)
+    FORBIDDEN,        // 403 - Permission denied (implied by a permission)
     EXISTS,           // 409 - Resource already exists
     VALIDATION_ERROR, // 422 - Input validation failed (implied by input)
     SERVER_ERROR      // 500 - Internal server error (implied)

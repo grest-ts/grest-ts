@@ -14,7 +14,7 @@
  * Plus one for requirements: a schema whose methods (a socket's clientToServer ones) declare a GGRequirement must
  * .use() exactly one GGAuthority, and that authority must be created in this runtime.
  */
-import {GG_NO_PERMISSIONS, GGContractMethod, GGPermission, GGPermissionChecker} from "@grest-ts/schema"
+import {GGContractMethod, GGPermission, GGPermissionChecker} from "@grest-ts/schema"
 import type {GGTransportMiddleware} from "@grest-ts/context"
 import {GGWireContextKey} from "../../schema/GGWireContextKey"
 import "../../schema/GGWireContextKey.node.js"
@@ -37,10 +37,6 @@ interface WebSocketSchemaLike {
         clientToServer?: {methods: Record<string, GGContractMethod>}
         serverToClient?: {methods: Record<string, GGContractMethod>}
     }
-}
-
-function isNonPublic(permission: GGPermission | undefined): boolean {
-    return permission !== undefined && permission !== GG_NO_PERMISSIONS
 }
 
 // A permission made only of requirements needs no grants from a wire — its authority decides it.
@@ -100,7 +96,7 @@ export function checkPermissionsAtStart(
         const serverToClient = ws.contract.serverToClient?.methods
         if (serverToClient) {
             for (const name of Object.keys(serverToClient)) {
-                if (isNonPublic(serverToClient[name].permission)) deadServerToClient.push(`  ${ws.name}.${name}`)
+                if (GGPermissionChecker.isNonPublic(serverToClient[name].permission)) deadServerToClient.push(`  ${ws.name}.${name}`)
             }
         }
     }

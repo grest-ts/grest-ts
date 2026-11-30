@@ -15,20 +15,20 @@ describe("contract construction: implied errors", () => {
         it("method with permission omitted entirely is allowed at construction (strict-mode enforcement is per-server, at startup)", () => {
             expect(() => new GGContractClass("NoPerms", {
                 hello: {success: IsString},
-                world: {success: IsString, errors: [SERVER_ERROR]},
+                world: {success: IsString},
             })).not.toThrow();
         });
 
         it("mixed: one method declares permission, sibling omits — construction does not enforce", () => {
             expect(() => new GGContractClass("Mixed", {
-                declared: {success: IsString, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR], permission: "x"},
+                declared: {success: IsString, permission: "x"},
                 undeclared: {success: IsString},
             })).not.toThrow();
         });
 
         it("public method does not require NOT_AUTHORIZED/FORBIDDEN in errors", () => {
             expect(() => new GGContractClass("Public", {
-                ping: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+                ping: {success: IsString, permission: GG_NO_PERMISSIONS},
             })).not.toThrow();
         });
 
@@ -77,7 +77,6 @@ describe("contract construction: implied errors", () => {
         it("public function does not require NOT_AUTHORIZED/FORBIDDEN", () => {
             expect(() => new GGContractFunction({
                 success: IsString,
-                errors: [SERVER_ERROR],
                 permission: GG_NO_PERMISSIONS,
             })).not.toThrow();
         });
@@ -105,14 +104,14 @@ describe("contract construction: implied errors", () => {
 
         it("rejects empty allOf array (bypassed via `as`)", () => {
             expect(() => new GGContractClass("Bad", {
-                x: {success: IsString, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR], permission: {allOf: []} as any},
+                x: {success: IsString, permission: {allOf: []} as any},
             })).toThrow(/at least one/);
         });
 
         it("rejects depth exceeding MAX_DEPTH", () => {
             const tooDeep: any = {anyOf: [{allOf: [{anyOf: [{allOf: [{anyOf: ["a"]}]}]}]}]};
             expect(() => new GGContractClass("Bad", {
-                x: {success: IsString, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR], permission: tooDeep},
+                x: {success: IsString, permission: tooDeep},
             })).toThrow(/too deep/);
         });
     });
