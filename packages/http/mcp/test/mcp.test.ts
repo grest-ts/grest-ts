@@ -2,7 +2,7 @@ import {GG_TEST_RUNNER, GGTest} from "@grest-ts/testkit"
 import {GG_NO_PERMISSIONS, GGContractClass, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema"
 import {IsFile} from "@grest-ts/schema-file"
 import {GGLocator} from "@grest-ts/locator"
-import {GGMcp, GGMcpEndpoint, GGMcpSchema, type GGMcpToolEntry, MCP_PROTOCOL_VERSION} from "../src/index-node"
+import {GGMcp, GGMcpEndpoint, GGMcpSchema, type GGMcpToolMethods, MCP_PROTOCOL_VERSION} from "../src/index-node"
 import {
     MCP_ENDPOINT,
     McpTestRuntime,
@@ -351,7 +351,8 @@ describe("GGMcpSchema", () => {
             contract,
             endpoint: MCP_ENDPOINT,
             namespace,
-            tools: Object.fromEntries(Object.keys(methods).map(m => [m, GGMcp.tool()])) as {[K in keyof T]: GGMcpToolEntry},
+            // Every method a tool, built at runtime: tsc can't check a generic T's map (the typed check is its own test).
+            tools: Object.fromEntries(Object.keys(methods).map(m => [m, GGMcp.tool()])) as never,
         })
     }
 
@@ -399,6 +400,10 @@ describe("GGMcpSchema", () => {
         void (() => new GGMcpSchema({...base, tools: {list: tool, get: tool, create: tool, remove: tool, reset: false, gone: tool}}))
         // @ts-expect-error - a bare options object isn't an entry
         void (() => new GGMcpSchema({...base, tools: {list: {readOnly: true}, get: tool, create: tool, remove: tool, reset: false}}))
-        expect(new GGMcpSchema({...base, tools: {list: tool, get: tool, create: GGMcp.tool({description: "c"}), remove: tool, reset: false}}).tools).toHaveLength(4)
+        const notes = new GGMcpSchema({...base, tools: {list: tool, get: tool, create: GGMcp.tool({description: "c"}), remove: tool, reset: false}})
+        expect(notes.tools).toHaveLength(4)
+        const served: GGMcpToolMethods<typeof notes.entries>[] = ["list", "get", "create", "remove"]
+        // @ts-expect-error - reset is false: no tool
+        served.push("reset")
     })
 })

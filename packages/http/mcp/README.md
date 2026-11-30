@@ -67,6 +67,9 @@ export const SitesMcp = new GGMcpSchema({
 | `idempotent` | `annotations.idempotentHint` |
 | `openWorld` | `annotations.openWorldHint` |
 
+The schema keeps the map as written in `entries`, typed: `GGMcpToolMethods<typeof SitesMcp.entries>` is the methods
+it serves as tools (`"list" | "setAccess" | "delete"`), which the testkit's typed client offers.
+
 The schema's constructor throws when a tool name isn't 1-64 characters of `[A-Za-z0-9_.-]`, when a tool has no
 description (in the contract or its options), when a method's input isn't an object (an optional one is: its
 arguments may be left out), or when its input takes a file (set it to `false`). `inputSchema` and `outputSchema` are
