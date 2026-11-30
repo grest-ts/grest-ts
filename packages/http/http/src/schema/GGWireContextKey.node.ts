@@ -4,6 +4,7 @@
  * (permissions). Node-only — keeps @grest-ts/locator out of the browser bundle.
  */
 import {GGLocator, GGLocatorKey} from "@grest-ts/locator"
+import {type ERROR, NOT_AUTHORIZED} from "@grest-ts/schema"
 import {GGWireContextKey} from "./GGWireContextKey"
 
 export interface GGWireServerHandler {
@@ -11,6 +12,18 @@ export interface GGWireServerHandler {
     process: () => Promise<void>
     /** The caller's grants from this wire — read off the durable principal minted in process(). */
     permissions?: () => Promise<readonly string[]>
+    /** The `WWW-Authenticate` of the 401 when process() refuses with NOT_AUTHORIZED, e.g. an OAuth resource's
+     *  (`GGOAuthResourceServer.challenge`). `sent`: whether the request carried this wire's credential. */
+    challenge?: (sent: boolean) => string
+}
+
+// ERRORs are frozen, so a refusal's challenge rides beside it. Built by the transport that sends it: a socket
+// upgrade has no HTTP request for a challenge to read.
+const CHALLENGES = new WeakMap<ERROR<string, unknown>, () => string>()
+
+/** The `WWW-Authenticate` a wire attached to its NOT_AUTHORIZED refusal, for the transport answering it. */
+export function wireChallengeOf(error: ERROR<string, unknown>): string | undefined {
+    return CHALLENGES.get(error)?.()
 }
 
 const HANDLER_KEYS = new WeakMap<GGWireContextKey, GGLocatorKey<GGWireServerHandler>>()
@@ -99,7 +112,17 @@ GGWireContextKey.prototype.define = function (factory) {
 
 GGWireContextKey.prototype.process = async function () {
     if (!this.hasHandler()) return
-    await resolveHandler(this).process()
+    const handler = resolveHandler(this)
+    try {
+        await handler.process()
+    } catch (error) {
+        if (handler.challenge && error instanceof NOT_AUTHORIZED) {
+            const {challenge} = handler
+            const sent = this.get() !== undefined
+            CHALLENGES.set(error, () => challenge(sent))
+        }
+        throw error
+    }
 }
 
 GGWireContextKey.prototype.hasPermissions = function (): boolean {

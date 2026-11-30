@@ -31,6 +31,13 @@ type AnyWebSocketSchema = {
     middlewares: readonly GGTransportMiddleware[];
 };
 
+/** Contract methods a transport serves over a route of its own, checked at start like a schema's. */
+export interface GGContractSurface {
+    name: string;
+    apiMiddlewares: readonly GGTransportMiddleware[];
+    contract: {methods: Record<string, GGContractMethod>};
+}
+
 export interface GGCorsConfig {
     /**
      * Allowed cross-origin origins. Either an exact-match list or a predicate.
@@ -94,6 +101,7 @@ export class GGHttpServer {
     private readonly _registeredSchemas: GGHttpSchema<any>[] = [];
     private readonly _implementations = new Map<GGHttpSchema<any>, object>();
     private readonly _registeredWebSocketSchemas: AnyWebSocketSchema[] = [];
+    private readonly _contractSurfaces: GGContractSurface[] = [];
 
     public readonly httpServer: http.Server;
     private readonly _routeOwners = new Map<string, string>();
@@ -215,6 +223,16 @@ export class GGHttpServer {
     }
 
     /**
+     * Whether a request's `Origin` may use this server, for an endpoint that must refuse other origins (MCP, against
+     * DNS rebinding): none sent (not a browser), one of `cors.origins`, or without a cors config the request's own host.
+     */
+    public allowsOrigin(req: http.IncomingMessage): boolean {
+        const origin = req.headers.origin;
+        if (origin === undefined) return true;
+        return this.cors ? corsAllows(origin, this.cors) : URL.parse(origin)?.host === req.headers.host;
+    }
+
+    /**
      * Current port the server is listening to.
      * May be undefined before start() is called.
      */
@@ -261,6 +279,11 @@ export class GGHttpServer {
         this._registeredWebSocketSchemas.push(schema);
     }
 
+    /** @internal Called by transports that serve contract methods on their own route (@grest-ts/mcp). Do not call directly. */
+    public _registerContractSurface(surface: GGContractSurface): void {
+        this._contractSurfaces.push(surface);
+    }
+
     /**
      * All GGWebSocketSchema instances registered on this server, in registration order.
      * Populated when a socket schema is registered via GGHttp.ws()/.wsRaw().
@@ -291,9 +314,10 @@ export class GGHttpServer {
 
     public async start(): Promise<void> {
         Object.freeze(this._registeredSchemas);
-        checkWireConflicts(this.registeredSchemas, this.registeredWebSocketSchemas);
-        checkWiresImplemented(this.registeredSchemas, this.registeredWebSocketSchemas);
-        checkPermissionsAtStart(this.registeredSchemas, this.registeredWebSocketSchemas);
+        const surfaces = [...this.registeredSchemas, ...this._contractSurfaces];
+        checkWireConflicts(surfaces, this.registeredWebSocketSchemas);
+        checkWiresImplemented(surfaces, this.registeredWebSocketSchemas);
+        checkPermissionsAtStart(surfaces, this.registeredWebSocketSchemas);
         this._port = await new Promise((resolve, reject) => {
             this.httpServer.once('error', reject);
             this.httpServer.listen(this.configuredPort, this.configuredHost, () => {
@@ -329,7 +353,9 @@ export class GGHttpServer {
      * Publishes a raw route's path prefix to service discovery (e.g. the local dev router), as a schema
      * does for its own — a path-routing proxy only forwards prefixes it was told about.
      */
-    public announce(pathPrefix: string, owner: string): void {
+    public announce(path: string, owner: string): void {
+        // A route pattern announces its static part: `mcp*` and `mcp/:label` as `/mcp`.
+        const pathPrefix = path.replace(/(\/[*:]|\*).*$/, "");
         this.onStart(() => {
             // Discovery keys routes by api name: one per prefix, or announcements replace each other.
             GG_DISCOVERY.tryGet()?.registerRoutes([{runtime: this.scope.serviceName, api: `${owner}:${pathPrefix}`, pathPrefix, protocol: this.protocol, host: this.host, port: this.port!}]);
@@ -369,6 +395,11 @@ function recordRequest(labels: RouteStore["labels"], result: string, startTime: 
  */
 const PREFLIGHT_MAX_AGE_SEC = 600;
 
+// Never the literal "null" origin (sandboxed iframe / file:// / opaque origins): the classic null-origin credential-leak footgun.
+function corsAllows(origin: string, cors: GGCorsConfig): boolean {
+    return origin !== "null" && (Array.isArray(cors.origins) ? cors.origins.includes(origin) : cors.origins(origin));
+}
+
 /**
  * Computes CORS response headers for a request Origin. Pure (no req/res) so it is
  * unit-testable. Default (no config) = permissive `*`, no credentials. With config =
@@ -384,11 +415,8 @@ export function corsResponseHeaders(
     if (!origin) return {};
     const headers: Record<string, string> = {};
     if (cors) {
-        // Never reflect the literal "null" origin (sandboxed iframe / file:// / opaque
-        // origins) with credentials — the classic null-origin credential-leak footgun.
-        const allowed = origin !== "null" && (Array.isArray(cors.origins) ? cors.origins.includes(origin) : cors.origins(origin));
         headers['Vary'] = 'Origin';
-        if (!allowed) return headers;
+        if (!corsAllows(origin, cors)) return headers;
         headers['Access-Control-Allow-Origin'] = origin;
         if (cors.credentials) headers['Access-Control-Allow-Credentials'] = 'true';
     } else {

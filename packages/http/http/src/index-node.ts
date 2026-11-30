@@ -45,6 +45,8 @@ export * from "./server/GGHttpServer";
 export * from "./server/GG_HTTP_SERVER";
 export * from "./server/applyResponseMiddleware";
 export * from "./server/applyRequestMiddleware";
+export * from "./server/contractMethodCall";
+export * from "./server/GGCall";
 export * from "./schema/GGHttpPermissionsChecker";
 
 // Client

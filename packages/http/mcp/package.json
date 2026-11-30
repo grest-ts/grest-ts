@@ -1,0 +1,65 @@
+{
+  "//": "THIS FILE IS GENERATED - DO NOT EDIT",
+  "name": "@grest-ts/mcp",
+  "version": "0.0.101",
+  "type": "module",
+  "license": "MIT",
+  "description": "Serve a contract's methods as MCP tools (Model Context Protocol 2026-07-28, Streamable HTTP) next to its HTTP routes",
+  "exports": {
+    ".": {
+      "browser": {
+        "types": "./src/index-browser.ts",
+        "import": "./src/index-browser.ts"
+      },
+      "default": {
+        "types": "./src/index-node.ts",
+        "import": "./src/index-node.ts"
+      }
+    }
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p src && tsc --noEmit -p test",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:coverage:html": "vitest run --coverage --reporter=html"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/grest-ts/grest-ts.git",
+    "directory": "packages/http/mcp"
+  },
+  "homepage": "https://grest-ts.com/packages/mcp",
+  "bugs": {
+    "url": "https://github.com/grest-ts/grest-ts/issues"
+  },
+  "keywords": [
+    "typescript",
+    "framework",
+    "contract",
+    "api",
+    "microservices",
+    "testing",
+    "mcp",
+    "model-context-protocol",
+    "ai",
+    "agents",
+    "tools"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "peerDependencies": {
+    "@grest-ts/context": "0.0.101",
+    "@grest-ts/http": "0.0.101",
+    "@grest-ts/locator": "0.0.101",
+    "@grest-ts/logger": "0.0.101",
+    "@grest-ts/openapi": "0.0.101",
+    "@grest-ts/schema": "0.0.101"
+  }
+}

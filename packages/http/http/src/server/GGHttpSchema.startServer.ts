@@ -5,15 +5,15 @@
 import http from "http";
 import {GGLocator} from "@grest-ts/locator";
 import {ClientHttpRouteToRpcTransformServerCodec, GGHttpCodec, GGHttpSchema} from "../schema/GGHttpSchema";
-import {ERROR, GGContractApiDefinition, GGContractImplementation, GGContractMethod, GGPermissionChecker, OK, SERVER_ERROR} from "@grest-ts/schema";
+import {ERROR, GGContractApiDefinition, GGContractImplementation, GGContractMethod, OK} from "@grest-ts/schema";
 import {GG_DISCOVERY} from "@grest-ts/discovery";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GG_COOKIE_WRITES} from "../schema/GGCookie";
 import {GGHttpServer} from "./GGHttpServer";
 import {GGLog} from "@grest-ts/logger";
-import {GGHttpPermissionsChecker} from "../schema/GGHttpPermissionsChecker";
-import {GGAuthority} from "../schema/GGAuthority";
-import "../schema/GGAuthority.node.js";
+import {contractMethodCall} from "./contractMethodCall";
+import {abortedOnClose, GGCall} from "./GGCall";
+import {wireChallengeOf} from "../schema/GGWireContextKey.node.js";
 
 export interface GGHttpRegisterConfig {
     http: GGHttpServer;
@@ -42,8 +42,6 @@ function setupRoutes<TContract extends GGContractApiDefinition>(
     const apiMiddlewares = httpSchema.apiMiddlewares;
     const scope = GGLocator.getScope();
 
-    const permissionsChecker = new GGHttpPermissionsChecker(apiMiddlewares);
-    const authority = apiMiddlewares.find((mw): mw is GGAuthority => mw instanceof GGAuthority);
     for (const mw of apiMiddlewares) {
         const hKeys = Object.keys(mw.headers ?? {});
         const rhKeys = Object.keys(mw.responseHeaders ?? {});
@@ -78,46 +76,35 @@ function setupRoutes<TContract extends GGContractApiDefinition>(
         const codec: GGHttpCodec = httpSchema.codec[methodName]
         if (!codec) throw new Error(`Contract for "${httpSchema.name}.${methodName}" is missing wire format!`)
 
-        // Implementation function
-        const implMethod = implementation[methodName] as ((data?: unknown) => Promise<unknown>) | undefined
-        const implFn = implMethod?.bind(implementation)
-        if (!implFn) throw new Error(`Implementation for "${httpSchema.name}.${methodName}" is missing implementation method!`)
-
-        // Input schema
         const contractFunctionSchema: GGContractMethod = httpSchema.contract.methods[methodName as keyof TContract]
         if (!contractFunctionSchema) throw new Error(`Contract for "${httpSchema.name}.${methodName}" is missing contract function schema!`)
-        const scopes = contractFunctionSchema.permission && GGPermissionChecker.scopesOf(contractFunctionSchema.permission)
-        const requirements = GGPermissionChecker.requirementsOf(contractFunctionSchema.permission)
-        const call = {api: httpSchema.name, method: methodName}
 
         // build request mapping
         const requestParser: ClientHttpRouteToRpcTransformServerCodec = codec.createForServer({
             contract: contractFunctionSchema,
             middlewares: [...apiMiddlewares, ...(config.middlewares ?? [])]
         })
+        const call = contractMethodCall({
+            api: httpSchema.name,
+            method: methodName,
+            contract: contractFunctionSchema,
+            implementation,
+            use: apiMiddlewares,
+            validateInput: requestParser.validateInput,
+        })
         const cookieWriteNames = new Set((codec.updatesCookies ?? []).map(k => k.name))
         server._registerRoute(codec.method, pathPrefix + codec.path, async (req: http.IncomingMessage, res: http.ServerResponse): Promise<string> => {
             GG_COOKIE_WRITES.set(cookieWriteNames);
+            GGCall.SIGNAL.set(abortedOnClose(res));
             let rpcResult: ERROR<string, unknown> | OK<unknown>
             try {
-                const rawInput = await requestParser.readRequest(req)
-                await permissionsChecker.assert(httpSchema.name, methodName, scopes)
-                try {
-                    const input = requestParser.validateInput(rawInput)
-                    if (authority) await authority.authorize(call, requirements, input)
-                    // checkPermissionsAtStart guarantees an authority when there are requirements; fail closed if it was bypassed.
-                    else if (requirements.length) throw new Error(`${httpSchema.name}.${methodName} has requirements but no authority`)
-                    rpcResult = {success: true, type: "OK", data: await implFn(input)}
-                    // GGLog.debug(httpSchema, "Response", rpcResult) // This is very slow to log this (like 3x performance loss)
-                } catch (error: unknown) {
-                    rpcResult = ERROR.fromUnknown(error);
-                    if (rpcResult instanceof SERVER_ERROR || (rpcResult as ERROR<string, unknown>).hasDebugContext()) {
-                        GGLog.error(httpSchema, rpcResult)
-                    }
-                }
+                rpcResult = await call(await requestParser.readRequest(req))
                 await requestParser.sendResponse(res, rpcResult) // can throw
             } catch (error: unknown) {
                 rpcResult = ERROR.fromUnknown(error)
+                // A refusing wire's challenge (RFC 6750); wires run in readRequest.
+                const challenge = wireChallengeOf(rpcResult)
+                if (challenge) res.setHeader("www-authenticate", challenge)
                 await requestParser.sendResponse(res, rpcResult) // Does not throw
                 GGLog.error(httpSchema, rpcResult)
             }

@@ -639,6 +639,7 @@ const item = await client.get({id: 1}).orDefault(() => defaultItem)
 | MySQL | `@grest-ts/db-mysql` | `GGMysql`, `GGMysqlConfig` |
 | PostgreSQL | `@grest-ts/db-postgre` | `GGPostgre` |
 | Internal APIs between your services | `@grest-ts/service-auth` | `GGInternalOnly`, `GGSharedSecret` |
+| MCP tools: a contract served over MCP | `@grest-ts/mcp` | `GGMcpSchema`, `new GGHttp(server).mcp(schema, impl)` |
 
 ---
 
@@ -738,6 +739,7 @@ Read these only when you need package-specific detail (exact API, options, advan
 - **@grest-ts/lock-dynamodb** — `packages/lock-dynamodb/README.md`
 - **@grest-ts/logger** — `packages/logger/README-extending.md`, `packages/logger/README-testkit.md`, `packages/logger/README-usage.md`, `packages/logger/README.md`
 - **@grest-ts/logger-console** — `packages/logger-console/README.md`
+- **@grest-ts/mcp** — `packages/mcp/README.md`
 - **@grest-ts/metrics** — `packages/metrics/README-extending.md`, `packages/metrics/README-testkit.md`, `packages/metrics/README-usage.md`, `packages/metrics/README.md`
 - **@grest-ts/oauth** — `packages/oauth/README.md`
 - **@grest-ts/openapi** — `packages/openapi/README.md`

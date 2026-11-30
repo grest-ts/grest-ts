@@ -12,7 +12,8 @@
 const __KEY = Symbol.for("grest-ts:dedup:@grest-ts/trace-http");
 const __slot = globalThis as Record<symbol, unknown>;
 const __existing = __slot[__KEY] as { path: string; version: string } | undefined;
-const __here = { path: import.meta.url, version: "0.0.101" };
+export const PACKAGE_VERSION = "0.0.101";
+const __here = { path: import.meta.url, version: PACKAGE_VERSION };
 // Same path + same version means the same physical package is being
 // re-evaluated by a different ESM runner (e.g. vitest projects share one
 // process but each project has its own module cache). That isn't a true

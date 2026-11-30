@@ -85,30 +85,7 @@ export class GGRpcRequestParser {
         if (isMultipart) {
             throw new Error("Received multipart request on a JSON-only route. Use GGRpc.MULTIPART_POST for routes with file uploads.")
         } else {
-            const maxBytes = this.contract.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES
-
-            const rawBody: Buffer = await new Promise((resolve, reject) => {
-                const chunks: Buffer[] = []
-                let total = 0
-                let over = false
-                req.on('data', (chunk: Buffer) => {
-                    total += chunk.length
-                    // Over the cap: stop buffering (drop what we have so memory
-                    // stays bounded) but keep draining to 'end'. Destroying the
-                    // socket mid-request would surface as a 502 / hang through a
-                    // proxy; a fully-consumed request lets the 413 be delivered.
-                    if (total > maxBytes) {
-                        if (!over) { over = true; chunks.length = 0 }
-                        return
-                    }
-                    chunks.push(chunk)
-                })
-                req.on('end', () => {
-                    if (over) reject(new PAYLOAD_TOO_LARGE({debugMessage: `Request body exceeds limit of ${maxBytes} bytes`}))
-                    else resolve(Buffer.concat(chunks))
-                })
-                req.on('error', reject)
-            });
+            const rawBody = await readBody(req, this.contract.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES)
             if (rawBody && rawBody.length > 0) {
                 return JSON.parse(rawBody.toString('utf-8'))
             } else {
@@ -116,4 +93,25 @@ export class GGRpcRequestParser {
             }
         }
     }
+}
+
+/** The request body; PAYLOAD_TOO_LARGE past `maxBytes`. */
+export function readBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+        const chunks: Buffer[] = []
+        let total = 0
+        req.on('data', (chunk: Buffer) => {
+            total += chunk.length
+            // Over the cap: stop buffering (drop what we have so memory stays bounded) but keep draining to 'end'.
+            // Destroying the socket mid-request would surface as a 502 / hang through a proxy; a fully-consumed
+            // request lets the 413 be delivered.
+            if (total > maxBytes) chunks.length = 0
+            else chunks.push(chunk)
+        })
+        req.on('end', () => {
+            if (total > maxBytes) reject(new PAYLOAD_TOO_LARGE({debugMessage: `Request body exceeds limit of ${maxBytes} bytes`}))
+            else resolve(Buffer.concat(chunks))
+        })
+        req.on('error', reject)
+    })
 }
