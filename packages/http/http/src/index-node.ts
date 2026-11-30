@@ -53,6 +53,8 @@ export * from "./schema/GGHttpPermissionsChecker";
 // Client
 export * from "./client/GGContextKeySynchronizer";
 export * from "./client/GGHttpSchema.createClient";
+export * from "./client/GGHttpSchema.createClient.node.js";
+export * from "./client/applyOutboundWires";
 export * from "./client/nodeConnectionTransport.node.js";
 export * from "./server/GGHttpSchema.startServer";
 

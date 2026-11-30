@@ -182,7 +182,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
     test("cancellation: a dropped MCP stream aborts GGCall.signal", async () => {
         WAITING.reset()
         const abort = new AbortController()
-        const pending = post("tools/call", {params: {name: "clock_wait"}, signal: abort.signal, direct: true}).catch((e: unknown) => e)
+        const pending = post("tools/call", {params: {name: "clock_wait"}, signal: abort.signal}).catch((e: unknown) => e)
         await WAITING.started.promise
         abort.abort()
         await WAITING.stopped.promise
@@ -192,7 +192,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
     test("cancellation: an HTTP client's disconnect aborts GGCall.signal too", async () => {
         WAITING.reset()
         const abort = new AbortController()
-        const pending = fetch(`http://127.0.0.1:${TEST_SERVER.port}/api/clock/wait`, {headers: {authorization: "Bearer alice"}, signal: abort.signal}).catch((e: unknown) => e)
+        const pending = fetch(url("api/clock/wait"), {headers: {authorization: "Bearer alice"}, signal: abort.signal}).catch((e: unknown) => e)
         await WAITING.started.promise
         abort.abort()
         await WAITING.stopped.promise

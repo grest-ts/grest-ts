@@ -1,8 +1,8 @@
 import type http from "http";
-import {ERROR, FORBIDDEN, GGContractExecutor, GGContractImplementation, GGContractMethod, OK, SERVER_ERROR} from "@grest-ts/schema";
+import {ERROR, type ERROR_JSON, FORBIDDEN, GGContractExecutor, GGContractImplementation, GGContractMethod, OK, SERVER_ERROR} from "@grest-ts/schema";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GGLocator} from "@grest-ts/locator";
-import {abortedOnClose, applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, DEFAULT_MAX_BODY_BYTES, GGAuthority, GGCall, GGContractMethodCall, GGHttpServer, readBody, wireChallengeOf} from "@grest-ts/http";
+import {abortedOnClose, announcedApi, applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, DEFAULT_MAX_BODY_BYTES, GGAuthority, GGCall, GGContractMethodCall, GGHttpServer, readBody, wireChallengeOf} from "@grest-ts/http";
 import {schemaDescriptionToOpenApi} from "@grest-ts/openapi";
 import {GGLog} from "@grest-ts/logger";
 import {GG_METRICS} from "@grest-ts/metrics";
@@ -64,9 +64,9 @@ class RpcFailure extends Error {
     }
 }
 
-/** The api name service discovery knows the endpoint by: GGHttpServer.announce's `<owner>:<pathPrefix>`. */
+/** The api name service discovery knows the endpoint by. */
 export function mcpDiscoveryApi(endpoint: GGMcpEndpoint): string {
-    return `${ownerOf(endpoint)}:/${endpoint.path}`;
+    return announcedApi(ownerOf(endpoint), "/" + endpoint.path);
 }
 
 function ownerOf(endpoint: GGMcpEndpoint): string {
@@ -248,7 +248,7 @@ class McpEndpoint {
         if (typeof name !== "string") throw new RpcFailure(INVALID_PARAMS, "params.name must be a tool name");
         if (args !== undefined && !isObject(args)) throw new RpcFailure(INVALID_PARAMS, "params.arguments must be an object");
         const tool = this.tools.get(name);
-        if (!tool) throw new RpcFailure(INVALID_PARAMS, `Unknown tool: ${name}`, {unknownTool: name});
+        if (!tool) throw new RpcFailure(INVALID_PARAMS, `Unknown tool: ${name}`, {[UNKNOWN_TOOL_KEY]: name});
 
         const send = (message: JsonObject) => {
             if (!res.headersSent) {
@@ -365,8 +365,28 @@ function internalError(error: unknown): RpcFailure {
     return new RpcFailure(INTERNAL_ERROR, "Internal error");
 }
 
-function shownError(error: ERROR<string, unknown>): JsonObject {
+/** The `data` key of the -32602 an unknown tool answers, naming it. */
+export const UNKNOWN_TOOL_KEY = "unknownTool";
+
+/** An error as the caller reads it, in an `isError` result's text (with `data`) or a refusal's body. */
+export interface GGMcpShownError {
+    error: string
+    message: string
+    data?: unknown
+}
+
+function shownError(error: ERROR<string, unknown>): GGMcpShownError {
     return {error: error.type, message: error.context?.displayMessage ?? error.type};
+}
+
+/** The error a shown one was: a message that is its type was no display message. */
+export function errorJsonOf(shown: GGMcpShownError): ERROR_JSON {
+    return {
+        success: false,
+        type: shown.error,
+        data: shown.data,
+        context: shown.message === shown.error ? undefined : {displayMessage: shown.message},
+    };
 }
 
 type RpcMessage = JsonObject & {method: string, params?: JsonObject}

@@ -356,7 +356,7 @@ export class GGHttpServer {
     public announce(pathPrefix: string, owner: string): void {
         this.onStart(() => {
             // Discovery keys routes by api name: one per prefix, or announcements replace each other.
-            GG_DISCOVERY.tryGet()?.registerRoutes([{runtime: this.scope.serviceName, api: `${owner}:${pathPrefix}`, pathPrefix, protocol: this.protocol, host: this.host, port: this.port!}]);
+            GG_DISCOVERY.tryGet()?.registerRoutes([{runtime: this.scope.serviceName, api: announcedApi(owner, pathPrefix), pathPrefix, protocol: this.protocol, host: this.host, port: this.port!}]);
         });
     }
 
@@ -369,6 +369,11 @@ export class GGHttpServer {
         this._onTeardown.push(callback);
         return this;
     }
+}
+
+/** The api name service discovery knows an announced prefix by, for a client that discovers it. */
+export function announcedApi(owner: string, pathPrefix: string): string {
+    return `${owner}:${pathPrefix}`;
 }
 
 interface RouteStore {

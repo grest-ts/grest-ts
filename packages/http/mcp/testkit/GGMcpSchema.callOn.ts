@@ -25,10 +25,9 @@ declare module "../src/schema/GGMcpSchema" {
 }
 
 GGMcpSchema.prototype[CALL_ON_FACTORY] = function (this: GGMcpSchema, ctx: GGContext) {
-    const endpoint = this.endpoint;
     const calls: Record<string, (data?: unknown) => GGMcpCall<unknown, unknown, McpErrors>> = {};
     for (const tool of this.tools) {
-        calls[tool.method] = data => new GGMcpCall(ctx, tool.name, data, (input, options) => callMcpTool(endpoint, tool.name, input, tool.def, options));
+        calls[tool.method] = data => new GGMcpCall(ctx, tool.name, data, (input, options) => callMcpTool(this.endpoint, tool.name, input, tool.def, options));
     }
     return calls as GGMcpCallMap<GGContractApiDefinition, GGMcpEntries<GGContractApiDefinition>>;
 };
