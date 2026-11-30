@@ -107,7 +107,7 @@ function describeResource(r: GGRequirementResource): string {
 function describeRequirement(r: GGRequirement): string {
     if (r.list) return `${r.action} (lists what the caller may see)`
     const on = `${r.action} on ${describeResource(r.resource!)}`
-    return [on, r.createOn ? `, or on ${describeResource(r.createOn)} when creating` : "", r.hidden ? " (denied as NOT_FOUND)" : ""].join("")
+    return [on, r.createOn ? `, or on ${describeResource(r.createOn)} while it doesn't exist` : "", r.hidden ? " (denied as NOT_FOUND)" : ""].join("")
 }
 
 function validateResource(r: unknown, path: string): void {
