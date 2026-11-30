@@ -181,14 +181,20 @@ describe("MCP 2026-07-28 over HTTP", () => {
         })
     })
 
-    test("cancellation: a dropped MCP stream aborts GGCall.signal", async () => {
+    test("cancellation: a dropped MCP stream aborts GGCall.signal, counted as CANCELLED", async () => {
         WAITING.reset()
+        const cancelled = t.metrics.expect(GGMcpMetrics.requests)
+            .inc({endpoint: "/mcp", method: "tools/call", result: "CANCELLED"})
+            .within(2000)
+            .createInterceptor()
+        await cancelled.register()
         const abort = new AbortController()
         const pending = post("tools/call", {params: {name: "clock_wait"}, signal: abort.signal}).catch((e: unknown) => e)
         await WAITING.started.promise
         abort.abort()
         await WAITING.stopped.promise
         expect(await pending).toBeInstanceOf(Error)
+        await cancelled.validate()
     })
 
     test("cancellation: an HTTP client's disconnect aborts GGCall.signal too", async () => {
@@ -228,10 +234,12 @@ describe("MCP 2026-07-28 over HTTP", () => {
         const tooBig = await post("tools/call", {params: {name: "clock_echo", arguments: {text: "x".repeat(2 * 1024 * 1024 + 70_000)}}})
         expect(tooBig.status).toBe(413)
         expect(await json(tooBig)).toEqual({error: "PAYLOAD_TOO_LARGE", message: "PAYLOAD_TOO_LARGE"})
-        expect((await call("clock_length", {text: "x".repeat(250)})).result.content).toEqual([{type: "text", text: "250"}])
-        const overOwn = await post("tools/call", {params: {name: "clock_length", arguments: {text: "x".repeat(70_000)}}})
-        expect(overOwn.status).toBe(413)
-        expect(await json(overOwn)).toEqual({error: "PAYLOAD_TOO_LARGE", message: "PAYLOAD_TOO_LARGE"})
+        expect((await call("clock_length", {text: "x".repeat(200)})).result.content).toEqual([{type: "text", text: "200"}])
+        for (const text of ["x".repeat(300), "x".repeat(70_000)]) {
+            const overOwn = await post("tools/call", {params: {name: "clock_length", arguments: {text}}})
+            expect(overOwn.status).toBe(413)
+            expect(await json(overOwn)).toEqual({error: "PAYLOAD_TOO_LARGE", message: "PAYLOAD_TOO_LARGE"})
+        }
     })
 
     test("metrics: /mcp/ per JSON-RPC method, and a tool call in /rpc/ with transport mcp", async () => {
@@ -388,7 +396,7 @@ describe("GGMcpSchema", () => {
     test("an endpoint path is static: subPaths serves the paths under it", () => {
         expect(() => new GGMcpEndpoint({path: "mcp*", use: []})).toThrow(/no wildcard or parameter; set subPaths/)
         expect(() => new GGMcpEndpoint({path: "mcp/:label", use: []})).toThrow(/no wildcard or parameter/)
-        expect(() => new GGMcpEndpoint({path: "/mcp", use: []})).toThrow(/no leading \//)
+        for (const path of ["/mcp", "mcp/", ""]) expect(() => new GGMcpEndpoint({path, use: []})).toThrow(/no leading or trailing \//)
     })
 
     test("tools must name every method, and only the contract's, each a GGMcp entry or false (tsc)", () => {

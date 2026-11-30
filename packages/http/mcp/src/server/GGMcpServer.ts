@@ -1,5 +1,5 @@
 import type http from "http";
-import {ERROR, type ERROR_JSON, FORBIDDEN, GGContractExecutor, GGContractImplementation, GGContractMethod, OK, SERVER_ERROR} from "@grest-ts/schema";
+import {ERROR, type ERROR_JSON, FORBIDDEN, GGContractExecutor, GGContractImplementation, GGContractMethod, OK, PAYLOAD_TOO_LARGE, SERVER_ERROR} from "@grest-ts/schema";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GGLocator} from "@grest-ts/locator";
 import {abortedOnClose, announcedApi, applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, DEFAULT_MAX_BODY_BYTES, GGAuthority, GGCall, GGContractMethodCall, GGHttpServer, readBody, wireChallengeOf} from "@grest-ts/http";
@@ -197,12 +197,13 @@ class McpEndpoint {
             const params = message.params ?? {};
             if (message.method === "server/discover") sendJson(res, 200, {jsonrpc: "2.0", id, result: this.discover()});
             else if (message.method === "tools/list") sendJson(res, 200, {jsonrpc: "2.0", id, result: this.list(params)});
-            else if (message.method === "tools/call") await this.call(res, id, params);
+            else if (message.method === "tools/call") return await this.call(res, id, params, body.length);
             else throw new RpcFailure(METHOD_NOT_FOUND, `Method not found: ${message.method}`);
             return "OK";
         } catch (error: unknown) {
             // Mid-stream, only the server can end it: it destroys a half-sent response.
             if (res.headersSent) throw error;
+            if (error instanceof PAYLOAD_TOO_LARGE) return refuse(res, error, this.wires);
             const failed = error instanceof RpcFailure ? error : internalError(error);
             sendJson(res, failed.status, {jsonrpc: "2.0", id, error: {code: failed.code, message: failed.message, data: failed.data}});
             return RPC_ERROR_NAMES[failed.code];
@@ -243,13 +244,19 @@ class McpEndpoint {
         };
     }
 
-    private async call(res: http.ServerResponse, id: RequestId, params: JsonObject): Promise<void> {
+    /** Answers the call; returns its `result` label: OK, or CANCELLED when the caller left first. */
+    private async call(res: http.ServerResponse, id: RequestId, params: JsonObject, bodyBytes: number): Promise<string> {
         const name = params.name;
         const args = params.arguments ?? undefined;
         if (typeof name !== "string") throw new RpcFailure(INVALID_PARAMS, "params.name must be a tool name");
         if (args !== undefined && !isObject(args)) throw new RpcFailure(INVALID_PARAMS, "params.arguments must be an object");
         const tool = this.tools.get(name);
         if (!tool) throw new RpcFailure(INVALID_PARAMS, `Unknown tool: ${name}`, {[UNKNOWN_TOOL_KEY]: name});
+        // The body may be over the tool's limit by the envelope; its arguments, as over HTTP, may not.
+        const limit = tool.tool.def.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+        if (bodyBytes > limit && Buffer.byteLength(JSON.stringify(args ?? {})) > limit) {
+            throw new PAYLOAD_TOO_LARGE({debugMessage: `${name}'s arguments exceed its limit of ${limit} bytes`});
+        }
 
         const send = (message: JsonObject) => {
             if (!res.headersSent) {
@@ -283,16 +290,18 @@ class McpEndpoint {
         // Missing arguments are an optional input's undefined, as over HTTP; else the empty object a client may leave out.
         const input = tool.tool.def.input && (args ?? (tool.tool.def.input.def.optional ? undefined : {}));
         const result = await tool.run(input).finally(() => clearInterval(keepalive));
-        if (res.closed) return;
+        if (res.closed) return "CANCELLED";
         const response = {jsonrpc: "2.0", id, result: result.success === true ? success(tool, result) : failure(tool.tool.def, result)};
-        if (!res.headersSent) return sendJson(res, 200, response);
-        send(response);
-        res.end();
+        if (res.headersSent) {
+            send(response);
+            res.end();
+        } else {
+            sendJson(res, 200, response);
+        }
+        return "OK";
     }
 }
 
-/** As tools/list sends it, JSON leaving out what is undefined. Only an object is structured output: what every client
- *  revision takes (an earlier one refuses a whole list with another `outputSchema`); any other result is its JSON text. */
 /** A tool as `tools/list` lists it. */
 export interface GGMcpListedTool {
     name: string
@@ -308,6 +317,8 @@ export interface GGMcpListedTool {
     }
 }
 
+/** As tools/list sends it, JSON leaving out what is undefined. Only an object is structured output: what every client
+ *  revision takes (an earlier one refuses a whole list with another `outputSchema`); any other result is its JSON text. */
 function listedTool(tool: GGMcpTool): GGMcpListedTool {
     const {title, readOnly, destructive, idempotent, openWorld} = tool.options;
     const annotations = {

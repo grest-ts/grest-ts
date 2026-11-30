@@ -46,6 +46,7 @@ describe("@grest-ts/mcp testkit", () => {
 
     test("a tool the endpoint lacks is MCP_UNKNOWN_TOOL; callTool calls one by name", async () => {
         await callTool(MCP_ENDPOINT, "notes_reset", {}, alice).toBeError(MCP_UNKNOWN_TOOL)
+        await callTool(MCP_ENDPOINT, "nötes_ünknown", {}, alice).toBeError(MCP_UNKNOWN_TOOL)
         await callTool(MCP_ENDPOINT, "clock_now", undefined, alice).toEqual("12:00")
         await callTool(MCP_ENDPOINT, "notes_remove", {id: "none"}, alice).toBeUndefined()
         await callTool(MCP_ENDPOINT, "notes_list", {}, new GGTestContext("Nobody")).toBeError(NOT_AUTHORIZED)

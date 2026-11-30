@@ -45,7 +45,7 @@ export class GGRpcRequestBuilder {
                 body: undefined
             }
         }
-        const settings = await applyOutboundWires(this.middlewares ?? [], result)
+        const settings = await applyOutboundWires(this.middlewares, result)
         if (settings) result.connectionSettings = settings
         return result
     }

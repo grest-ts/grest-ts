@@ -81,7 +81,7 @@ async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: Js
             "mcp-method": method,
         },
     };
-    if (method === "tools/call") outbound.headers["mcp-name"] = String(params.name);
+    if (method === "tools/call") outbound.headers["mcp-name"] = headerValue(String(params.name));
     const connectionSettings = await applyOutboundWires(endpoint.use, outbound);
     const meta = {
         "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
@@ -144,6 +144,11 @@ async function readStream(res: Response, signal: AbortSignal, onProgress: GGMcpR
         // Done reading: close the body, unless aborting already did.
         if (!signal.aborted) await reader.cancel();
     }
+}
+
+/** A header carries ASCII; any other name goes in the transport's Base64 sentinel form. */
+function headerValue(value: string): string {
+    return /^[\x20-\x7e]*$/.test(value) ? value : `=?base64?${Buffer.from(value).toString("base64")}?=`;
 }
 
 function rpcError(error: RpcError): ERROR<string, unknown> {
