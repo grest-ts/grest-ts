@@ -6,10 +6,10 @@
  * The companion case — a properly-scoped caller with the same bad payload — must still
  * get VALIDATION_ERROR, proving validation still runs, just after the gate.
  */
-import WebSocket from "ws"
 import {GG_TEST_RUNNER, GGTest} from "@grest-ts/testkit"
 import {MainRuntime} from "../src/main"
 import {AppPermission} from "../src/api/PermissionsApi"
+import {openRawSocket} from "./rawSocket"
 
 describe("permission gate runs before body validation", () => {
 
@@ -42,52 +42,11 @@ describe("permission gate runs before body validation", () => {
     })
 
     describe("WebSocket", () => {
-        const DELIM = ":"
-        const HANDSHAKE = "h", HANDSHAKE_OK = "k", HANDSHAKE_ERR = "x", REQ = "r", RES = "s"
-        const frame = (type: string, path: string, id: string, data: unknown): string =>
-            `${type}${DELIM}${path}${DELIM}${id}${DELIM}${data !== undefined ? JSON.stringify(data) : ""}`
-        const parseFrame = (raw: unknown): {type: string; id: string; data: any} => {
-            const parts = String(raw).split(DELIM)
-            const dataStr = parts.length > 3 ? parts.slice(3).join(DELIM) : undefined
-            let data: any = undefined
-            if (dataStr) { try { data = JSON.parse(dataStr) } catch { /* keep undefined */ } }
-            return {type: parts[0], id: parts[2], data}
-        }
-
-        const wsUrl = (): string =>
-            GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl("WsPermissionsApi") + "/ws/permissions-test"
-
-        // Open a raw socket, authenticate via the in-band x-test-scopes header, and expose call().
-        const openRaw = (scopes: string): Promise<{call(method: string, data: unknown): Promise<any>; close(): void}> =>
-            new Promise((resolve, reject) => {
-                const ws = new WebSocket(wsUrl())
-                let nextId = 1
-                let settled = false
-                const pending = new Map<string, (data: any) => void>()
-                ws.on("open", () => ws.send(frame(HANDSHAKE, "", "", {"x-test-scopes": scopes})))
-                ws.on("message", (raw: Buffer) => {
-                    const msg = parseFrame(raw)
-                    if (msg.type === HANDSHAKE_OK) {
-                        settled = true
-                        resolve({
-                            call: (method, data) => new Promise<any>((res2, rej2) => {
-                                const id = String(nextId++)
-                                const timer = setTimeout(() => { pending.delete(id); rej2(new Error(`ws ${method} timed out`)) }, 5000)
-                                pending.set(id, (d) => { clearTimeout(timer); res2(d) })
-                                ws.send(frame(REQ, `WsPermissionsApi.${method}`, id, data))
-                            }),
-                            close: () => ws.close(),
-                        })
-                    } else if (msg.type === HANDSHAKE_ERR) {
-                        settled = true; ws.close(); reject(msg.data ?? {type: "UNKNOWN"})
-                    } else if (msg.type === RES) {
-                        const cb = pending.get(msg.id)
-                        if (cb) { pending.delete(msg.id); cb(msg.data) }
-                    }
-                })
-                ws.on("error", (err) => { if (!settled) { settled = true; reject(err) } })
-                ws.on("close", () => { if (!settled) { settled = true; reject(new Error("closed before handshake")) } })
-            })
+        const openRaw = (scopes: string) => openRawSocket(
+            GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl("WsPermissionsApi") + "/ws/permissions-test",
+            "WsPermissionsApi",
+            {"x-test-scopes": scopes},
+        )
 
         // needsRead requires Read and a string body. Bad body: an object — uncoercible to string.
         test("under-scoped caller + invalid body → FORBIDDEN (not VALIDATION_ERROR)", async () => {

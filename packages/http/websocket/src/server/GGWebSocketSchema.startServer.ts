@@ -65,26 +65,33 @@ export function startWebSocketServer(
         const scopesOnConnection = await permissionsChecker.assert(schemaName, "", connectPermission)
         const incoming: any = {
             on(handlers: any) {
-                // Built before any is registered: a missing handler throws without leaving the socket half-served.
-                const calls = Object.keys(clientToServerContract.methods).map(methodName => ({
-                    methodName,
-                    method: clientToServerContract.methods[methodName],
-                    call: contractMethodCall({
-                        api: schemaName,
-                        method: methodName,
-                        transport: "ws",
-                        contract: clientToServerContract.methods[methodName],
-                        implementation: handlers,
-                        use: schema.middlewares,
-                        grantedScopes: scopesOnConnection,
-                    }),
-                }))
+                // Built before any is registered: a missing handler closes the socket instead of leaving it half-served.
+                let calls
+                try {
+                    calls = Object.keys(clientToServerContract.methods).map(methodName => ({
+                        methodName,
+                        method: clientToServerContract.methods[methodName],
+                        call: contractMethodCall({
+                            api: schemaName,
+                            method: methodName,
+                            transport: "ws",
+                            contract: clientToServerContract.methods[methodName],
+                            implementation: handlers,
+                            use: schema.middlewares,
+                            grantedScopes: scopesOnConnection,
+                        }),
+                    }))
+                } catch (error: unknown) {
+                    socket.close()
+                    throw error
+                }
                 for (const {methodName, method, call} of calls) {
                     socket.registerHandler({
                         path: `${schemaName}.${methodName}`,
                         handler: (data: any) => new GGPromise(call(data).then(result => {
                             const answer = GGContractExecutor.toContractResult(method, result)
-                            if (!answer.success && answer.type !== result.type) GGLog.error(logAs, answer)
+                            // contractMethodCall already logged an error with debug context; a SERVER_ERROR keeps its type.
+                            if (!answer.success && answer.type !== result.type && (result.success || !result.hasDebugContext())) GGLog.error(logAs, answer)
                             return answer
                         })),
                     });

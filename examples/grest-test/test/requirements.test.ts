@@ -8,6 +8,7 @@ import {RequirementRuntime} from "../src/RequirementRuntime"
 import {AUTHORITY_SEEN} from "../src/RequirementService"
 import {RequirementMissingAuthorityRuntime} from "../src/RequirementMissingAuthorityRuntime"
 import {RequirementWsMissingAuthorityRuntime} from "../src/RequirementWsMissingAuthorityRuntime"
+import {openRawSocket} from "./rawSocket"
 
 function as(user: string): GGContext {
     const scope = new GGContext("requirement-test")
@@ -108,10 +109,16 @@ describe("requirements — WebSocket end-to-end", () => {
     })
 
     test("invalid input never reaches the authority", async () => {
-        await connectedAs("alice", async live => {
-            await expect(live.publish({docId: "d1", text: ""})).rejects.toMatchObject({type: "VALIDATION_ERROR"})
-            expect(await live.publish({docId: "d1", text: "hi"})).toBe("published:d1")
-        })
+        // Raw frames: the typed client would refuse the invalid input before sending it.
+        const url = GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl("RequirementDocsLiveApi") + "/ws/requirement-docs"
+        const raw = await openRawSocket(url, "RequirementDocsLiveApi", {authorization: "Bearer alice"})
+        try {
+            expect(await raw.call("publish", {docId: "d1", text: ""})).toMatchObject({success: false, type: "VALIDATION_ERROR"})
+            expect(AUTHORITY_SEEN.splice(0)).toEqual([])
+            expect(await raw.call("publish", {docId: "d1", text: "hi"})).toMatchObject({success: true, data: "published:d1"})
+        } finally {
+            raw.close()
+        }
         expect(AUTHORITY_SEEN.splice(0)).toEqual([`docs:Write {"docId":"d1","text":"hi"}`])
     })
 

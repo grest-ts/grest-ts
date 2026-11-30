@@ -56,7 +56,8 @@ export function contractMethodCall(config: GGContractMethodCallConfig): GGContra
             // checkPermissionsAtStart guarantees an authority when there are requirements; fail closed if it was bypassed.
             else if (requirements.length) throw new Error(`${api}.${method} has requirements but no authority`);
             const data = await implFn(input);
-            result = data instanceof ERROR ? data : {success: true, type: "OK", data};
+            if (data instanceof ERROR) throw data;
+            result = {success: true, type: "OK", data};
         } catch (error: unknown) {
             const failed: ERROR<string, unknown> = ERROR.fromUnknown(error);
             if (failed instanceof SERVER_ERROR || (failed as ERROR<string, unknown>).hasDebugContext()) GGLog.error(logAs, failed);

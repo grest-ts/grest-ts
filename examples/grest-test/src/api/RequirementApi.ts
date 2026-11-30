@@ -93,7 +93,12 @@ export const RequirementNoAuthorityLiveApi = new GGWebSocketSchema({
     contract: new GGDuplexContract("RequirementNoAuthorityLiveApi", {
         connect: {errors: [NOT_AUTHORIZED, SERVER_ERROR]},
         clientToServer: {
-            read: {input: IsObject({docId: IsString}), success: IsString, errors: [SERVER_ERROR], permission: on("docs:Read", "docs:doc", "docId")},
+            read: {
+                input: IsObject({docId: IsString}),
+                success: IsString,
+                errors: [SERVER_ERROR],
+                permission: on("docs:Read", "docs:doc", "docId"),
+            },
         },
         serverToClient: {},
     }),
