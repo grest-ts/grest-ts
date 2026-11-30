@@ -16,22 +16,19 @@ export const DOCS_AUTHORITY = new GGAuthority("docs")
 
 const IsPlace = IsObject({type: IsLiteral("docs:desk", "docs:folder"), id: IsString})
 
-const read = {
-    input: IsObject({docId: IsString}),
-    success: IsString,
-    errors: [VALIDATION_ERROR, SERVER_ERROR],
-    permission: on("docs:Read", "docs:doc", "docId", {hidden: true}),
-}
-const publish = {
-    input: IsObject({docId: IsString, text: IsString.nonEmpty}),
-    success: IsString,
-    errors: [VALIDATION_ERROR, SERVER_ERROR],
-    permission: {allOf: [WirePermission.ADMIN, on("docs:Write", "docs:doc", "docId")]},
-}
-
 export const RequirementDocsApiContract = new GGContractClass("RequirementDocsApi", {
-    read,
-    publish,
+    read: {
+        input: IsObject({docId: IsString}),
+        success: IsString,
+        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        permission: on("docs:Read", "docs:doc", "docId", {hidden: true}),
+    },
+    publish: {
+        input: IsObject({docId: IsString, text: IsString.nonEmpty}),
+        success: IsString,
+        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        permission: {allOf: [WirePermission.ADMIN, on("docs:Write", "docs:doc", "docId")]},
+    },
     save: {
         input: IsObject({docId: IsString.orUndefined, folderId: IsString}),
         success: IsString,
@@ -67,8 +64,18 @@ export const RequirementDocsApi = new GGHttpSchema({
 export const RequirementDocsLiveApiContract = new GGDuplexContract("RequirementDocsLiveApi", {
     connect: {errors: [NOT_AUTHORIZED, SERVER_ERROR]},
     clientToServer: {
-        read,
-        publish,
+        read: {
+            input: IsObject({docId: IsString}),
+            success: IsString,
+            errors: [VALIDATION_ERROR, SERVER_ERROR],
+            permission: on("docs:Read", "docs:doc", "docId", {hidden: true}),
+        },
+        publish: {
+            input: IsObject({docId: IsString, text: IsString.nonEmpty}),
+            success: IsString,
+            errors: [VALIDATION_ERROR, SERVER_ERROR],
+            permission: {allOf: [WirePermission.ADMIN, on("docs:Write", "docs:doc", "docId")]},
+        },
         ping: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
         gone: {success: IsString, errors: [NOT_FOUND, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
     },
@@ -85,7 +92,9 @@ export const RequirementDocsLiveApi = new GGWebSocketSchema({
 export const RequirementNoAuthorityLiveApi = new GGWebSocketSchema({
     contract: new GGDuplexContract("RequirementNoAuthorityLiveApi", {
         connect: {errors: [NOT_AUTHORIZED, SERVER_ERROR]},
-        clientToServer: {read},
+        clientToServer: {
+            read: {input: IsObject({docId: IsString}), success: IsString, errors: [SERVER_ERROR], permission: on("docs:Read", "docs:doc", "docId")},
+        },
         serverToClient: {},
     }),
     path: "ws/requirement-no-authority",
