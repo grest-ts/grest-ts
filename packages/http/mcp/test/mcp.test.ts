@@ -1,8 +1,9 @@
 import {GG_TEST_RUNNER, GGTest} from "@grest-ts/testkit"
 import {GG_NO_PERMISSIONS, GGContractClass, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema"
+import {IsFile} from "@grest-ts/schema-file"
 import {GGLocator} from "@grest-ts/locator"
-import {GGMcpSchema, MCP_PROTOCOL_VERSION} from "../src/index-node"
-import {McpTestRuntime, NameClashRuntime, NoAuthorityRuntime, NotesApi, NotesApiContract, TEST_SERVER, WAITING, WireMismatchRuntime} from "./McpTestRuntime"
+import {GGMcp, GGMcpEndpoint, GGMcpSchema, type GGMcpToolEntry, MCP_PROTOCOL_VERSION} from "../src/index-node"
+import {MCP_ENDPOINT, McpTestRuntime, MiddlewareMismatchRuntime, NameClashRuntime, NoAuthorityRuntime, NotesApi, NotesApiContract, TEST_SERVER, WAITING} from "./McpTestRuntime"
 
 const VERSION = MCP_PROTOCOL_VERSION
 const url = (path = "mcp") => `${GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl(NotesApi.name)}/${path}`
@@ -18,7 +19,7 @@ interface Rpc {
 }
 
 function post(method: string, {user = "alice", params = {}, headers = {}, path, signal, direct}: Rpc = {}): Promise<Response> {
-    return fetch(direct ? `http://127.0.0.1:${TEST_SERVER.port}/mcp` : url(path), {
+    return fetch(direct ? `http://127.0.0.1:${TEST_SERVER.port}/${path ?? "mcp"}` : url(path), {
         method: "POST",
         signal,
         headers: {
@@ -56,6 +57,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
         expect((await rpc("server/discover")).result).toEqual({
             resultType: "complete",
             supportedVersions: [VERSION],
+            instructions: "Notes and a clock.",
             capabilities: {tools: {listChanged: false}},
             _meta: {"io.modelcontextprotocol/serverInfo": {name: "mcp-test", version: expect.any(String)}},
             ttlMs: expect.any(Number),
@@ -65,7 +67,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
 
     test("both modules of /mcp are one list, in mount order; a method set to false is no tool", async () => {
         const {result} = await rpc("tools/list")
-        expect(result.tools.map((t: {name: string}) => t.name)).toEqual(["notes_list", "notes_get", "notes_create", "notes_remove", "clock_now", "clock_broken", "clock_count", "clock_wait"])
+        expect(result.tools.map((t: {name: string}) => t.name)).toEqual(["notes_list", "notes_get", "notes_create", "notes_remove", "clock_now", "clock_broken", "clock_count", "clock_wait", "clock_echo", "clock_length"])
         expect(result).toMatchObject({resultType: "complete", ttlMs: expect.any(Number), cacheScope: "public"})
         expect(result.nextCursor).toBeUndefined()
         expect((await call("notes_reset")).error).toMatchObject({code: -32602, message: "Unknown tool: notes_reset"})
@@ -192,9 +194,53 @@ describe("MCP 2026-07-28 over HTTP", () => {
         expect((await rpc("tools/list", {params: {cursor: "99"}})).error).toMatchObject({code: -32602})
     })
 
-    test("a path in the router's wildcard syntax serves every path under it", async () => {
+    test("subPaths serves the path and every path under it, and nothing else", async () => {
         expect((await rpc("tools/list", {path: "clock/my-label"})).result.tools.map((t: {name: string}) => t.name)).toEqual(["clock_now"])
         expect((await rpc("tools/list", {path: "clock"})).result.tools.map((t: {name: string}) => t.name)).toEqual(["clock_now"])
+        expect((await post("tools/list", {path: "clockwork", direct: true})).status).toBe(404)
+        expect((await post("tools/list", {path: "mcp/x", direct: true})).status).toBe(404)
+    })
+
+    test("an optional input's missing arguments are undefined, as over HTTP", async () => {
+        expect((await rpc("tools/call", {params: {name: "clock_echo"}})).result.content).toEqual([{type: "text", text: `"nothing"`}])
+        expect((await call("clock_echo", {text: "hi"})).result.content).toEqual([{type: "text", text: `"hi"`}])
+        const listed = (await rpc("tools/list")).result.tools.find((t: {name: string}) => t.name === "clock_echo")
+        expect(listed.inputSchema).toMatchObject({type: "object", properties: {text: {type: "string"}}})
+    })
+
+    test("the body may be as large as the endpoint's largest tool takes, and no larger than its own tool's", async () => {
+        const big = "x".repeat(1024 * 1024 + 1000)
+        expect((await call("clock_echo", {text: big})).result.content[0].text).toHaveLength(big.length + 2)
+        const tooBig = await post("tools/call", {params: {name: "clock_echo", arguments: {text: "x".repeat(2 * 1024 * 1024)}}})
+        expect(tooBig.status).toBe(413)
+        expect(await json(tooBig)).toEqual({error: "PAYLOAD_TOO_LARGE", message: "PAYLOAD_TOO_LARGE"})
+        expect((await call("clock_length", {text: "short"})).result.content).toEqual([{type: "text", text: "5"}])
+        const overOwn = await post("tools/call", {params: {name: "clock_length", arguments: {text: "x".repeat(300)}}})
+        expect(overOwn.status).toBe(413)
+        expect(await json(overOwn)).toEqual({error: "PAYLOAD_TOO_LARGE", message: "PAYLOAD_TOO_LARGE"})
+    })
+
+    test("metrics: /mcp/ per JSON-RPC method, and a tool call in /rpc/ with transport mcp", async () => {
+        const metrics = async (query = "") => await json(await fetch(`http://127.0.0.1:${TEST_SERVER.port}/test-metrics${query}`))
+        await metrics("?reset")
+        await rpc("tools/list")
+        await call("notes_get", {id: "n1"})
+        await call("notes_get", {id: "nope"})
+        await post("tools/list", {user: "mallory"})
+        await post("resources/list")
+        const values = async (name: string) => (await metrics())[name].values.map((v: {labels: object, value: number}) => ({...v.labels, value: v.value}))
+        expect(await values("/mcp/requests_total")).toEqual(expect.arrayContaining([
+            {endpoint: "/mcp", method: "tools/list", result: "OK", value: 1},
+            {endpoint: "/mcp", method: "tools/call", result: "OK", value: 2},
+            {endpoint: "/mcp", method: "tools/list", result: "NOT_AUTHORIZED", value: 1},
+            {endpoint: "/mcp", method: "other", result: "METHOD_NOT_FOUND", value: 1},
+        ]))
+        expect(await values("/rpc/calls_total")).toEqual(expect.arrayContaining([
+            {api: "NotesApi", method: "get", transport: "mcp", result: "OK", value: 1},
+            {api: "NotesApi", method: "get", transport: "mcp", result: "NOT_FOUND", value: 1},
+        ]))
+        await fetch(url("api/notes/list"), {headers: {authorization: "Bearer alice"}})
+        expect(await values("/rpc/calls_total")).toContainEqual({api: "NotesApi", method: "list", transport: "http", result: "OK", value: 1})
     })
 
     test("a refused wire answers its status, {error, message} and its challenge", async () => {
@@ -263,12 +309,12 @@ describe("mounting", () => {
         return "started"
     }
 
-    test("two schemas of one path naming one tool fail, naming both contracts", async () => {
+    test("two schemas of one endpoint naming one tool fail, naming both contracts", async () => {
         expect(await startFails(NameClashRuntime)).toMatch(/tool clock_now is both OtherClockApi\.now and ClockApi\.now/)
     })
 
-    test("two schemas of one path with different caller wires fail, naming both", async () => {
-        expect(await startFails(WireMismatchRuntime)).toMatch(/NotesApi and ClockApi identify the caller with different wires/)
+    test("two schemas of one endpoint mounted through different GGHttp middleware fail, naming both", async () => {
+        expect(await startFails(MiddlewareMismatchRuntime)).toMatch(/NotesApi and ClockApi are mounted through GGHttps with different \.use\(\) middleware/)
     })
 
     test("a tool's requirements need the MCP schema's authority, checked at start", async () => {
@@ -280,7 +326,7 @@ describe("GGMcpSchema", () => {
     const method = {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS, description: "x"}
     const schema = <T extends Record<string, typeof method>>(methods: T, namespace = "a") => {
         const contract = new GGContractClass("A", methods)
-        return new GGMcpSchema({contract, path: "mcp", namespace, tools: Object.fromEntries(Object.keys(methods).map(m => [m, {}])) as {[K in keyof T]: {}}})
+        return new GGMcpSchema({contract, endpoint: MCP_ENDPOINT, namespace, tools: Object.fromEntries(Object.keys(methods).map(m => [m, GGMcp.tool()])) as {[K in keyof T]: GGMcpToolEntry}})
     }
 
     test("tool names are the namespace and the method in snake case", () => {
@@ -296,22 +342,35 @@ describe("GGMcpSchema", () => {
     test("a tool without a description, in the contract or its options, throws", () => {
         expect(() => schema({m: {...method, description: undefined} as unknown as typeof method})).toThrow(/A\.m: a tool needs a description/)
         const contract = new GGContractClass("B", {m: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS}})
-        expect(new GGMcpSchema({contract, path: "mcp", namespace: "b", tools: {m: {description: "y"}}}).tools[0]?.description).toBe("y")
-        expect(new GGMcpSchema({contract, path: "mcp", namespace: "b", tools: {m: false}}).tools).toEqual([])
+        expect(new GGMcpSchema({contract, endpoint: MCP_ENDPOINT, namespace: "b", tools: {m: GGMcp.tool({description: "y"})}}).tools[0]?.description).toBe("y")
+        expect(new GGMcpSchema({contract, endpoint: MCP_ENDPOINT, namespace: "b", tools: {m: false}}).tools).toEqual([])
     })
 
-    test("a non-object input throws", () => {
+    test("a non-object or nullable input throws; an optional object is arguments that may be left out", () => {
         expect(() => schema({m: {...method, input: IsString} as typeof method})).toThrow(/A\.m: a tool's arguments are an object/)
         expect(() => schema({m: {...method, input: IsObject({x: IsString}).orNull} as typeof method})).toThrow(/arguments are an object/)
         expect(() => schema({m: {...method, input: IsObject({x: IsString})} as typeof method})).not.toThrow()
+        expect(() => schema({m: {...method, input: IsObject({x: IsString}).orUndefined} as typeof method})).not.toThrow()
     })
 
-    test("tools must name every method, and only the contract's (tsc)", () => {
-        const base = {contract: NotesApiContract, path: "mcp", namespace: "notes"} as const
+    test("a file input throws, pointing to false", () => {
+        expect(() => schema({m: {...method, input: IsObject({file: IsFile})} as typeof method})).toThrow(/A\.m: a tool's arguments are JSON, and its input takes a file; set it to false/)
+    })
+
+    test("an endpoint path is static: subPaths serves the paths under it", () => {
+        expect(() => new GGMcpEndpoint({path: "mcp*", use: []})).toThrow(/no wildcard or parameter; set subPaths/)
+        expect(() => new GGMcpEndpoint({path: "mcp/:label", use: []})).toThrow(/no wildcard or parameter/)
+    })
+
+    test("tools must name every method, and only the contract's, each a GGMcp entry or false (tsc)", () => {
+        const base = {contract: NotesApiContract, endpoint: MCP_ENDPOINT, namespace: "notes"}
+        const tool = GGMcp.tool()
         // @ts-expect-error - reset has no decision
-        void (() => new GGMcpSchema({...base, tools: {list: {}, get: {}, create: {}, remove: {}}}))
+        void (() => new GGMcpSchema({...base, tools: {list: tool, get: tool, create: tool, remove: tool}}))
         // @ts-expect-error - gone isn't a method of NotesApi
-        void (() => new GGMcpSchema({...base, tools: {list: {}, get: {}, create: {}, remove: {}, reset: false, gone: {}}}))
-        expect(new GGMcpSchema({...base, tools: {list: {}, get: {}, create: {description: "c"}, remove: {}, reset: false}}).tools).toHaveLength(4)
+        void (() => new GGMcpSchema({...base, tools: {list: tool, get: tool, create: tool, remove: tool, reset: false, gone: tool}}))
+        // @ts-expect-error - a bare options object isn't an entry
+        void (() => new GGMcpSchema({...base, tools: {list: {readOnly: true}, get: tool, create: tool, remove: tool, reset: false}}))
+        expect(new GGMcpSchema({...base, tools: {list: tool, get: tool, create: GGMcp.tool({description: "c"}), remove: tool, reset: false}}).tools).toHaveLength(4)
     })
 })

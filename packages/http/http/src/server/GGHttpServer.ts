@@ -350,12 +350,10 @@ export class GGHttpServer {
     }
 
     /**
-     * Publishes a raw route's path prefix to service discovery (e.g. the local dev router), as a schema
+     * Publishes a raw route's static path prefix to service discovery (e.g. the local dev router), as a schema
      * does for its own — a path-routing proxy only forwards prefixes it was told about.
      */
-    public announce(path: string, owner: string): void {
-        // A route pattern announces its static part: `mcp*` and `mcp/:label` as `/mcp`.
-        const pathPrefix = path.replace(/(\/[*:]|\*).*$/, "");
+    public announce(pathPrefix: string, owner: string): void {
         this.onStart(() => {
             // Discovery keys routes by api name: one per prefix, or announcements replace each other.
             GG_DISCOVERY.tryGet()?.registerRoutes([{runtime: this.scope.serviceName, api: `${owner}:${pathPrefix}`, pathPrefix, protocol: this.protocol, host: this.host, port: this.port!}]);

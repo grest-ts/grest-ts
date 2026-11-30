@@ -10,11 +10,11 @@ Serves a contract's methods as [MCP](https://modelcontextprotocol.io) tools (pro
 HTTP). MCP is one more transport next to HTTP: one contract, one implementation, served by `.http()` and `.mcp()`, and
 every MCP call runs the same wires, input validation and `GGAuthority` as its HTTP route.
 
-- **A schema per contract**, like `GGHttpSchema`: `GGMcpSchema` lists which methods are tools and how they read. Shared
-  code, no backend code. The contract doesn't change.
-- **Every method decided**: `tools` names each method of the contract, with options or `false`. A method added or removed
-  without updating it fails to compile.
-- **Schemas on one path are one endpoint**: each module mounts its own, the server merges them.
+- **One endpoint**, `GGMcpEndpoint`: the path, the wires and the authority every tool of it shares.
+- **A schema per contract**, like `GGHttpSchema`: `GGMcpSchema` lists which methods are tools of an endpoint and how
+  they read. Shared code, no backend code. The contract doesn't change.
+- **Every method decided**: `tools` names each method of the contract, `GGMcp.tool(...)` or `false`. A method added or
+  removed without updating it fails to compile.
 - **One list for every caller**: `tools/list` shows every tool; the authority decides each call.
 
 ## Installation
@@ -23,26 +23,40 @@ every MCP call runs the same wires, input validation and `GGAuthority` as its HT
 npm install @grest-ts/mcp
 ```
 
-## Define the MCP schema (shared)
+## Define the endpoint and the schemas (shared)
 
 ```typescript
-import {GGMcpSchema} from "@grest-ts/mcp"
+import {GGMcp, GGMcpEndpoint, GGMcpSchema} from "@grest-ts/mcp"
+
+export const APP_MCP = new GGMcpEndpoint({
+    path: "mcp",                                  // served at /mcp
+    use: [USER_TOKEN_WIRE, APP_AUTHORITY],
+    instructions: "Sites are static websites; files are uploaded to a site, then published.",
+})
 
 export const SitesMcp = new GGMcpSchema({
     contract: SitesApiContract,
-    path: "mcp",                                  // served at /mcp
+    endpoint: APP_MCP,
     namespace: "sites",                           // tool names: sites_<snake_case(method)>
-    use: [USER_TOKEN_WIRE, APP_AUTHORITY],
     tools: {
-        list: {readOnly: true},
-        setAccess: {description: "Who can open a site. `public` puts it on the internet."},
-        delete: {destructive: true, title: "Delete a site"},
+        list: GGMcp.tool({readOnly: true}),
+        setAccess: GGMcp.tool({description: "Who can open a site. `public` puts it on the internet."}),
+        delete: GGMcp.tool({destructive: true, title: "Delete a site"}),
         presignUpload: false,                     // no tool
     },
 })
 ```
 
-`tools` takes, per method, `false` or `GGMcpToolOptions`:
+`GGMcpEndpoint` takes:
+
+| Option | |
+|---|---|
+| `path` | Where it is served: `"mcp"` serves `/mcp`. A static path, no wildcard or parameter. |
+| `subPaths` | Also serve every path under it, `/mcp/*`, and nothing else: for a client URL that carries a segment of its own. |
+| `use` | Wires and a `GGAuthority`, as on `GGHttpSchema`, for every tool of the endpoint. |
+| `instructions` | `server/discover`'s `instructions`: how the tools fit together, for the model. |
+
+`GGMcp.tool(options?)` takes:
 
 | Option | MCP |
 |---|---|
@@ -53,10 +67,12 @@ export const SitesMcp = new GGMcpSchema({
 | `idempotent` | `annotations.idempotentHint` |
 | `openWorld` | `annotations.openWorldHint` |
 
-The constructor throws when a tool name isn't 1-64 characters of `[A-Za-z0-9_.-]`, when a tool has no description (in
-the contract or its options), or when a method's input isn't an object. `inputSchema` and `outputSchema` are JSON
-Schema from the contract's input and success, `.docs()` included; a method with no input lists `{type: "object"}`, and
-only an object success lists an `outputSchema` (earlier client revisions refuse a whole list with any other).
+The schema's constructor throws when a tool name isn't 1-64 characters of `[A-Za-z0-9_.-]`, when a tool has no
+description (in the contract or its options), when a method's input isn't an object (an optional one is: its
+arguments may be left out), or when its input takes a file (set it to `false`). `inputSchema` and `outputSchema` are
+JSON Schema from the contract's input and success, `.docs()` included; a method with no input lists
+`{type: "object"}`, and only an object success lists an `outputSchema` (earlier client revisions refuse a whole list
+with any other).
 
 ## Mount it (node)
 
@@ -74,24 +90,23 @@ protected compose(): void {
 }
 ```
 
-`.mcp(schema, implementation)` has `.http()`'s shape. Another module mounts its own schema at the same `path`, and its
-tools join the same endpoint, in mount order. At mount, the server refuses:
+`.mcp(schema, implementation)` has `.http()`'s shape. Another module mounts its own schema of the same endpoint, and
+its tools join the same list, in mount order. At mount, the server refuses:
 
-- a tool name two schemas of the path both have, naming both contracts;
-- caller wires that differ between schemas of the path, naming both schemas. The caller wires are every member of `use`
-  that isn't a `GGAuthority`, plus the `GGHttp`'s `.use()` middleware, compared by reference. `tools/list` belongs to
-  no one schema, so the path has to know who calls without picking one. Only the authority may differ per schema.
+- a tool name two schemas of the endpoint both have, naming both contracts;
+- schemas of one endpoint mounted through `GGHttp`s whose `.use()` middleware differs: the endpoint runs one set of
+  wires for every request.
 
-The server's start checks (wires implemented, requirements need an authority, permission strict mode) cover each
-schema's tools as they cover HTTP schemas. `path` may use the HTTP router's wildcard: `"mcp/*"` serves every path under
-`/mcp/`.
+Two endpoints with one path are a route conflict. The server's start checks (wires implemented, requirements need an
+authority, permission strict mode) cover each schema's tools as they cover HTTP schemas.
 
 ## The protocol
 
 Every message is its own `POST /<path>`: `server/discover`, `tools/list` and `tools/call`. There are no sessions; `GET`
 and `DELETE` answer 405. A request needs the `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method` and (for `tools/call`)
 `Mcp-Name` headers, matching its body; else 400 with `-32020` (HeaderMismatch) or `-32022` (UnsupportedProtocolVersion).
-An unknown method is 404 with `-32601`. A body over 1 MB is 413.
+An unknown method is 404 with `-32601`. A body over the largest `maxBodyBytes` of the endpoint's tools (each
+1 MB by default), or over its own tool's, is 413.
 
 1. **The `Origin`** of a browser request must be allowed, else 403 (against DNS rebinding): one of the
    `GGHttpServer`'s `cors.origins`, or without a `cors` config the request's own host. A request without `Origin`
@@ -109,6 +124,18 @@ An unknown method is 404 with `-32601`. A body over 1 MB is 413.
       `{"error": "<type>", "message": "<displayMessage or type>", "data"?: …}`, never its debug context. A success
       the contract doesn't allow is a logged `SERVER_ERROR`.
     - An unknown tool: JSON-RPC `-32602`.
+    - Without `arguments`, a method whose input is optional gets `undefined`, as over HTTP; any other gets `{}`.
+
+## Metrics
+
+With a `GGMetricsLoader` in the runtime:
+
+| Metric | Labels |
+|---|---|
+| `/mcp/requests_total`, `/mcp/request_duration_ms` | `endpoint` (`/mcp`), `method` (`server/discover`, `tools/list`, `tools/call`, or `other`), `result` (`OK`, the refusal's error type such as `NOT_AUTHORIZED`, or the JSON-RPC error such as `INVALID_PARAMS`) |
+| `/rpc/calls_total`, `/rpc/call_duration_ms` (`@grest-ts/http`) | `api`, `method` (the contract's), `transport` (`mcp`; `http` for the same method over HTTP), `result` (`OK` or the error type) |
+
+A tool call that answers an `isError` result is `OK` in `/mcp/` and its error type in `/rpc/`.
 
 ## Cancellation and progress: `GGCall`
 

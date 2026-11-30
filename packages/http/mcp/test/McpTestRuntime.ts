@@ -1,4 +1,5 @@
-import {GGAuthority, GGCall, GGHeader, GGHttp, GGHttpSchema, GGHttpServer, GGRpc} from "@grest-ts/http"
+import {GGAuthority, GGCall, GGHeader, GGHttp, GGHttpSchema, GGHttpServer, GGRpc, GGRpcMetrics} from "@grest-ts/http"
+import {GGJsonMetricsExporter, GGMetricsLoader} from "@grest-ts/metrics"
 import {GGContextKey} from "@grest-ts/context"
 import {GGRuntime} from "@grest-ts/runtime"
 import {
@@ -17,7 +18,7 @@ import {
     SERVER_ERROR,
     VALIDATION_ERROR,
 } from "@grest-ts/schema"
-import {GGMcpSchema} from "../src/index-node"
+import {GGMcp, GGMcpEndpoint, GGMcpMetrics, GGMcpSchema} from "../src/index-node"
 
 export const USER_WIRE = new GGHeader("authorization", {scheme: "bearer"})
 export const OTHER_WIRE = new GGHeader("x-other", {key: "mcpTestOther"})
@@ -81,20 +82,25 @@ export const NotesApi = new GGHttpSchema({
     },
 })
 
+export const MCP_ENDPOINT = new GGMcpEndpoint({
+    path: "mcp",
+    use: [USER_WIRE, NOTES_AUTHORITY],
+    instructions: "Notes and a clock.",
+})
+
 const NOTES_MCP = {
     contract: NotesApiContract,
-    path: "mcp",
     namespace: "notes",
     tools: {
-        list: {readOnly: true},
-        get: {readOnly: true, title: "Read a note"},
-        create: {description: "Writes a note, at most 20 characters."},
-        remove: {destructive: true, idempotent: true, openWorld: false},
+        list: GGMcp.tool({readOnly: true}),
+        get: GGMcp.tool({readOnly: true, title: "Read a note"}),
+        create: GGMcp.tool({description: "Writes a note, at most 20 characters."}),
+        remove: GGMcp.tool({destructive: true, idempotent: true, openWorld: false}),
         reset: false,
     },
 } as const
 
-export const NotesMcp = new GGMcpSchema({...NOTES_MCP, use: [USER_WIRE, NOTES_AUTHORITY]})
+export const NotesMcp = new GGMcpSchema({...NOTES_MCP, endpoint: MCP_ENDPOINT})
 
 /** A second module on the same path: its own contract, no authority. */
 export const ClockApiContract = new GGContractClass("ClockApi", {
@@ -123,6 +129,22 @@ export const ClockApiContract = new GGContractClass("ClockApi", {
         permission: GG_NO_PERMISSIONS,
         description: "Waits until the caller goes away, or the test releases it.",
     },
+    echo: {
+        input: IsObject({text: IsString}).orUndefined,
+        success: IsString,
+        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        permission: GG_NO_PERMISSIONS,
+        description: "Its text, or `nothing` without input; takes up to 2 MB.",
+        maxBodyBytes: 2 * 1024 * 1024,
+    },
+    length: {
+        input: IsObject({text: IsString}),
+        success: IsNumber,
+        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        permission: GG_NO_PERMISSIONS,
+        description: "Its text's length; takes up to 256 bytes.",
+        maxBodyBytes: 256,
+    },
 })
 
 export const ClockApi = new GGHttpSchema({
@@ -134,12 +156,29 @@ export const ClockApi = new GGHttpSchema({
         broken: GGRpc.GET("broken"),
         count: GGRpc.GET("count"),
         wait: GGRpc.GET("wait"),
+        echo: GGRpc.POST("echo"),
+        length: GGRpc.POST("length"),
     },
 })
 
-const CLOCK_MCP = {contract: ClockApiContract, namespace: "clock", use: [USER_WIRE]}
+const ALL_CLOCK_TOOLS = {
+    now: GGMcp.tool(),
+    broken: GGMcp.tool(),
+    count: GGMcp.tool(),
+    wait: GGMcp.tool(),
+    echo: GGMcp.tool(),
+    length: GGMcp.tool(),
+}
 
-export const ClockMcp = new GGMcpSchema({...CLOCK_MCP, path: "mcp", tools: {now: {}, broken: {}, count: {}, wait: {}}})
+export const ClockMcp = new GGMcpSchema({contract: ClockApiContract, endpoint: MCP_ENDPOINT, namespace: "clock", tools: ALL_CLOCK_TOOLS})
+
+/** `/clock` and every path under it, with one tool. */
+export const ClockSubPathsMcp = new GGMcpSchema({
+    contract: ClockApiContract,
+    endpoint: new GGMcpEndpoint({path: "clock", subPaths: true, use: [USER_WIRE]}),
+    namespace: "clock",
+    tools: {...ALL_CLOCK_TOOLS, broken: false, count: false, wait: false, echo: false, length: false},
+})
 
 const USERS: Record<string, {id: string, name: string}> = {
     alice: {id: "u-alice", name: "alice"},
@@ -225,6 +264,8 @@ export class ClockService {
         WAITING.stopped.resolve()
         return "stopped"
     }
+    public echo = async (input?: {text: string}): Promise<string> => input?.text ?? "nothing"
+    public length = async ({text}: {text: string}): Promise<number> => text.length
 }
 
 /** McpTestRuntime's server, for a request that skips the test router. */
@@ -234,10 +275,18 @@ export class McpTestRuntime extends GGRuntime {
     public static readonly NAME = "mcp-test"
 
     protected compose(): void {
+        new GGMetricsLoader()
         const server = new GGHttpServer()
         server.onStart(() => {
             TEST_SERVER.port = server.port ?? 0
         })
+        // The runtime's /mcp/ and /rpc/ metrics as JSON; ?reset clears them first.
+        server.registerRoute("GET", "/test-metrics", async (req, res) => {
+            if (req.url?.endsWith("?reset")) {
+                for (const key of [GGMcpMetrics.requests, GGMcpMetrics.requestDuration, GGRpcMetrics.calls, GGRpcMetrics.callDuration]) key.reset()
+            }
+            res.writeHead(200, {"content-type": "application/json"}).end(JSON.stringify(new GGJsonMetricsExporter({}).getMetrics().metrics))
+        }, "McpTestMetrics")
         USER_WIRE_HANDLER.create(undefined)
         NOTES_AUTHORITY_HANDLER.create(undefined)
         const notes = new NotesService()
@@ -248,13 +297,13 @@ export class McpTestRuntime extends GGRuntime {
         new GGHttp(server)
             .http(ClockApi, clock)
             .mcp(ClockMcp, clock)
-            .mcp(new GGMcpSchema({...CLOCK_MCP, path: "clock*", tools: {now: {}, broken: false, count: false, wait: false}}), clock)
+            .mcp(ClockSubPathsMcp, clock)
     }
 }
 
 McpTestRuntime.cli(import.meta.url).then()
 
-/** Two schemas of one path that both name a tool `clock_now`. */
+/** Two schemas of one endpoint that both name a tool `clock_now`. */
 export class NameClashRuntime extends GGRuntime {
     public static readonly NAME = "mcp-name-clash"
 
@@ -263,25 +312,26 @@ export class NameClashRuntime extends GGRuntime {
         const other = new GGContractClass("OtherClockApi", {now: ClockApiContract.methods.now})
         new GGHttp(new GGHttpServer())
             .mcp(ClockMcp, new ClockService())
-            .mcp(new GGMcpSchema({contract: other, path: "mcp", namespace: "clock", use: [USER_WIRE], tools: {now: {}}}), {now: async () => "13:00"})
+            .mcp(new GGMcpSchema({contract: other, endpoint: MCP_ENDPOINT, namespace: "clock", tools: {now: GGMcp.tool()}}), {now: async () => "13:00"})
     }
 }
 
 NameClashRuntime.cli(import.meta.url).then()
 
-/** A schema joining /mcp with a wire the first one doesn't have. */
-export class WireMismatchRuntime extends GGRuntime {
-    public static readonly NAME = "mcp-wire-mismatch"
+/** Two schemas of one endpoint mounted through GGHttps with different middleware. */
+export class MiddlewareMismatchRuntime extends GGRuntime {
+    public static readonly NAME = "mcp-middleware-mismatch"
 
     protected compose(): void {
         USER_WIRE_HANDLER.create(undefined)
-        new GGHttp(new GGHttpServer())
-            .mcp(ClockMcp, new ClockService())
-            .mcp(new GGMcpSchema({...NOTES_MCP, use: [USER_WIRE, OTHER_WIRE, NOTES_AUTHORITY]}), new NotesService())
+        NOTES_AUTHORITY_HANDLER.create(undefined)
+        const server = new GGHttpServer()
+        new GGHttp(server).mcp(ClockMcp, new ClockService())
+        new GGHttp(server).use(OTHER_WIRE).mcp(NotesMcp, new NotesService())
     }
 }
 
-WireMismatchRuntime.cli(import.meta.url).then()
+MiddlewareMismatchRuntime.cli(import.meta.url).then()
 
 /** notes_remove has a requirement, and this schema has no authority to decide it. */
 export class NoAuthorityRuntime extends GGRuntime {
@@ -289,7 +339,7 @@ export class NoAuthorityRuntime extends GGRuntime {
 
     protected compose(): void {
         USER_WIRE_HANDLER.create(undefined)
-        new GGHttp(new GGHttpServer()).mcp(new GGMcpSchema({...NOTES_MCP, use: [USER_WIRE]}), new NotesService())
+        new GGHttp(new GGHttpServer()).mcp(new GGMcpSchema({...NOTES_MCP, endpoint: new GGMcpEndpoint({path: "mcp", use: [USER_WIRE]})}), new NotesService())
     }
 }
 

@@ -15,6 +15,7 @@ _registerRpcServerCodecFactory((method, path, config) => {
 
 // Metrics
 export * from "./server/GGHttpMetrics";
+export * from "./server/GGRpcMetrics";
 
 // Context
 export * from "./server/GG_HTTP_REQUEST";

@@ -1,5 +1,5 @@
 import type {GGContractApiDefinition, GGContractClass, GGContractMethod} from "@grest-ts/schema";
-import type {GGTransportMiddleware} from "@grest-ts/context";
+import type {GGMcpEndpoint} from "./GGMcpEndpoint";
 
 /** How a method is shown to the model. Each field is the MCP tool annotation of the same name. */
 export interface GGMcpToolOptions {
@@ -12,16 +12,23 @@ export interface GGMcpToolOptions {
     openWorld?: boolean
 }
 
+/** A method served as a tool, in a GGMcpSchema's `tools`. */
+export interface GGMcpToolEntry {
+    readonly kind: "tool"
+    readonly options: GGMcpToolOptions
+}
+
+export const GGMcp = {
+    tool: (options: GGMcpToolOptions = {}): GGMcpToolEntry => Object.freeze({kind: "tool", options}),
+}
+
 export interface GGMcpSchemaConfig<TContract extends GGContractApiDefinition> {
     contract: GGContractClass<TContract>
-    /** Where it is served, like GGHttpSchema's `pathPrefix`: "mcp" serves `/mcp`. Schemas with one path are one endpoint. */
-    path: string
+    endpoint: GGMcpEndpoint
     /** The tools' name prefix: `listFiles` of namespace `sites` is the tool `sites_list_files`. */
     namespace: string
-    /** Wires and a GGAuthority, as on GGHttpSchema. The wires must be the same on every schema of the path. */
-    use?: readonly GGTransportMiddleware[]
-    /** Every method of the contract: its tool options, or `false` for no tool. */
-    tools: NoInfer<{readonly [K in keyof TContract]: GGMcpToolOptions | false}>
+    /** Every method of the contract: `GGMcp.tool(...)`, or `false` for no tool. */
+    tools: NoInfer<{readonly [K in keyof TContract]: GGMcpToolEntry | false}>
 }
 
 /** A contract method served as an MCP tool. */
@@ -44,17 +51,15 @@ export class GGMcpSchema<TContract extends GGContractApiDefinition = GGContractA
 
     public readonly name: string
     public readonly contract: GGContractClass<TContract>
-    public readonly path: string
+    public readonly endpoint: GGMcpEndpoint
     public readonly namespace: string
-    public readonly use: readonly GGTransportMiddleware[]
     public readonly tools: readonly GGMcpTool[]
 
     constructor(config: GGMcpSchemaConfig<TContract>) {
         this.name = config.contract.name;
         this.contract = config.contract;
-        this.path = config.path;
+        this.endpoint = config.endpoint;
         this.namespace = config.namespace;
-        this.use = Object.freeze([...config.use ?? []]);
         this.tools = Object.freeze(toolsOf(config));
         Object.freeze(this);
     }
@@ -63,16 +68,17 @@ export class GGMcpSchema<TContract extends GGContractApiDefinition = GGContractA
 function toolsOf<TContract extends GGContractApiDefinition>(config: GGMcpSchemaConfig<TContract>): GGMcpTool[] {
     const methods: GGContractApiDefinition = config.contract.methods;
     const tools: GGMcpTool[] = [];
-    for (const [method, options] of Object.entries(config.tools)) {
-        if (options === false) continue;
+    for (const [method, entry] of Object.entries(config.tools)) {
+        if (entry === false) continue;
         const where = `GGMcpSchema ${config.contract.name}.${method}`;
         const def = methods[method];
         const name = `${config.namespace}_${snakeCase(method)}`;
         if (!TOOL_NAME.test(name)) throw new Error(`${where}: tool ${name} must be 1-64 letters, digits, _, . or -`);
-        const description = options.description ?? def.description;
-        if (!description) throw new Error(`${where}: a tool needs a description, in the contract or the tool's options`);
+        const description = entry.options.description ?? def.description;
+        if (!description) throw new Error(`${where}: a tool needs a description, in the contract or GGMcp.tool's options`);
+        if (def.input?.toCompilerDef().hasNonJsonData) throw new Error(`${where}: a tool's arguments are JSON, and its input takes a file; set it to false`);
         const input = def.input?.toSchemaDescription();
-        if (input && (input.node.kind !== "object" || input.nullable || input.optional)) {
+        if (input && (input.node.kind !== "object" || input.nullable)) {
             throw new Error(`${where}: a tool's arguments are an object, and its input isn't one`);
         }
         tools.push(Object.freeze({
@@ -80,7 +86,7 @@ function toolsOf<TContract extends GGContractApiDefinition>(config: GGMcpSchemaC
             method,
             def,
             description,
-            options,
+            options: entry.options,
         }));
     }
     return tools;

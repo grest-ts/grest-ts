@@ -1,14 +1,18 @@
 import {ERROR, GGContractExecutor, GGContractMethod, GGPermissionChecker, OK, SERVER_ERROR} from "@grest-ts/schema";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GGLog} from "@grest-ts/logger";
+import {GG_METRICS} from "@grest-ts/metrics";
 import {GGHttpPermissionsChecker} from "../schema/GGHttpPermissionsChecker";
 import {GGAuthority} from "../schema/GGAuthority";
 import "../schema/GGAuthority.node.js";
+import {GGRpcMetrics} from "./GGRpcMetrics";
 
 export interface GGContractMethodCallConfig {
     /** The contract's name: what the authority and the logs see as the call's api. */
     api: string
     method: string
+    /** The `transport` label of the call's metrics: `http`, `mcp`. */
+    transport: string
     contract: GGContractMethod
     implementation: object
     /** The schema's `use`: its wires grant the scopes `permission` asks, its GGAuthority decides the requirements. */
@@ -34,10 +38,11 @@ export function contractMethodCall(config: GGContractMethodCallConfig): GGContra
     const scopes = contract.permission && GGPermissionChecker.scopesOf(contract.permission);
     const requirements = GGPermissionChecker.requirementsOf(contract.permission);
     const call = {api, method};
+    const labels = {api, method, transport: config.transport};
     const logAs = {name: api};
     const validate = config.validateInput ?? ((rawInput: unknown) => GGContractExecutor.parseInput(contract.input, rawInput));
 
-    return async (rawInput) => {
+    const run = async (rawInput: unknown): Promise<OK<unknown> | ERROR<string, unknown>> => {
         try {
             await permissionsChecker.assert(api, method, scopes);
             const input = validate(rawInput);
@@ -50,5 +55,15 @@ export function contractMethodCall(config: GGContractMethodCallConfig): GGContra
             if (failed instanceof SERVER_ERROR || (failed as ERROR<string, unknown>).hasDebugContext()) GGLog.error(logAs, failed);
             return failed;
         }
+    };
+
+    return async (rawInput) => {
+        const startTime = performance.now();
+        const result = await run(rawInput);
+        if (GG_METRICS.has()) {
+            GGRpcMetrics.calls.inc(1, {...labels, result: result.type});
+            GGRpcMetrics.callDuration.observe(performance.now() - startTime, labels);
+        }
+        return result;
     };
 }
