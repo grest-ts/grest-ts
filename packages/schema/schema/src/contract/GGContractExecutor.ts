@@ -152,20 +152,26 @@ export class GGContractExecutor {
                 resData = (error instanceof ERROR ? error : ERROR.fromUnknown(error)).toJSON();
             }
 
-            // Response handling
-            if (!noValidation) {
-                const schema = this.getResponseSchema(contract, resData);
-                if (schema) {
-                    resData.data = this.parseOutputData(schema, resData.data);
-                } else if (resData.data !== undefined) {
-                    resData.data = undefined;
-                }
-            }
-            if (resData.success === true) {
-                return resData as OK<ResponseData>;
-            } else {
-                return this.createErrorObj(resData as any, contract.errors);
-            }
+            if (!noValidation) return this.toContractResult(contract, resData);
+            return resData.success === true ? resData as OK<ResponseData> : this.createErrorObj(resData as any, contract.errors);
+        } catch (error) {
+            return ERROR.fromUnknown(error);
+        }
+    }
+
+    /**
+     * A handler's result as its contract answers it: data parsed by the result's schema (dropped without one), an error
+     * rebuilt as its class. Never throws: an error the contract doesn't list, or invalid data, becomes SERVER_ERROR.
+     */
+    public static toContractResult<ResponseData>(
+        contract: GGContractMethod<any, ResponseData, any>,
+        result: OK<unknown> | ANY_ERROR | {success: boolean, type: string, data: any},
+    ): OK<ResponseData> | ANY_ERROR {
+        try {
+            const resData = result instanceof ERROR ? result.toJSON() : {...result};
+            const schema = this.getResponseSchema(contract, resData);
+            resData.data = schema ? this.parseOutputData(schema, resData.data) : undefined;
+            return resData.success === true ? resData as OK<ResponseData> : this.createErrorObj(resData as any, contract.errors);
         } catch (error) {
             return ERROR.fromUnknown(error);
         }

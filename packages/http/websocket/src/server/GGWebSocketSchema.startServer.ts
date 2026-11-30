@@ -6,7 +6,7 @@ import type {GGSocket} from "../socket/GGSocket"
 import {GGWebSocketSchema} from "../schema/GGWebSocketSchema";
 import {GGSocketServer} from "./GGSocketServer";
 import {WebSocketIncoming, WebSocketOutgoing} from "../socket/WebSocketTypes";
-import {ERROR, GGConnectQuery, GGContractClient, GGContractExecutor, GGContractImplementation, GGContractMethod, GGDuplexContractDefinition, GGPromise, OK} from "@grest-ts/schema";
+import {GGConnectQuery, GGContractClient, GGContractImplementation, GGContractMethod, GGDuplexContractDefinition, GGPromise} from "@grest-ts/schema";
 import {contractMethodCall} from "@grest-ts/http";
 import {SocketServerConfig, prepareSocketServer} from "./prepareSocketServer";
 
@@ -34,16 +34,6 @@ function groupSocketServer(group: object, http: object, create: () => GGSocketSe
         byHttp.set(http, server);
     }
     return server;
-}
-
-/** Success data as the method's `success` schema shapes it; an error the method doesn't list becomes SERVER_ERROR. */
-function contractResponse(method: GGContractMethod, result: OK<unknown> | ERROR<string, unknown>): OK<unknown> | ERROR<string, unknown> {
-    try {
-        const schema = GGContractExecutor.getResponseSchema(method, result)
-        return result.success ? {...result, data: GGContractExecutor.parseOutputData(schema, result.data)} : result
-    } catch (error: unknown) {
-        return ERROR.fromUnknown(error)
-    }
 }
 
 export function startWebSocketServer(
@@ -83,10 +73,11 @@ export function startWebSocketServer(
                         implementation: handlers,
                         use: schema.middlewares,
                         grantedScopes: scopesOnConnection,
+                        checkResult: true,
                     })
                     socket.registerHandler({
                         path: `${schemaName}.${methodName}`,
-                        handler: (data: any) => new GGPromise(call(data).then(result => contractResponse(method, result))),
+                        handler: (data: any) => new GGPromise(call(data)),
                     });
                 }
             }

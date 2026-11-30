@@ -21,6 +21,8 @@ export interface GGContractMethodCallConfig {
     validateInput?: (rawInput: unknown) => unknown
     /** Scopes the wires already granted (a socket's, at connect); by default the wires are asked on every call. */
     grantedScopes?: ReadonlyArray<ReadonlyArray<string>>
+    /** Check the implementation's result against the contract, for a transport with no response codec that does (a socket). */
+    checkResult?: boolean
 }
 
 /** Runs one call of a contract method once its transport has read the request and run its middleware. Never throws. */
@@ -43,11 +45,12 @@ export function contractMethodCall(config: GGContractMethodCallConfig): GGContra
     const labels = {...call, transport: config.transport};
     const logAs = {name: api};
     const validate = config.validateInput ?? ((rawInput: unknown) => GGContractExecutor.parseInput(contract.input, rawInput));
-    const {grantedScopes} = config;
+    const {grantedScopes, checkResult} = config;
 
     return async (rawInput) => {
         const startTime = performance.now();
         let result: OK<unknown> | ERROR<string, unknown>;
+        let ranImplementation = false;
         try {
             if (grantedScopes) permissionsChecker.assertGrants(api, method, grantedScopes, scopes);
             else await permissionsChecker.assert(api, method, scopes);
@@ -55,11 +58,18 @@ export function contractMethodCall(config: GGContractMethodCallConfig): GGContra
             if (authority) await authority.authorize(call, requirements, input);
             // checkPermissionsAtStart guarantees an authority when there are requirements; fail closed if it was bypassed.
             else if (requirements.length) throw new Error(`${api}.${method} has requirements but no authority`);
+            ranImplementation = true;
             result = {success: true, type: "OK", data: await implFn(input)};
         } catch (error: unknown) {
             const failed: ERROR<string, unknown> = ERROR.fromUnknown(error);
             if (failed instanceof SERVER_ERROR || (failed as ERROR<string, unknown>).hasDebugContext()) GGLog.error(logAs, failed);
             result = failed;
+        }
+        // The pipeline's own refusals (wires, input, authority) pass unchecked: a method needn't list them.
+        if (checkResult && ranImplementation) {
+            const checked = GGContractExecutor.toContractResult(contract, result);
+            if (!checked.success && checked.type !== result.type) GGLog.error(logAs, checked);
+            result = checked;
         }
         if (GG_METRICS.has()) {
             GGRpcMetrics.calls.inc(1, {...labels, result: result.type});
