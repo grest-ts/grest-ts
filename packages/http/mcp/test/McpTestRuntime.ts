@@ -1,5 +1,5 @@
-import {GGAuthority, GGCall, GGHeader, GGHttp, GGHttpSchema, GGHttpServer, GGRpc, GGRpcMetrics} from "@grest-ts/http"
-import {GGJsonMetricsExporter, GGMetricsLoader} from "@grest-ts/metrics"
+import {GGAuthority, GGCall, GGHeader, GGHttp, GGHttpSchema, GGHttpServer, GGRpc} from "@grest-ts/http"
+import {GGMetricsLoader} from "@grest-ts/metrics"
 import {GGContextKey} from "@grest-ts/context"
 import {GGRuntime} from "@grest-ts/runtime"
 import {mockable} from "@grest-ts/testkit-runtime"
@@ -19,7 +19,7 @@ import {
     SERVER_ERROR,
     VALIDATION_ERROR,
 } from "@grest-ts/schema"
-import {GGMcp, GGMcpEndpoint, GGMcpMetrics, GGMcpSchema} from "../src/index-node"
+import {GGMcp, GGMcpEndpoint, GGMcpSchema} from "../src/index-node"
 
 export const USER_WIRE = new GGHeader("authorization", {scheme: "bearer"})
 export const OTHER_WIRE = new GGHeader("x-other", {key: "mcpTestOther"})
@@ -169,21 +169,19 @@ export const ClockApi = new GGHttpSchema({
     },
 })
 
-const ALL_CLOCK_TOOLS = {
-    now: GGMcp.tool(),
-    broken: GGMcp.tool(),
-    count: GGMcp.tool(),
-    wait: GGMcp.tool(),
-    echo: GGMcp.tool(),
-    maybe: GGMcp.tool(),
-    length: GGMcp.tool(),
-}
-
 export const ClockMcp = new GGMcpSchema({
     contract: ClockApiContract,
     endpoint: MCP_ENDPOINT,
     namespace: "clock",
-    tools: ALL_CLOCK_TOOLS,
+    tools: {
+        now: GGMcp.tool(),
+        broken: GGMcp.tool(),
+        count: GGMcp.tool(),
+        wait: GGMcp.tool(),
+        echo: GGMcp.tool(),
+        maybe: GGMcp.tool(),
+        length: GGMcp.tool(),
+    },
 })
 
 /** `/clock` and every path under it, with one tool. */
@@ -304,13 +302,6 @@ export class McpTestRuntime extends GGRuntime {
         server.onStart(() => {
             TEST_SERVER.port = server.port ?? 0
         })
-        // The runtime's /mcp/ and /rpc/ metrics as JSON; ?reset clears them first.
-        server.registerRoute("GET", "/test-metrics", async (req, res) => {
-            if (req.url?.endsWith("?reset")) {
-                for (const key of [GGMcpMetrics.requests, GGMcpMetrics.requestDuration, GGRpcMetrics.calls, GGRpcMetrics.callDuration]) key.reset()
-            }
-            res.writeHead(200, {"content-type": "application/json"}).end(JSON.stringify(new GGJsonMetricsExporter({}).getMetrics().metrics))
-        }, "McpTestMetrics")
         USER_WIRE_HANDLER.create(undefined)
         NOTES_AUTHORITY_HANDLER.create(undefined)
         const notes = new NotesService()

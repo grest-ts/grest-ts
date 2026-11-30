@@ -42,24 +42,21 @@ export function contractMethodCall(config: GGContractMethodCallConfig): GGContra
     const logAs = {name: api};
     const validate = config.validateInput ?? ((rawInput: unknown) => GGContractExecutor.parseInput(contract.input, rawInput));
 
-    const run = async (rawInput: unknown): Promise<OK<unknown> | ERROR<string, unknown>> => {
+    return async (rawInput) => {
+        const startTime = performance.now();
+        let result: OK<unknown> | ERROR<string, unknown>;
         try {
             await permissionsChecker.assert(api, method, scopes);
             const input = validate(rawInput);
             if (authority) await authority.authorize(call, requirements, input);
             // checkPermissionsAtStart guarantees an authority when there are requirements; fail closed if it was bypassed.
             else if (requirements.length) throw new Error(`${api}.${method} has requirements but no authority`);
-            return {success: true, type: "OK", data: await implFn(input)};
+            result = {success: true, type: "OK", data: await implFn(input)};
         } catch (error: unknown) {
             const failed: ERROR<string, unknown> = ERROR.fromUnknown(error);
             if (failed instanceof SERVER_ERROR || (failed as ERROR<string, unknown>).hasDebugContext()) GGLog.error(logAs, failed);
-            return failed;
+            result = failed;
         }
-    };
-
-    return async (rawInput) => {
-        const startTime = performance.now();
-        const result = await run(rawInput);
         if (GG_METRICS.has()) {
             GGRpcMetrics.calls.inc(1, {...labels, result: result.type});
             GGRpcMetrics.callDuration.observe(performance.now() - startTime, labels);

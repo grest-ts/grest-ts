@@ -42,7 +42,8 @@ type JsonObject = Record<string, unknown>
 type RequestId = string | number
 
 interface ServedTool {
-    schema: GGMcpSchema<any>
+    /** Its schema's name, the contract's. */
+    api: string
     tool: GGMcpTool
     listed: JsonObject
     run: GGContractMethodCall
@@ -138,9 +139,9 @@ class McpEndpoint {
         }
         for (const tool of schema.tools) {
             const taken = this.tools.get(tool.name);
-            if (taken) throw new Error(`MCP ${this.at}: tool ${tool.name} is both ${schema.name}.${tool.method} and ${taken.schema.name}.${taken.tool.method}`);
+            if (taken) throw new Error(`MCP ${this.at}: tool ${tool.name} is both ${schema.name}.${tool.method} and ${taken.api}.${taken.tool.method}`);
             this.tools.set(tool.name, {
-                schema,
+                api: schema.name,
                 tool,
                 listed: listedTool(tool),
                 run: contractMethodCall({

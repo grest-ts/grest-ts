@@ -1,8 +1,10 @@
 import {GG_TEST_RUNNER, GGTest} from "@grest-ts/testkit"
+import {GGRpcMetrics} from "@grest-ts/http"
+import "@grest-ts/metrics/testkit"
 import {GG_NO_PERMISSIONS, GGContractClass, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema"
 import {IsFile} from "@grest-ts/schema-file"
 import {GGLocator} from "@grest-ts/locator"
-import {GGMcp, GGMcpEndpoint, GGMcpSchema, type GGMcpToolMethods, MCP_PROTOCOL_VERSION} from "../src/index-node"
+import {GGMcp, GGMcpEndpoint, GGMcpMetrics, GGMcpSchema, type GGMcpToolMethods, MCP_PROTOCOL_VERSION} from "../src/index-node"
 import {
     MCP_ENDPOINT,
     McpTestRuntime,
@@ -62,7 +64,7 @@ const errorOf = async (name: string, args?: Record<string, unknown>, user?: stri
 }
 
 describe("MCP 2026-07-28 over HTTP", () => {
-    GGTest.startInline(McpTestRuntime)
+    const t = GGTest.startInline(McpTestRuntime)
 
     test("server/discover names the version, the tools capability and the server", async () => {
         expect((await rpc("server/discover")).result).toEqual({
@@ -233,31 +235,29 @@ describe("MCP 2026-07-28 over HTTP", () => {
     })
 
     test("metrics: /mcp/ per JSON-RPC method, and a tool call in /rpc/ with transport mcp", async () => {
-        const metrics = async (query = "") => await json(await fetch(`http://127.0.0.1:${TEST_SERVER.port}/test-metrics${query}`))
-        await metrics("?reset")
+        const request = (method: string, result: string) => ({endpoint: "/mcp", method, result})
+        const call = (method: string, transport: string, result: string) => ({api: "NotesApi", method, transport, result})
+        const requests = t.metrics.expect(GGMcpMetrics.requests)
+            .inc(request("tools/list", "OK"))
+            .inc(request("tools/call", "OK"), 2)
+            .inc(request("tools/list", "NOT_AUTHORIZED"))
+            .inc(request("other", "METHOD_NOT_FOUND"))
+            .createInterceptor()
+        const calls = t.metrics.expect(GGRpcMetrics.calls)
+            .inc(call("get", "mcp", "OK"))
+            .inc(call("get", "mcp", "NOT_FOUND"))
+            .inc(call("list", "http", "OK"))
+            .createInterceptor()
+        await requests.register()
+        await calls.register()
         await rpc("tools/list")
-        await call("notes_get", {id: "n1"})
-        await call("notes_get", {id: "nope"})
+        await rpc("tools/call", {params: {name: "notes_get", arguments: {id: "n1"}}})
+        await rpc("tools/call", {params: {name: "notes_get", arguments: {id: "nope"}}})
         await post("tools/list", {user: "mallory"})
         await post("resources/list")
-        const values = async (name: string) => (await metrics())[name].values.map((v: {labels: object, value: number}) => ({...v.labels, value: v.value}))
-        const request = (method: string, result: string, value: number) => ({endpoint: "/mcp", method, result, value})
-        expect(await values("/mcp/requests_total")).toEqual(expect.arrayContaining([
-            request("tools/list", "OK", 1),
-            request("tools/call", "OK", 2),
-            request("tools/list", "NOT_AUTHORIZED", 1),
-            request("other", "METHOD_NOT_FOUND", 1),
-        ]))
-        const callOf = (method: string, transport: string, result: string) => ({
-            api: "NotesApi",
-            method,
-            transport,
-            result,
-            value: 1,
-        })
-        expect(await values("/rpc/calls_total")).toEqual(expect.arrayContaining([callOf("get", "mcp", "OK"), callOf("get", "mcp", "NOT_FOUND")]))
         await fetch(url("api/notes/list"), {headers: {authorization: "Bearer alice"}})
-        expect(await values("/rpc/calls_total")).toContainEqual(callOf("list", "http", "OK"))
+        await requests.validate()
+        await calls.validate()
     })
 
     test("a refused wire answers its status, {error, message} and its challenge", async () => {
