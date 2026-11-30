@@ -170,7 +170,12 @@ const ALL_CLOCK_TOOLS = {
     length: GGMcp.tool(),
 }
 
-export const ClockMcp = new GGMcpSchema({contract: ClockApiContract, endpoint: MCP_ENDPOINT, namespace: "clock", tools: ALL_CLOCK_TOOLS})
+export const ClockMcp = new GGMcpSchema({
+    contract: ClockApiContract,
+    endpoint: MCP_ENDPOINT,
+    namespace: "clock",
+    tools: ALL_CLOCK_TOOLS,
+})
 
 /** `/clock` and every path under it, with one tool. */
 export const ClockSubPathsMcp = new GGMcpSchema({
@@ -319,7 +324,12 @@ export class NameClashRuntime extends GGRuntime {
         const other = new GGContractClass("OtherClockApi", {now: ClockApiContract.methods.now})
         new GGHttp(new GGHttpServer())
             .mcp(ClockMcp, new ClockService())
-            .mcp(new GGMcpSchema({contract: other, endpoint: MCP_ENDPOINT, namespace: "clock", tools: {now: GGMcp.tool()}}), {now: async () => "13:00"})
+            .mcp(new GGMcpSchema({
+                contract: other,
+                endpoint: MCP_ENDPOINT,
+                namespace: "clock",
+                tools: {now: GGMcp.tool()},
+            }), {now: async () => "13:00"})
     }
 }
 
@@ -339,6 +349,21 @@ export class MiddlewareMismatchRuntime extends GGRuntime {
 }
 
 MiddlewareMismatchRuntime.cli(import.meta.url).then()
+
+/** A second GGMcpEndpoint at /mcp next to MCP_ENDPOINT. */
+export class TwoEndpointsRuntime extends GGRuntime {
+    public static readonly NAME = "mcp-two-endpoints"
+
+    protected compose(): void {
+        USER_WIRE_HANDLER.create(undefined)
+        NOTES_AUTHORITY_HANDLER.create(undefined)
+        new GGHttp(new GGHttpServer())
+            .mcp(ClockMcp, new ClockService())
+            .mcp(new GGMcpSchema({...NOTES_MCP, endpoint: new GGMcpEndpoint({path: "mcp", use: [USER_WIRE, NOTES_AUTHORITY]})}), new NotesService())
+    }
+}
+
+TwoEndpointsRuntime.cli(import.meta.url).then()
 
 /** notes_remove has a requirement, and this schema has no authority to decide it. */
 export class NoAuthorityRuntime extends GGRuntime {

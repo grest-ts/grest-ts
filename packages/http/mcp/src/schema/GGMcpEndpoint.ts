@@ -21,6 +21,7 @@ export class GGMcpEndpoint {
 
     constructor(config: GGMcpEndpointConfig) {
         if (/[*:]/.test(config.path)) throw new Error(`GGMcpEndpoint ${config.path}: a path has no wildcard or parameter; set subPaths to serve the paths under it`);
+        if (config.path.startsWith("/")) throw new Error(`GGMcpEndpoint ${config.path}: a path has no leading /, like GGHttpSchema's pathPrefix`);
         this.path = config.path;
         this.subPaths = config.subPaths ?? false;
         this.use = Object.freeze([...config.use]);

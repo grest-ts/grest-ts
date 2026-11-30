@@ -3,7 +3,18 @@ import {GG_NO_PERMISSIONS, GGContractClass, IsObject, IsString, SERVER_ERROR} fr
 import {IsFile} from "@grest-ts/schema-file"
 import {GGLocator} from "@grest-ts/locator"
 import {GGMcp, GGMcpEndpoint, GGMcpSchema, type GGMcpToolEntry, MCP_PROTOCOL_VERSION} from "../src/index-node"
-import {MCP_ENDPOINT, McpTestRuntime, MiddlewareMismatchRuntime, NameClashRuntime, NoAuthorityRuntime, NotesApi, NotesApiContract, TEST_SERVER, WAITING} from "./McpTestRuntime"
+import {
+    MCP_ENDPOINT,
+    McpTestRuntime,
+    MiddlewareMismatchRuntime,
+    NameClashRuntime,
+    NoAuthorityRuntime,
+    NotesApi,
+    NotesApiContract,
+    TEST_SERVER,
+    TwoEndpointsRuntime,
+    WAITING,
+} from "./McpTestRuntime"
 
 const VERSION = MCP_PROTOCOL_VERSION
 const url = (path = "mcp") => `${GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl(NotesApi.name)}/${path}`
@@ -203,6 +214,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
 
     test("an optional input's missing arguments are undefined, as over HTTP", async () => {
         expect((await rpc("tools/call", {params: {name: "clock_echo"}})).result.content).toEqual([{type: "text", text: `"nothing"`}])
+        expect((await rpc("tools/call", {params: {name: "clock_echo", arguments: null}})).result.content).toEqual([{type: "text", text: `"nothing"`}])
         expect((await call("clock_echo", {text: "hi"})).result.content).toEqual([{type: "text", text: `"hi"`}])
         const listed = (await rpc("tools/list")).result.tools.find((t: {name: string}) => t.name === "clock_echo")
         expect(listed.inputSchema).toMatchObject({type: "object", properties: {text: {type: "string"}}})
@@ -211,11 +223,11 @@ describe("MCP 2026-07-28 over HTTP", () => {
     test("a tool call's body may be as large as its tool's maxBodyBytes, and no larger", async () => {
         const big = "x".repeat(1024 * 1024 + 1000)
         expect((await call("clock_echo", {text: big})).result.content[0].text).toHaveLength(big.length + 2)
-        const tooBig = await post("tools/call", {params: {name: "clock_echo", arguments: {text: "x".repeat(2 * 1024 * 1024)}}})
+        const tooBig = await post("tools/call", {params: {name: "clock_echo", arguments: {text: "x".repeat(2 * 1024 * 1024 + 70_000)}}})
         expect(tooBig.status).toBe(413)
         expect(await json(tooBig)).toEqual({error: "PAYLOAD_TOO_LARGE", message: "PAYLOAD_TOO_LARGE"})
-        expect((await call("clock_length", {text: "short"})).result.content).toEqual([{type: "text", text: "5"}])
-        const overOwn = await post("tools/call", {params: {name: "clock_length", arguments: {text: "x".repeat(300)}}})
+        expect((await call("clock_length", {text: "x".repeat(250)})).result.content).toEqual([{type: "text", text: "250"}])
+        const overOwn = await post("tools/call", {params: {name: "clock_length", arguments: {text: "x".repeat(70_000)}}})
         expect(overOwn.status).toBe(413)
         expect(await json(overOwn)).toEqual({error: "PAYLOAD_TOO_LARGE", message: "PAYLOAD_TOO_LARGE"})
     })
@@ -229,18 +241,23 @@ describe("MCP 2026-07-28 over HTTP", () => {
         await post("tools/list", {user: "mallory"})
         await post("resources/list")
         const values = async (name: string) => (await metrics())[name].values.map((v: {labels: object, value: number}) => ({...v.labels, value: v.value}))
+        const request = (method: string, result: string, value: number) => ({endpoint: "/mcp", method, result, value})
         expect(await values("/mcp/requests_total")).toEqual(expect.arrayContaining([
-            {endpoint: "/mcp", method: "tools/list", result: "OK", value: 1},
-            {endpoint: "/mcp", method: "tools/call", result: "OK", value: 2},
-            {endpoint: "/mcp", method: "tools/list", result: "NOT_AUTHORIZED", value: 1},
-            {endpoint: "/mcp", method: "other", result: "METHOD_NOT_FOUND", value: 1},
+            request("tools/list", "OK", 1),
+            request("tools/call", "OK", 2),
+            request("tools/list", "NOT_AUTHORIZED", 1),
+            request("other", "METHOD_NOT_FOUND", 1),
         ]))
-        expect(await values("/rpc/calls_total")).toEqual(expect.arrayContaining([
-            {api: "NotesApi", method: "get", transport: "mcp", result: "OK", value: 1},
-            {api: "NotesApi", method: "get", transport: "mcp", result: "NOT_FOUND", value: 1},
-        ]))
+        const callOf = (method: string, transport: string, result: string) => ({
+            api: "NotesApi",
+            method,
+            transport,
+            result,
+            value: 1,
+        })
+        expect(await values("/rpc/calls_total")).toEqual(expect.arrayContaining([callOf("get", "mcp", "OK"), callOf("get", "mcp", "NOT_FOUND")]))
         await fetch(url("api/notes/list"), {headers: {authorization: "Bearer alice"}})
-        expect(await values("/rpc/calls_total")).toContainEqual({api: "NotesApi", method: "list", transport: "http", result: "OK", value: 1})
+        expect(await values("/rpc/calls_total")).toContainEqual(callOf("list", "http", "OK"))
     })
 
     test("a refused wire answers its status, {error, message} and its challenge", async () => {
@@ -313,6 +330,10 @@ describe("mounting", () => {
         expect(await startFails(NameClashRuntime)).toMatch(/tool clock_now is both OtherClockApi\.now and ClockApi\.now/)
     })
 
+    test("two GGMcpEndpoints of one path fail, asking for one", async () => {
+        expect(await startFails(TwoEndpointsRuntime)).toMatch(/MCP \/mcp: NotesApi's GGMcpEndpoint is another one than an earlier schema's on that path; share one GGMcpEndpoint/)
+    })
+
     test("two schemas of one endpoint mounted through different GGHttp middleware fail, naming both", async () => {
         expect(await startFails(MiddlewareMismatchRuntime)).toMatch(/NotesApi and ClockApi are mounted through GGHttps with different \.use\(\) middleware/)
     })
@@ -326,7 +347,12 @@ describe("GGMcpSchema", () => {
     const method = {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS, description: "x"}
     const schema = <T extends Record<string, typeof method>>(methods: T, namespace = "a") => {
         const contract = new GGContractClass("A", methods)
-        return new GGMcpSchema({contract, endpoint: MCP_ENDPOINT, namespace, tools: Object.fromEntries(Object.keys(methods).map(m => [m, GGMcp.tool()])) as {[K in keyof T]: GGMcpToolEntry}})
+        return new GGMcpSchema({
+            contract,
+            endpoint: MCP_ENDPOINT,
+            namespace,
+            tools: Object.fromEntries(Object.keys(methods).map(m => [m, GGMcp.tool()])) as {[K in keyof T]: GGMcpToolEntry},
+        })
     }
 
     test("tool names are the namespace and the method in snake case", () => {
@@ -342,8 +368,9 @@ describe("GGMcpSchema", () => {
     test("a tool without a description, in the contract or its options, throws", () => {
         expect(() => schema({m: {...method, description: undefined} as unknown as typeof method})).toThrow(/A\.m: a tool needs a description/)
         const contract = new GGContractClass("B", {m: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS}})
-        expect(new GGMcpSchema({contract, endpoint: MCP_ENDPOINT, namespace: "b", tools: {m: GGMcp.tool({description: "y"})}}).tools[0]?.description).toBe("y")
-        expect(new GGMcpSchema({contract, endpoint: MCP_ENDPOINT, namespace: "b", tools: {m: false}}).tools).toEqual([])
+        const b = {contract, endpoint: MCP_ENDPOINT, namespace: "b"}
+        expect(new GGMcpSchema({...b, tools: {m: GGMcp.tool({description: "y"})}}).tools[0]?.description).toBe("y")
+        expect(new GGMcpSchema({...b, tools: {m: false}}).tools).toEqual([])
     })
 
     test("a non-object or nullable input throws; an optional object is arguments that may be left out", () => {
@@ -360,6 +387,7 @@ describe("GGMcpSchema", () => {
     test("an endpoint path is static: subPaths serves the paths under it", () => {
         expect(() => new GGMcpEndpoint({path: "mcp*", use: []})).toThrow(/no wildcard or parameter; set subPaths/)
         expect(() => new GGMcpEndpoint({path: "mcp/:label", use: []})).toThrow(/no wildcard or parameter/)
+        expect(() => new GGMcpEndpoint({path: "/mcp", use: []})).toThrow(/no leading \//)
     })
 
     test("tools must name every method, and only the contract's, each a GGMcp entry or false (tsc)", () => {

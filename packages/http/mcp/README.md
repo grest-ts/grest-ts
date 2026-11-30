@@ -106,7 +106,7 @@ Every message is its own `POST /<path>`: `server/discover`, `tools/list` and `to
 and `DELETE` answer 405. A request needs the `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method` and (for `tools/call`)
 `Mcp-Name` headers, matching its body; else 400 with `-32020` (HeaderMismatch) or `-32022` (UnsupportedProtocolVersion).
 An unknown method is 404 with `-32601`. A `tools/call` body over its tool's `maxBodyBytes` (the tool its
-`Mcp-Name` names; 1 MB by default), and any other body over 1 MB, is 413.
+`Mcp-Name` names; 1 MB by default) plus 64 KB for the JSON-RPC envelope, and any other body over 1 MB, is 413.
 
 1. **The `Origin`** of a browser request must be allowed, else 403 (against DNS rebinding): one of the
    `GGHttpServer`'s `cors.origins`, or without a `cors` config the request's own host. A request without `Origin`
@@ -124,7 +124,9 @@ An unknown method is 404 with `-32601`. A `tools/call` body over its tool's `max
       `{"error": "<type>", "message": "<displayMessage or type>", "data"?: …}`, never its debug context. A success
       the contract doesn't allow is a logged `SERVER_ERROR`.
     - An unknown tool: JSON-RPC `-32602`.
-    - Without `arguments`, a method whose input is optional gets `undefined`, as over HTTP; any other gets `{}`.
+    - Without `arguments` (or with `null`), a method whose input is optional gets `undefined`, as over HTTP; any other
+      gets `{}`. Its `inputSchema` is the object's, so `{}` is validated as the object: a client that always sends
+      `arguments` needs the object's fields to be optional for an empty call.
 
 ## Metrics
 

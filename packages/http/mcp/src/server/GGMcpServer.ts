@@ -14,6 +14,8 @@ import {GGMcpMetrics} from "./GGMcpMetrics";
 export const MCP_PROTOCOL_VERSION = "2026-07-28";
 
 const PAGE_SIZE = 100;
+/** Room for the JSON-RPC envelope around a tool's arguments, which the tool's maxBodyBytes doesn't count. */
+const ENVELOPE_BYTES = 64 * 1024;
 const LIST_TTL_MS = 5 * 60_000;
 const KEEPALIVE_MS = 10_000;
 
@@ -74,7 +76,13 @@ export function mountMcp(schema: GGMcpSchema<any>, implementation: GGContractImp
     let byEndpoint = ENDPOINTS.get(http);
     if (!byEndpoint) ENDPOINTS.set(http, byEndpoint = new Map());
     let endpoint = byEndpoint.get(schema.endpoint);
-    if (!endpoint) byEndpoint.set(schema.endpoint, endpoint = new McpEndpoint(http, schema, middlewares));
+    if (!endpoint) {
+        const path = schema.endpoint.path;
+        if ([...byEndpoint.keys()].some(other => other.path === path)) {
+            throw new Error(`MCP /${path}: ${schema.name}'s GGMcpEndpoint is another one than an earlier schema's on that path; share one GGMcpEndpoint`);
+        }
+        byEndpoint.set(schema.endpoint, endpoint = new McpEndpoint(http, schema, middlewares));
+    }
     endpoint.add(schema, implementation, middlewares);
 }
 
@@ -142,11 +150,15 @@ class McpEndpoint {
         const startTime = performance.now();
         const sent = header(req, "mcp-method");
         const method = sent !== undefined && SERVED_METHODS.has(sent) ? sent : "other";
-        const result = await this.answer(req, res);
-        if (GG_METRICS.has()) {
-            const labels = {endpoint: this.at, method};
-            GGMcpMetrics.requests.inc(1, {...labels, result});
-            GGMcpMetrics.requestDuration.observe(performance.now() - startTime, labels);
+        let result = "INTERNAL_ERROR";
+        try {
+            result = await this.answer(req, res);
+        } finally {
+            if (GG_METRICS.has()) {
+                const labels = {endpoint: this.at, method};
+                GGMcpMetrics.requests.inc(1, {...labels, result});
+                GGMcpMetrics.requestDuration.observe(performance.now() - startTime, labels);
+            }
         }
     };
 
@@ -187,10 +199,11 @@ class McpEndpoint {
         }
     }
 
-    /** A tool call's own tool's limit, named by its Mcp-Name (checkHeaders holds the body to it); else the default. */
+    /** A tool call's own tool's limit and the envelope, the tool named by its Mcp-Name (checkHeaders holds the body
+     *  to it); else the default. */
     private bodyLimitOf(req: http.IncomingMessage): number {
         const tool = header(req, "mcp-method") === "tools/call" ? this.tools.get(decoded(header(req, "mcp-name")) ?? "") : undefined;
-        return tool?.tool.def.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+        return tool ? (tool.tool.def.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES) + ENVELOPE_BYTES : DEFAULT_MAX_BODY_BYTES;
     }
 
     private discover(): JsonObject {
@@ -222,7 +235,7 @@ class McpEndpoint {
 
     private async call(res: http.ServerResponse, id: RequestId, params: JsonObject): Promise<void> {
         const name = params.name;
-        const args = params.arguments;
+        const args = params.arguments ?? undefined;
         if (typeof name !== "string") throw new RpcFailure(INVALID_PARAMS, "params.name must be a tool name");
         if (args !== undefined && !isObject(args)) throw new RpcFailure(INVALID_PARAMS, "params.arguments must be an object");
         const tool = this.tools.get(name);
