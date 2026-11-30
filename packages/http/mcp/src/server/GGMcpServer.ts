@@ -1,5 +1,5 @@
 import type http from "http";
-import {ERROR, FORBIDDEN, GGContractExecutor, GGContractImplementation, GGContractMethod, OK, PAYLOAD_TOO_LARGE, SERVER_ERROR} from "@grest-ts/schema";
+import {ERROR, FORBIDDEN, GGContractExecutor, GGContractImplementation, GGContractMethod, OK, SERVER_ERROR} from "@grest-ts/schema";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GGLocator} from "@grest-ts/locator";
 import {abortedOnClose, applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, DEFAULT_MAX_BODY_BYTES, GGAuthority, GGCall, GGContractMethodCall, GGHttpServer, readBody, wireChallengeOf} from "@grest-ts/http";
@@ -89,8 +89,6 @@ class McpEndpoint {
     private readonly firstName: string;
     private readonly middlewares: readonly GGTransportMiddleware[];
     private readonly wires: readonly GGTransportMiddleware[];
-    /** The largest body any of its tools takes. */
-    private maxBodyBytes = 0;
 
     constructor(http: GGHttpServer, first: GGMcpSchema<any>, middlewares: readonly GGTransportMiddleware[]) {
         this.http = http;
@@ -98,7 +96,7 @@ class McpEndpoint {
         this.firstName = first.name;
         this.middlewares = middlewares;
         this.wires = [...this.endpoint.use.filter(mw => !(mw instanceof GGAuthority)), ...middlewares];
-        const at = this.at = "/" + this.endpoint.path;
+        this.at = "/" + this.endpoint.path;
         const owner = `mcp:${this.endpoint.path}`;
         http.registerCorsHeaders(["mcp-protocol-version", "mcp-method", "mcp-name"]);
         http.registerCorsExposeHeaders(["www-authenticate"]);
@@ -106,7 +104,7 @@ class McpEndpoint {
             http.registerCorsHeaders(Object.keys(mw.headers ?? {}));
             http.registerCorsExposeHeaders(Object.keys(mw.responseHeaders ?? {}));
         }
-        for (const path of this.endpoint.subPaths ? [at, `${at}/*`] : [at]) {
+        for (const path of this.endpoint.subPaths ? [this.at, `${this.at}/*`] : [this.at]) {
             http.registerRoute("POST", path, this.post, owner);
             for (const method of ["GET", "DELETE"] as const) {
                 http.registerRoute(method, path, async (_req, res) => {
@@ -114,7 +112,7 @@ class McpEndpoint {
                 }, owner);
             }
         }
-        http.announce(at, owner);
+        http.announce(this.at, owner);
     }
 
     public add(schema: GGMcpSchema<any>, implementation: GGContractImplementation<any>, middlewares: readonly GGTransportMiddleware[]): void {
@@ -137,7 +135,6 @@ class McpEndpoint {
                     use: this.endpoint.use,
                 }),
             });
-            this.maxBodyBytes = Math.max(this.maxBodyBytes, maxBodyBytesOf(tool));
         }
     }
 
@@ -159,7 +156,7 @@ class McpEndpoint {
         try {
             if (!this.http.allowsOrigin(req)) throw new FORBIDDEN({displayMessage: "Origin not allowed"});
             await applyRequestMiddleware(req, queryOf(req), this.wires);
-            body = await readBody(req, this.maxBodyBytes);
+            body = await readBody(req, this.bodyLimitOf(req));
         } catch (error: unknown) {
             return refuse(res, error, this.wires);
         }
@@ -178,17 +175,22 @@ class McpEndpoint {
             const params = message.params ?? {};
             if (message.method === "server/discover") sendJson(res, 200, {jsonrpc: "2.0", id, result: this.discover()});
             else if (message.method === "tools/list") sendJson(res, 200, {jsonrpc: "2.0", id, result: this.list(params)});
-            else if (message.method === "tools/call") await this.call(res, id, params, body.length);
+            else if (message.method === "tools/call") await this.call(res, id, params);
             else throw new RpcFailure(METHOD_NOT_FOUND, `Method not found: ${message.method}`);
             return "OK";
         } catch (error: unknown) {
             // Mid-stream, only the server can end it: it destroys a half-sent response.
             if (res.headersSent) throw error;
-            if (error instanceof PAYLOAD_TOO_LARGE) return refuse(res, error, this.wires);
             const failed = error instanceof RpcFailure ? error : internalError(error);
             sendJson(res, failed.status, {jsonrpc: "2.0", id, error: {code: failed.code, message: failed.message, data: failed.data}});
-            return RPC_ERROR_NAMES[failed.code] ?? String(failed.code);
+            return RPC_ERROR_NAMES[failed.code];
         }
+    }
+
+    /** A tool call's own tool's limit, named by its Mcp-Name (checkHeaders holds the body to it); else the default. */
+    private bodyLimitOf(req: http.IncomingMessage): number {
+        const tool = header(req, "mcp-method") === "tools/call" ? this.tools.get(decoded(header(req, "mcp-name")) ?? "") : undefined;
+        return tool?.tool.def.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
     }
 
     private discover(): JsonObject {
@@ -218,15 +220,13 @@ class McpEndpoint {
         };
     }
 
-    private async call(res: http.ServerResponse, id: RequestId, params: JsonObject, bodyBytes: number): Promise<void> {
+    private async call(res: http.ServerResponse, id: RequestId, params: JsonObject): Promise<void> {
         const name = params.name;
         const args = params.arguments;
         if (typeof name !== "string") throw new RpcFailure(INVALID_PARAMS, "params.name must be a tool name");
         if (args !== undefined && !isObject(args)) throw new RpcFailure(INVALID_PARAMS, "params.arguments must be an object");
         const tool = this.tools.get(name);
         if (!tool) throw new RpcFailure(INVALID_PARAMS, `Unknown tool: ${name}`);
-        const limit = maxBodyBytesOf(tool.tool);
-        if (bodyBytes > limit) throw new PAYLOAD_TOO_LARGE({debugMessage: `Request body exceeds ${tool.tool.name}'s limit of ${limit} bytes`});
 
         const send = (message: JsonObject) => {
             if (!res.headersSent) {
@@ -266,10 +266,6 @@ class McpEndpoint {
         send(response);
         res.end();
     }
-}
-
-function maxBodyBytesOf(tool: GGMcpTool): number {
-    return tool.def.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
 }
 
 /** As tools/list sends it, JSON leaving out what is undefined. Only an object is structured output: what every client

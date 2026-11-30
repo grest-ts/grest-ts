@@ -208,7 +208,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
         expect(listed.inputSchema).toMatchObject({type: "object", properties: {text: {type: "string"}}})
     })
 
-    test("the body may be as large as the endpoint's largest tool takes, and no larger than its own tool's", async () => {
+    test("a tool call's body may be as large as its tool's maxBodyBytes, and no larger", async () => {
         const big = "x".repeat(1024 * 1024 + 1000)
         expect((await call("clock_echo", {text: big})).result.content[0].text).toHaveLength(big.length + 2)
         const tooBig = await post("tools/call", {params: {name: "clock_echo", arguments: {text: "x".repeat(2 * 1024 * 1024)}}})

@@ -177,7 +177,14 @@ export const ClockSubPathsMcp = new GGMcpSchema({
     contract: ClockApiContract,
     endpoint: new GGMcpEndpoint({path: "clock", subPaths: true, use: [USER_WIRE]}),
     namespace: "clock",
-    tools: {...ALL_CLOCK_TOOLS, broken: false, count: false, wait: false, echo: false, length: false},
+    tools: {
+        now: GGMcp.tool(),
+        broken: false,
+        count: false,
+        wait: false,
+        echo: false,
+        length: false,
+    },
 })
 
 const USERS: Record<string, {id: string, name: string}> = {

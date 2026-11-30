@@ -105,8 +105,8 @@ authority, permission strict mode) cover each schema's tools as they cover HTTP 
 Every message is its own `POST /<path>`: `server/discover`, `tools/list` and `tools/call`. There are no sessions; `GET`
 and `DELETE` answer 405. A request needs the `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method` and (for `tools/call`)
 `Mcp-Name` headers, matching its body; else 400 with `-32020` (HeaderMismatch) or `-32022` (UnsupportedProtocolVersion).
-An unknown method is 404 with `-32601`. A body over the largest `maxBodyBytes` of the endpoint's tools (each
-1 MB by default), or over its own tool's, is 413.
+An unknown method is 404 with `-32601`. A `tools/call` body over its tool's `maxBodyBytes` (the tool its
+`Mcp-Name` names; 1 MB by default), and any other body over 1 MB, is 413.
 
 1. **The `Origin`** of a browser request must be allowed, else 403 (against DNS rebinding): one of the
    `GGHttpServer`'s `cors.origins`, or without a `cors` config the request's own host. A request without `Origin`

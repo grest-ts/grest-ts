@@ -38,7 +38,7 @@ export function contractMethodCall(config: GGContractMethodCallConfig): GGContra
     const scopes = contract.permission && GGPermissionChecker.scopesOf(contract.permission);
     const requirements = GGPermissionChecker.requirementsOf(contract.permission);
     const call = {api, method};
-    const labels = {api, method, transport: config.transport};
+    const labels = {...call, transport: config.transport};
     const logAs = {name: api};
     const validate = config.validateInput ?? ((rawInput: unknown) => GGContractExecutor.parseInput(contract.input, rawInput));
 
