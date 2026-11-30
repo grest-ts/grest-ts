@@ -176,7 +176,7 @@ class McpEndpoint {
         const name = params.name;
         const args = params.arguments ?? {};
         if (typeof name !== "string") throw new RpcFailure(INVALID_PARAMS, "params.name must be a tool name");
-        if (typeof args !== "object" || args === null || Array.isArray(args)) throw new RpcFailure(INVALID_PARAMS, "params.arguments must be an object");
+        if (!isObject(args)) throw new RpcFailure(INVALID_PARAMS, "params.arguments must be an object");
         const tool = this.tools.get(name);
         if (!tool) throw new RpcFailure(INVALID_PARAMS, `Unknown tool: ${name}`);
 
@@ -223,7 +223,8 @@ function callerWires(schema: GGMcpSchema<any>, middlewares: readonly GGTransport
     return [...schema.use.filter(mw => !(mw instanceof GGAuthority)), ...middlewares];
 }
 
-/** As tools/list sends it, JSON leaving out what is undefined. */
+/** As tools/list sends it, JSON leaving out what is undefined. Only an object is structured output: what every client
+ *  revision takes (an earlier one refuses a whole list with another `outputSchema`); any other result is its JSON text. */
 function listedTool(tool: GGMcpTool): JsonObject {
     const {title, readOnly, destructive, idempotent, openWorld} = tool.options;
     const annotations = {
@@ -233,11 +234,12 @@ function listedTool(tool: GGMcpTool): JsonObject {
         idempotentHint: idempotent,
         openWorldHint: openWorld,
     };
+    const output = tool.def.success && jsonSchemaOf(tool.def.success);
     return {
         name: tool.name,
         description: tool.description,
         inputSchema: tool.def.input ? jsonSchemaOf(tool.def.input) : {type: "object"},
-        outputSchema: tool.def.success && jsonSchemaOf(tool.def.success),
+        outputSchema: output?.type === "object" ? output : undefined,
         annotations: Object.values(annotations).some(value => value !== undefined) ? annotations : undefined,
     };
 }
@@ -255,8 +257,10 @@ function success(def: GGContractMethod, result: OK<unknown>): JsonObject {
         GGLog.error("MCP", error);
         return failure(def, error);
     }
-    const json = def.success.unsafeStringify(result.data) ?? "null";
-    return {resultType: "complete", content: [{type: "text", text: json}], structuredContent: JSON.parse(json)};
+    // The compiled stringify answers a number or a boolean as itself; MCP's text is a string.
+    const json = String(def.success.unsafeStringify(result.data) ?? "null");
+    const data: unknown = JSON.parse(json);
+    return {resultType: "complete", content: [{type: "text", text: json}], structuredContent: isObject(data) ? data : undefined};
 }
 
 /** The error as the caller reads it: its type, display message and declared data, never its debug context. */

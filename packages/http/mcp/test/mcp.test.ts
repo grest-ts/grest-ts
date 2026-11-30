@@ -84,7 +84,8 @@ describe("MCP 2026-07-28 over HTTP", () => {
         expect(tools[2].annotations).toBeUndefined()
         expect(tools[3]).toMatchObject({annotations: {destructiveHint: true, idempotentHint: true, openWorldHint: false}})
         expect(tools[3].outputSchema).toBeUndefined()
-        expect(tools[4]).toMatchObject({name: "clock_now", inputSchema: {type: "object"}, outputSchema: {type: "string"}})
+        expect(tools[4]).toMatchObject({name: "clock_now", inputSchema: {type: "object"}})
+        expect(tools[4].outputSchema).toBeUndefined()
     })
 
     test("one implementation answers both .http() and .mcp()", async () => {
@@ -93,7 +94,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
         await call("notes_create", {text: "from mcp"})
         const viaHttp = await fetch(`${url("api/notes/list")}`, {headers: {authorization: "Bearer alice"}})
         expect(JSON.stringify(await json(viaHttp))).toContain("from mcp")
-        expect((await call("clock_now")).result.structuredContent).toBe("12:00")
+        expect((await call("clock_now")).result).toEqual({resultType: "complete", content: [{type: "text", text: `"12:00"`}]})
         expect((await call("notes_remove", {id: "n2"})).result.content).toEqual([{type: "text", text: "OK"}])
     })
 
@@ -112,11 +113,11 @@ describe("MCP 2026-07-28 over HTTP", () => {
         expect(await sseEvents(res)).toEqual([
             {jsonrpc: "2.0", method: "notifications/progress", params: {progressToken: "p1", progress: 1, total: 2}},
             {jsonrpc: "2.0", method: "notifications/progress", params: {progressToken: "p1", progress: 2, total: 2}},
-            {jsonrpc: "2.0", id: 1, result: expect.objectContaining({structuredContent: 2})},
+            {jsonrpc: "2.0", id: 1, result: expect.objectContaining({content: [{type: "text", text: "2"}]})},
         ])
         const plain = await post("tools/call", {params: {name: "clock_count", arguments: {to: 2}}})
         expect(plain.headers.get("content-type")).toBe("application/json")
-        expect((await json(plain)).result.structuredContent).toBe(2)
+        expect((await json(plain)).result.content).toEqual([{type: "text", text: "2"}])
         const viaHttp = await fetch(`${url("api/clock/count")}?to=3`, {headers: {authorization: "Bearer alice"}})
         expect(await json(viaHttp)).toMatchObject({data: 3})
     })
@@ -144,7 +145,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
             expect(await sseEvents(res)).toEqual([
                 tick(0),
                 tick(1e-9),
-                {jsonrpc: "2.0", id: 1, result: expect.objectContaining({structuredContent: "stopped"})},
+                {jsonrpc: "2.0", id: 1, result: expect.objectContaining({content: [{type: "text", text: `"stopped"`}]})},
             ])
             expect(cleared).toHaveBeenCalledWith(set.mock.results[0]?.value)
         })
@@ -161,7 +162,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
         test("without a progress token a running call gets none", async () => {
             const res = await waited({})
             expect(res.headers.get("content-type")).toBe("application/json")
-            expect((await json(res)).result.structuredContent).toBe("stopped")
+            expect((await json(res)).result.content).toEqual([{type: "text", text: `"stopped"`}])
         })
     })
 
@@ -238,7 +239,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
 
         test("Mcp-Name in the Base64 sentinel form is decoded", async () => {
             const encoded = `=?base64?${Buffer.from("clock_now").toString("base64")}?=`
-            expect((await json(await post("tools/call", {params: {name: "clock_now"}, headers: {"mcp-name": encoded}}))).result.structuredContent).toBe("12:00")
+            expect((await json(await post("tools/call", {params: {name: "clock_now"}, headers: {"mcp-name": encoded}}))).result.content).toEqual([{type: "text", text: `"12:00"`}])
         })
 
         test("an unknown method is 404 -32601; a notification is 202; GET is 405", async () => {

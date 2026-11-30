@@ -55,7 +55,8 @@ export const SitesMcp = new GGMcpSchema({
 
 The constructor throws when a tool name isn't 1-64 characters of `[A-Za-z0-9_.-]`, when a tool has no description (in
 the contract or its options), or when a method's input isn't an object. `inputSchema` and `outputSchema` are JSON
-Schema from the contract's input and success, `.docs()` included; a method with no input lists `{type: "object"}`.
+Schema from the contract's input and success, `.docs()` included; a method with no input lists `{type: "object"}`, and
+only an object success lists an `outputSchema` (earlier client revisions refuse a whole list with any other).
 
 ## Mount it (node)
 
@@ -102,8 +103,8 @@ An unknown method is 404 with `-32601`. A body over 1 MB is 413.
    `cacheScope: "public"`: every caller gets the same list. `listChanged` is `false`.
 4. **`tools/call`** runs `contractMethodCall`: the wires' scopes, the contract's input schema, the authority, the
    implementation.
-    - Success: `structuredContent` is the success value, and the text content its JSON. A method with no success
-      answers the text `OK`.
+    - Success: the text content is the success value's JSON, and an object is also its `structuredContent`. A method
+      with no success answers the text `OK`.
     - A contract error, a validation failure or the authority's refusal: an `isError` result whose text is
       `{"error": "<type>", "message": "<displayMessage or type>", "data"?: …}`, never its debug context. A success
       the contract doesn't allow is a logged `SERVER_ERROR`.
