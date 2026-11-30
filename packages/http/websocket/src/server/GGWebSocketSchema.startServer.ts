@@ -102,7 +102,7 @@ export function startWebSocketServer(
         const impl: Record<string, any> = {};
         for (const methodName of Object.keys(serverToClientContract.methods)) {
             const method = serverToClientContract.methods[methodName];
-            const expectsResponse = 'success' in method;
+            const expectsResponse = method.success !== undefined;
             impl[methodName] = (data: any) => {
                 return socket.send(`${schemaName}.${methodName}`, data, expectsResponse);
             };

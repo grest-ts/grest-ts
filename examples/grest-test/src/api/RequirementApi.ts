@@ -78,6 +78,7 @@ export const RequirementDocsLiveApiContract = new GGDuplexContract("RequirementD
         },
         ping: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
         gone: {success: IsString, errors: [NOT_FOUND, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+        oops: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
     },
     serverToClient: {},
 })

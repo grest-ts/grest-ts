@@ -278,7 +278,8 @@ function buildWsMethod(
         summary: camelToTitle(methodName),
         wsDirection: direction,
         wsPattern: pattern,
-        errors: collectErrors(contract.errors, contractName, methodName, ctx),
+        // No reply ever reaches the peer of a message without `success`, errors included.
+        errors: hasReply ? collectErrors(contract.errors, contractName, methodName, ctx) : [],
         ...(includePermission ? {permission: buildPermissionDoc(contract.permission!)} : {}),
     };
 

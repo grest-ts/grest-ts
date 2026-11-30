@@ -52,7 +52,7 @@ export type GGContractClientMethod<Method> = Method extends { input: { infer: in
         ? () => GGPromise<O, GGContractMethodErrors<Method> | typeof SERVER_ERROR.infer>
         : Method extends { input: { infer: infer I } }
             ? (data: I) => GGPromise<void, GGContractMethodErrors<Method> | typeof SERVER_ERROR.infer>
-            : () => GGPromise<void, typeof SERVER_ERROR.infer>
+            : () => GGPromise<void, GGContractMethodErrors<Method> | typeof SERVER_ERROR.infer>
 
 export type GGContractMethodErrors<Method> = (Method extends { errors: infer E }
     ? E extends { infer: infer F }[]

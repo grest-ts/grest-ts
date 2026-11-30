@@ -140,6 +140,17 @@ describe("requirements — WebSocket end-to-end", () => {
             await expect(live.gone()).rejects.toMatchObject({type: "NOT_FOUND"})
         })
     })
+
+    test("an error the method doesn't list answers as SERVER_ERROR, as on HTTP and MCP", async () => {
+        // Raw frames: the typed client would turn the unlisted error into SERVER_ERROR itself.
+        const url = GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl("RequirementDocsLiveApi") + "/ws/requirement-docs"
+        const raw = await openRawSocket(url, "RequirementDocsLiveApi", {authorization: "Bearer bob"})
+        try {
+            expect(await raw.call("oops", undefined)).toMatchObject({success: false, type: "SERVER_ERROR"})
+        } finally {
+            raw.close()
+        }
+    })
 })
 
 describe("requirements — startup enforcement", () => {

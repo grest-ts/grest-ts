@@ -47,6 +47,7 @@ export class RequirementDocsLiveService {
             ping: async () => "pong",
             // The types say throw; an untyped handler returning the error must still answer with it.
             gone: async () => new NOT_FOUND() as never,
+            oops: async () => new NOT_FOUND() as never,
         })
     }
 }

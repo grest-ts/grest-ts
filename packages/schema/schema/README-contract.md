@@ -81,7 +81,7 @@ const UserContract = new GGContractClass("User", {
     create: {
         input: CreateUserSchema,
         success: UserSchema,
-        errors: [EXISTS]
+        errors: [EXISTS, SERVER_ERROR]
     },
     delete: {
         input: IsObject({userId: IsInt}),
@@ -280,7 +280,7 @@ if (result.success) {
 const GetUser = new GGContractFunction({
     input: UserIdSchema,
     success: UserSchema,
-    errors: [NOT_FOUND, NOT_AUTHORIZED, FORBIDDEN] // VALIDATION_ERROR is added automatically: the method has input.
+    errors: [NOT_FOUND, NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR] // VALIDATION_ERROR is added automatically: the method has input.
 });
 
 // Avoid - missing error types

@@ -92,8 +92,10 @@ function checkRequirement(r: GGRequirement, input: GGSchemaDescription | undefin
 
 /** Checks a method's requirements against its input and returns the errors they add. Expects an already validated permission. */
 export function requirementErrors(method: GGContractMethod, at: string): ANY_ERROR_CLS[] {
+    const requirements = GGPermissionChecker.requirementsOf(method.permission)
+    if (!requirements.length) return []
     const input = method.input?.toSchemaDescription()
-    return GGPermissionChecker.requirementsOf(method.permission).flatMap(r => {
+    return requirements.flatMap(r => {
         checkRequirement(r, input, at)
         return [...r.errors]
     })
