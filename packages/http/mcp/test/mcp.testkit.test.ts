@@ -21,6 +21,16 @@ describe("@grest-ts/mcp testkit", () => {
         await callOn(NotesMcp, alice).remove({id: "none"}).toBeUndefined()
     })
 
+    test("a test context reaches a schema's tools as HTTP APIs: .apis() and ctx.callOn()", async () => {
+        const bob = new GGTestContext("Bob").apis({notes: NotesMcp, notesHttp: NotesApi})
+        bob.set(USER_WIRE, "alice")
+        await bob.notes.get({id: "n1"}).toEqual({id: "n1", text: "hello"})
+        await bob.notesHttp.get({id: "n1"}).toEqual({id: "n1", text: "hello"})
+        await alice.callOn(NotesMcp).get({id: "nope"}).toBeError(NOT_FOUND)
+        // @ts-expect-error - reset is false in NotesMcp: no tool
+        void (() => bob.notes.reset())
+    })
+
     test("contract errors, the authority's and validation, as their classes", async () => {
         await callOn(NotesMcp, alice).get({id: "nope"}).toBeError(NOT_FOUND).withContext({displayMessage: "No note nope"})
         await callOn(NotesMcp, alice).create({text: "far too long to be a note"}).toBeError(TOO_LONG).toEqual({max: 20})

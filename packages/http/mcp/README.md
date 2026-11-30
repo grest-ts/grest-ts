@@ -205,6 +205,8 @@ test("sites over MCP", async () => {
 })
 ```
 
+- As with HTTP APIs, `ctx.callOn(SitesMcp)` and `new GGTestContext("Alice").apis({sites: SitesMcp})` (then
+  `alice.sites.list()`) are the same calls; one context may hold HTTP and MCP schemas side by side.
 - `callOn(schema, ctx?)` offers the schema's tools only (`GGMcpToolMethods`): a method set to `false` is a tsc error.
   Each call is a `GGHttpCall`: `.toEqual`, `.toMatchObject`, `.toBeError(TYPE).withContext(…)`, `.with(mockOf(…))`. An
   `isError` result becomes its contract error class again, data and display message included.
