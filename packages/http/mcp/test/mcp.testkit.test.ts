@@ -1,7 +1,8 @@
 import {callOn, GGTest, GGTestContext, mockOf} from "@grest-ts/testkit"
 import {FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND, VALIDATION_ERROR} from "@grest-ts/schema"
-import {callTool, listTools, MCP_CANCELLED, MCP_UNKNOWN_TOOL} from "../testkit/index-testkit"
-import {ClockApi, ClockMcp, MCP_ENDPOINT, McpTestRuntime, NotesApi, NotesMcp, NotesService, TOO_LONG, USER_WIRE, WAITING} from "./McpTestRuntime"
+import {callTool, discover, listTools, MCP_CANCELLED, MCP_UNKNOWN_TOOL} from "../testkit/index-testkit"
+import {MCP_PROTOCOL_VERSION} from "../src/index-node"
+import {ClockApi, ClockMcp, ClockSubPathsMcp, MCP_ENDPOINT, McpTestRuntime, NotesApi, NotesMcp, NotesService, TOO_LONG, USER_WIRE, WAITING} from "./McpTestRuntime"
 
 describe("@grest-ts/mcp testkit", () => {
     GGTest.startInline(McpTestRuntime)
@@ -52,6 +53,19 @@ describe("@grest-ts/mcp testkit", () => {
         await callTool(MCP_ENDPOINT, "notes_list", {}, new GGTestContext("Nobody")).toBeError(NOT_AUTHORIZED)
     })
 
+    test("discover: the endpoint's version and instructions, as its caller", async () => {
+        await discover(MCP_ENDPOINT, alice).toMatchObject({supportedVersions: [MCP_PROTOCOL_VERSION], instructions: "Notes and a clock."})
+        await discover(MCP_ENDPOINT, new GGTestContext("Nobody")).toBeError(NOT_AUTHORIZED)
+    })
+
+    test(".at() sends to a sub path of an endpoint with subPaths, and only there", async () => {
+        await callOn(ClockSubPathsMcp, alice).now().at("work").toEqual("12:00")
+        await discover(ClockSubPathsMcp.endpoint, alice).at("work/deep").toMatchObject({supportedVersions: [MCP_PROTOCOL_VERSION]})
+        await listTools(ClockSubPathsMcp, alice).at("work").toHaveLength(1)
+        expect(() => callOn(NotesMcp, alice).list().at("work")).toThrow("MCP endpoint 'mcp' has no subPaths")
+        expect(() => callOn(ClockSubPathsMcp, alice).now().at("/work")).toThrow("no leading or trailing /")
+    })
+
     test("onProgress sees each progress notification", async () => {
         const seen: [number, number | undefined][] = []
         await callOn(ClockMcp, alice).count({to: 3}).onProgress((progress, total) => seen.push([progress, total])).toEqual(3)
@@ -82,5 +96,12 @@ describe.each([
     test("a note, and a missing one", async () => {
         await callOn(notes, alice).get({id: "n1"}).toEqual({id: "n1", text: "hello"})
         await callOn(notes, alice).get({id: "nope"}).toBeError(NOT_FOUND)
+    })
+
+    test(".result() resolves to the success or the error, without throwing", async () => {
+        expect(await callOn(notes, alice).get({id: "n1"}).result()).toMatchObject({success: true, data: {id: "n1", text: "hello"}})
+        const missing = await callOn(notes, alice).get({id: "nope"}).result()
+        expect(missing).toBeInstanceOf(NOT_FOUND)
+        expect(() => callOn(notes, alice).get({id: "nope"}).toBeError(NOT_FOUND).result()).toThrow("drop .toBeError()")
     })
 })

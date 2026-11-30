@@ -2,7 +2,7 @@ import type {GGOutbound} from "@grest-ts/context";
 import {applyOutboundWires, discoveryUrlResolver, nodeDefaultTransport} from "@grest-ts/http";
 import {ERROR, GGContractExecutor, type GGContractMethod, OK, SERVER_ERROR} from "@grest-ts/schema";
 import type {GGMcpEndpoint} from "../src/schema/GGMcpEndpoint";
-import {errorJsonOf, type GGMcpListedTool, type GGMcpShownError, MCP_PROTOCOL_VERSION, mcpDiscoveryApi, UNKNOWN_TOOL_KEY} from "../src/server/GGMcpServer";
+import {errorJsonOf, type GGMcpDiscovery, type GGMcpListedTool, type GGMcpShownError, MCP_PROTOCOL_VERSION, mcpDiscoveryApi, UNKNOWN_TOOL_KEY} from "../src/server/GGMcpServer";
 
 /** The endpoint has no tool of that name. */
 export const MCP_UNKNOWN_TOOL = ERROR.define("MCP_UNKNOWN_TOOL", 404);
@@ -14,6 +14,8 @@ export interface GGMcpRequestOptions {
     onProgress?: (progress: number, total?: number) => void
     /** Closes the stream: the server aborts the call's GGCall.signal. */
     signal?: AbortSignal
+    /** Under the endpoint's path: `work` posts to `/mcp/work`. */
+    subPath?: string
 }
 
 type JsonObject = Record<string, unknown>
@@ -58,12 +60,17 @@ export async function callMcpTool(
     }
 }
 
+/** The endpoint's `server/discover`. */
+export function discoverMcp(endpoint: GGMcpEndpoint, options: GGMcpRequestOptions): Promise<GGMcpDiscovery> {
+    return mcpRequest<GGMcpDiscovery>(endpoint, "server/discover", {}, options);
+}
+
 /** Every page of the endpoint's `tools/list`. */
-export async function listMcpTools(endpoint: GGMcpEndpoint): Promise<GGMcpListedTool[]> {
+export async function listMcpTools(endpoint: GGMcpEndpoint, options: GGMcpRequestOptions): Promise<GGMcpListedTool[]> {
     const tools: GGMcpListedTool[] = [];
     let cursor: string | undefined;
     do {
-        const page = await mcpRequest<{tools: GGMcpListedTool[], nextCursor?: string}>(endpoint, "tools/list", {cursor}, {});
+        const page = await mcpRequest<{tools: GGMcpListedTool[], nextCursor?: string}>(endpoint, "tools/list", {cursor}, options);
         tools.push(...page.tools);
         cursor = page.nextCursor;
     } while (cursor !== undefined);
@@ -92,7 +99,7 @@ async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: Js
     let status: number;
     let message: JsonObject;
     try {
-        const path = "/" + endpoint.path;
+        const path = "/" + endpoint.path + (options.subPath === undefined ? "" : "/" + options.subPath);
         const res = await nodeDefaultTransport(baseUrl + path, {
             method: "POST",
             headers: outbound.headers,

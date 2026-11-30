@@ -321,6 +321,22 @@ describe("MCP 2026-07-28 over HTTP", () => {
             expect(notification.status).toBe(202)
             expect((await fetch(url(), {headers: {authorization: "Bearer alice"}})).status).toBe(405)
         })
+
+        test("a batch is no request: -32600", async () => {
+            const batch = [{jsonrpc: "2.0", id: 1, method: "tools/list", params: {}}, {jsonrpc: "2.0", id: 2, method: "tools/list", params: {}}]
+            const res = await fetch(url(), {
+                method: "POST",
+                headers: {
+                    "content-type": "application/json",
+                    authorization: "Bearer alice",
+                    "mcp-protocol-version": VERSION,
+                    "mcp-method": "tools/list",
+                },
+                body: JSON.stringify(batch),
+            })
+            expect(res.status).toBe(400)
+            expect(await json(res)).toEqual({jsonrpc: "2.0", id: null, error: {code: -32600, message: "Not a JSON-RPC 2.0 request"}})
+        })
     })
 })
 

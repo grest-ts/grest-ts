@@ -189,7 +189,7 @@ would: a real JSON-RPC request through the test router, carrying the caller's wi
 
 ```typescript
 import {callOn, GGTest, GGTestContext, mockOf} from "@grest-ts/testkit"
-import {callTool, listTools, MCP_CANCELLED, MCP_UNKNOWN_TOOL} from "@grest-ts/mcp/testkit"
+import {callTool, discover, listTools, MCP_CANCELLED, MCP_UNKNOWN_TOOL} from "@grest-ts/mcp/testkit"
 
 GGTest.startInline(AppRuntime)
 const alice = new GGTestContext("Alice").beforeAll(() => {
@@ -214,7 +214,9 @@ test("sites over MCP", async () => {
 - `.cancelWhen(promise)` closes the call's stream once the promise settles: the tool's `GGCall.signal` aborts, and the
   call ends with `MCP_CANCELLED` (unless it answered first).
 - `listTools(endpoint | schema)` is `tools/list`, every page. `callTool(endpoint, name, args?)` calls a tool by name,
-  untyped; a name the endpoint doesn't have is `MCP_UNKNOWN_TOOL`.
+  untyped; a name the endpoint doesn't have is `MCP_UNKNOWN_TOOL`. `discover(endpoint)` is `server/discover`.
+- `.at("work")` sends any of these to `/<path>/work` of an endpoint with `subPaths`.
+- `.result()` resolves to the `OK` or the error, without throwing, as on any schema call.
 
 ### One case over HTTP and MCP
 

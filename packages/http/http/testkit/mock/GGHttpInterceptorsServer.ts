@@ -17,7 +17,7 @@ import {decodeDestination, DESTINATION_HEADER} from "./GGHttpTestTransport";
 import {invalidateTlsAgent, nodeDefaultTransport} from "../../src/client/nodeConnectionTransport.node.js";
 import type {GGHttpTransport} from "../../src/client/GGHttpSchema.createClient";
 
-interface GGHttpDefaultAnswer {
+export interface GGHttpDefaultAnswer {
     apiName: string
     route: GGHttpRoute
     answer: (input: any) => Promise<unknown>
@@ -58,6 +58,8 @@ export class GGHttpInterceptorsServer implements GGTestComponent {
     private readonly discoveryServer: GGLocalDiscoveryServer;
     private readonly interceptors = new GGInterceptorTable<GGHttpInterceptor>();
     private readonly defaults: Map<string, GGHttpDefaultAnswer> = new Map();
+    // A describe block's own defaults (`.byDefault()`), innermost last: they answer even while a runtime serves the API.
+    private readonly standing: Map<string, GGHttpDefaultAnswer[]> = new Map();
     // Path templates (`delete/:id`) that have an interceptor or a default; the store is their key.
     private readonly templates = findMyWay<findMyWay.HTTPVersion.V1>();
     private readonly templateKeys = new Set<string>();
@@ -71,7 +73,7 @@ export class GGHttpInterceptorsServer implements GGTestComponent {
         this.server = runner.ipcServer;
         this.discoveryServer = runner.discoveryServer;
         this.discoveryServer.isServed = (api) => this.interceptors.some(i => i.apiName === api && !i.passThrough)
-            || [...this.defaults.values()].some(d => d.apiName === api);
+            || [...this.defaults.values(), ...[...this.standing.values()].flat()].some(d => d.apiName === api);
         this.server.setHttpResolver((req) => this.resolve(req));
         this.server.onFrameworkMessage(GGHttpTestIPC.addresses, async (addresses, msg) => {
             this.addresses.set(msg.runtimeId!, addresses);
@@ -85,6 +87,7 @@ export class GGHttpInterceptorsServer implements GGTestComponent {
     public async teardown(): Promise<void> {
         this.interceptors.clear();
         this.defaults.clear();
+        this.standing.clear();
         this.addresses.clear();
     }
 
@@ -103,6 +106,22 @@ export class GGHttpInterceptorsServer implements GGTestComponent {
         }
     }
 
+    /** Answers `key`'s calls, as an untargeted mock would, whenever no interceptor of the test matches them; until removed. */
+    public addStanding(key: string, answer: GGHttpDefaultAnswer, method: HttpMethod, path: string): void {
+        this.standing.set(key, [...this.standing.get(key) ?? [], answer]);
+        this.addTemplate(method, path, key);
+    }
+
+    public removeStanding(key: string, answer: GGHttpDefaultAnswer, method: HttpMethod, path: string): void {
+        const left = (this.standing.get(key) ?? []).filter(a => a !== answer);
+        if (left.length) {
+            this.standing.set(key, left);
+            return;
+        }
+        this.standing.delete(key);
+        this.dropTemplate(key, method, path);
+    }
+
     public addInterceptor(interceptor: GGHttpInterceptor) {
         // A spy on an address says something listens there; any other spy needs a service running in the test.
         if (interceptor.passThrough && !(interceptor.target instanceof GGTestTarget) && !this.discoveryServer.getRoute(interceptor.apiName)) {
@@ -117,10 +136,13 @@ export class GGHttpInterceptorsServer implements GGTestComponent {
     }
 
     public deleteInterceptor(interceptor: GGHttpInterceptor) {
-        const key = interceptor.getKey();
         this.interceptors.delete(interceptor);
-        if (this.interceptors.get(key).length === 0 && !this.defaults.has(key) && this.templateKeys.delete(key)) {
-            this.templates.off(interceptor.method as HTTPMethod, interceptor.pathPrefix + interceptor.pathSuffix);
+        this.dropTemplate(interceptor.getKey(), interceptor.method, interceptor.pathPrefix + interceptor.pathSuffix);
+    }
+
+    private dropTemplate(key: string, method: HttpMethod, path: string): void {
+        if (this.interceptors.get(key).length === 0 && !this.defaults.has(key) && !this.standing.has(key) && this.templateKeys.delete(key)) {
+            this.templates.off(method as HTTPMethod, path);
         }
     }
 
@@ -161,6 +183,10 @@ export class GGHttpInterceptorsServer implements GGTestComponent {
 
         if (interceptor && !interceptor.passThrough) {
             return (req, res) => this.answer(req, res, `MOCKED ${interceptor.getLabel()}`, interceptor.route, input => interceptor.onRequest(input));
+        }
+        const standing = interceptor ? undefined : this.standing.get(key)?.at(-1);
+        if (standing) {
+            return (req, res) => this.answer(req, res, `BY_DEFAULT [${key}]`, standing.route, standing.answer);
         }
         if (interceptor || destination?.addressed) {
             return (req, res) => this.forward(req, res, destination, interceptor);

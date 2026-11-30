@@ -217,7 +217,7 @@ class McpEndpoint {
         return tool ? (tool.tool.def.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES) + ENVELOPE_BYTES : DEFAULT_MAX_BODY_BYTES;
     }
 
-    private discover(): JsonObject {
+    private discover(): GGMcpDiscovery {
         return {
             resultType: "complete",
             supportedVersions: [MCP_PROTOCOL_VERSION],
@@ -300,6 +300,17 @@ class McpEndpoint {
         }
         return "OK";
     }
+}
+
+/** The endpoint as `server/discover` describes it. */
+export interface GGMcpDiscovery {
+    resultType: "complete"
+    supportedVersions: string[]
+    instructions?: string
+    capabilities: {tools: {listChanged: boolean}}
+    _meta: {"io.modelcontextprotocol/serverInfo": {name: string, version: string}}
+    ttlMs: number
+    cacheScope: "public"
 }
 
 /** A tool as `tools/list` lists it. */
