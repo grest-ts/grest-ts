@@ -5,7 +5,7 @@ import {GGPromise} from "./GGPromise";
 import {FORBIDDEN, NOT_AUTHORIZED, VALIDATION_ERROR} from "./standardErrors";
 import {GG_NO_PERMISSIONS, GGPermission} from "./permission/GGPermission";
 import {GGPermissionChecker} from "./permission/GGPermissionChecker";
-import {GGCheckRequirements, GGRequirementErrors, withRequirements} from "./permission/requirementMethod";
+import {GGCheckRequirements, GGRequirementErrors, requirementErrors} from "./permission/requirementMethod";
 
 /**
  * Per-method metadata the framework carries but never interprets — e.g. for generating tool
@@ -64,9 +64,9 @@ export type GGContractMethodErrors<Method> = (Method extends { errors: infer E }
 
 /** The method with the errors the framework raises for it added: VALIDATION_ERROR for an input, its requirements' errors. */
 export function withImpliedErrors<M extends GGContractMethod>(method: M, at: string): M {
-    const errors = method.errors ?? [];
-    const validated = method.input && !errors.includes(VALIDATION_ERROR) ? {...method, errors: [...errors, VALIDATION_ERROR]} : method;
-    return withRequirements(validated, at);
+    const listed = method.errors ?? [];
+    const implied = [...method.input ? [VALIDATION_ERROR] : [], ...requirementErrors(method, at)].filter(e => !listed.includes(e));
+    return implied.length ? {...method, errors: [...listed, ...new Set(implied)]} : method;
 }
 
 export class GGContractClass<ContractMethods extends GGContractApiDefinition> {

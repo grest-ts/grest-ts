@@ -1,6 +1,6 @@
 import {GGAuthority, GGHttpSchema, GGRpc} from "@grest-ts/http"
 import {GGWebSocketSchema} from "@grest-ts/websocket"
-import {FORBIDDEN, GG_NO_PERMISSIONS, GGContractClass, GGDuplexContract, type GGRequirement, type GGRequirementResource, IsArray, IsLiteral, IsObject, IsString, NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR, VALIDATION_ERROR} from "@grest-ts/schema"
+import {FORBIDDEN, GG_NO_PERMISSIONS, GGContractClass, GGDuplexContract, type GGRequirement, type GGRequirementResource, IsArray, IsLiteral, IsObject, IsString, NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR} from "@grest-ts/schema"
 import {USER_TOKEN_WIRE, WirePermission} from "./WireAuthApi"
 
 // What a model library's builders would produce: data only, so the contract stays browser-safe.
@@ -43,7 +43,7 @@ export const RequirementDocsApiContract = new GGContractClass("RequirementDocsAp
     },
     list: {
         success: IsArray(IsString),
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
         permission: list("docs:Read"),
     },
 })

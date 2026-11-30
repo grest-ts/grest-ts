@@ -260,7 +260,7 @@ function buildWsMethod(
     contractName: string,
     ctx: BuildContext,
 ): MethodDoc {
-    const hasReply = contract.success != null || (contract.errors && contract.errors.length > 0);
+    const hasReply = contract.success != null;
     let pattern: MethodDoc["wsPattern"];
     if (direction === "client-to-server") {
         pattern = hasReply ? "request-response" : "fire-and-forget";

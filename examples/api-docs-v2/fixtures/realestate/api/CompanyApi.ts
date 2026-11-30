@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http";
-import {IsArray, IsObject, IsString, IsNumber, IsEnum, IsBit, IsLiteral, IsTuple, IsPartialRecord, IsRecord, GGContractClass, FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR, VALIDATION_ERROR } from "@grest-ts/schema";
+import {IsArray, IsObject, IsString, IsNumber, IsEnum, IsBit, IsLiteral, IsTuple, IsPartialRecord, IsRecord, GGContractClass, FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR } from "@grest-ts/schema";
 import {GG_COMPANY_AUTH_TOKEN} from "../middleware/CompanyAuthHeader";
 import {IsBankIntegrationId, IsCountry2, IsEmail, IsRegCode, IsVatNo, regCodeError, vatCodeError} from "../Brands";
 import {BankIntegrationType} from "./BankIntegrationApi";
@@ -219,7 +219,7 @@ export const CompanyApiContract = new GGContractClass("CompanyApi", {
     },
     getForSelect: {
         success: IsCompanyGetForSelectResponse,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
     },
     get: {
         input: IsCompanyGetRequest,

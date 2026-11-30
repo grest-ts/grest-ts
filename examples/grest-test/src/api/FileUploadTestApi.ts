@@ -96,34 +96,34 @@ export const FileUploadTestApiContract = new GGContractClass("FileUploadTestApi"
     uploadFile: {
         input: IsUploadFileRequest,
         success: IsUploadFileResponse,
-        errors: [],
+        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     // Multiple files with JSON metadata
     uploadMultiple: {
         input: IsUploadMultipleRequest,
         success: IsUploadMultipleResponse,
-        errors: [],
+        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     // Image-only upload with size constraint
     uploadImage: {
         input: IsUploadImageRequest,
         success: IsUploadImageResponse,
-        errors: [],
+        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     uploadViaUnion: {
         input: IsUploadViaUnionRequest,
         success: IsUploadViaUnionResponse,
-        errors: [],
+        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     // Download file (POST with JSON body, returns raw file)
     downloadFile: {
         input: IsDownloadFileRequest,
         success: IsFile,
-        errors: [],
+        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     // Download file by ID (GET with query params, returns raw file)

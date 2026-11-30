@@ -1,5 +1,5 @@
 import type {GGSchemaDescription} from "../../GGSchemaDescription";
-import type {ANY_ERROR} from "../ERROR";
+import type {ANY_ERROR, ANY_ERROR_CLS} from "../ERROR";
 import type {GGContractMethod} from "../GGContractClass";
 import type {GGRequirement, GGRequirementResource} from "./GGRequirement";
 import {GGPermissionChecker} from "./GGPermissionChecker";
@@ -90,20 +90,13 @@ function checkRequirement(r: GGRequirement, input: GGSchemaDescription | undefin
     checkField(r.createOn, false, input, at)
 }
 
-/**
- * Checks a method's requirements against its input and adds their errors to its own. Other methods pass unchanged.
- * Expects an already validated permission.
- */
-export function withRequirements<M extends GGContractMethod>(method: M, at: string): M {
-    const requirements = GGPermissionChecker.requirementsOf(method.permission)
-    if (!requirements.length) return method
+/** Checks a method's requirements against its input and returns the errors they add. Expects an already validated permission. */
+export function requirementErrors(method: GGContractMethod, at: string): ANY_ERROR_CLS[] {
     const input = method.input?.toSchemaDescription()
-    const errors = [...method.errors ?? []]
-    for (const r of requirements) {
+    return GGPermissionChecker.requirementsOf(method.permission).flatMap(r => {
         checkRequirement(r, input, at)
-        for (const e of r.errors) if (!errors.includes(e)) errors.push(e)
-    }
-    return {...method, errors}
+        return [...r.errors]
+    })
 }
 
 /** Requirements are decided per call, so a socket's connect and server-pushed messages can't carry them. */
