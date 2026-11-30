@@ -107,5 +107,15 @@ describe("permission gate runs before body validation", () => {
                 conn.close()
             }
         })
+
+        // Like HTTP and MCP: a refusal the method doesn't list (publicMessage lists only SERVER_ERROR) answers as SERVER_ERROR.
+        test("invalid body on a method that doesn't list VALIDATION_ERROR → SERVER_ERROR", async () => {
+            const conn = await openRaw(AppPermission.Read)
+            try {
+                expect(await conn.call("publicMessage", {x: 1})).toMatchObject({success: false, type: "SERVER_ERROR"})
+            } finally {
+                conn.close()
+            }
+        })
     })
 })

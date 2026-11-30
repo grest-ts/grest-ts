@@ -6,8 +6,9 @@ import type {GGSocket} from "../socket/GGSocket"
 import {GGWebSocketSchema} from "../schema/GGWebSocketSchema";
 import {GGSocketServer} from "./GGSocketServer";
 import {WebSocketIncoming, WebSocketOutgoing} from "../socket/WebSocketTypes";
-import {GGConnectQuery, GGContractClient, GGContractImplementation, GGDuplexContractDefinition, GGPromise} from "@grest-ts/schema";
+import {GGConnectQuery, GGContractClient, GGContractExecutor, GGContractImplementation, GGDuplexContractDefinition, GGPromise} from "@grest-ts/schema";
 import {contractMethodCall} from "@grest-ts/http";
+import {GGLog} from "@grest-ts/logger";
 import {SocketServerConfig, prepareSocketServer} from "./prepareSocketServer";
 
 export type GGWebSocketHandler<TDef extends GGDuplexContractDefinition> = (
@@ -42,6 +43,7 @@ export function startWebSocketServer(
     config: SocketServerConfig
 ): GGSocketServer<any> {
     const contract = schema.contract
+    const logAs = {name: schema.name}
     const {schemaName, normalizedPath, middlewares, permissionsChecker, connectPermission, queryValidator} = prepareSocketServer(schema, config)
     for (const reserved of ["close", "onClose"]) {
         if (reserved in contract.serverToClient.methods) {
@@ -66,6 +68,7 @@ export function startWebSocketServer(
                 // Built before any is registered: a missing handler throws without leaving the socket half-served.
                 const calls = Object.keys(clientToServerContract.methods).map(methodName => ({
                     methodName,
+                    method: clientToServerContract.methods[methodName],
                     call: contractMethodCall({
                         api: schemaName,
                         method: methodName,
@@ -74,13 +77,16 @@ export function startWebSocketServer(
                         implementation: handlers,
                         use: schema.middlewares,
                         grantedScopes: scopesOnConnection,
-                        checkResult: true,
                     }),
                 }))
-                for (const {methodName, call} of calls) {
+                for (const {methodName, method, call} of calls) {
                     socket.registerHandler({
                         path: `${schemaName}.${methodName}`,
-                        handler: (data: any) => new GGPromise(call(data)),
+                        handler: (data: any) => new GGPromise(call(data).then(result => {
+                            const answer = GGContractExecutor.toContractResult(method, result)
+                            if (!answer.success && answer.type !== result.type) GGLog.error(logAs, answer)
+                            return answer
+                        })),
                     });
                 }
             }

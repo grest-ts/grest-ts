@@ -11,8 +11,8 @@ const IsLocaleString = IsString
     .docs({title: "Locale code", description: "BCP 47 language or language-region format", example: "en-US"});
 
 const IsValidationIssue = IsObject({
-    path: IsString.nonEmpty
-        .docs({description: "Dot-separated field path within the request body", example: "user.address.zip"}),
+    path: IsString
+        .docs({description: "Dot-separated field path within the request body; empty when the input itself is invalid", example: "user.address.zip"}),
     code: IsString.nonEmpty
         .docs({description: "Dot-separated issue key identifying the rule that failed", example: "invalid.string.minLength"}),
     message: IsString.nonEmpty
