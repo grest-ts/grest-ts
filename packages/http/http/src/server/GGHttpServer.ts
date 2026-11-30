@@ -354,6 +354,7 @@ export class GGHttpServer {
      * does for its own — a path-routing proxy only forwards prefixes it was told about.
      */
     public announce(pathPrefix: string, owner: string): void {
+        if (/[*:]/.test(pathPrefix)) throw new Error(`GGHttpServer: announce ${pathPrefix} for ${owner}: a path prefix is static, not a route pattern`);
         this.onStart(() => {
             // Discovery keys routes by api name: one per prefix, or announcements replace each other.
             GG_DISCOVERY.tryGet()?.registerRoutes([{runtime: this.scope.serviceName, api: `${owner}:${pathPrefix}`, pathPrefix, protocol: this.protocol, host: this.host, port: this.port!}]);
