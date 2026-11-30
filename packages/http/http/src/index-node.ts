@@ -61,6 +61,5 @@ export * from "./server/GGHttpSchema.startServer";
 
 // Extensions
 import "./client/GGHttpSchema.createClient";
-import "./client/GGHttpSchema.createClient.node.js";
 import "./schema/GGWireContextKey.node.js";
 import "./schema/GGAuthority.node.js";

@@ -27,6 +27,9 @@ export interface GGMcpRequestOptions {
 
 type JsonObject = Record<string, unknown>
 
+/** As GGHttpSchema's createClient: a call that hangs fails, rather than the test timing out. */
+const TIMEOUT_MS = 15_000;
+
 interface RpcError {
     code: number
     message: string
@@ -54,8 +57,11 @@ export async function callMcpTool(
             const json = errorJsonOf(JSON.parse(text) as GGMcpShownError);
             return def ? GGContractExecutor.createErrorObj(json, def.errors) : ERROR.fromJson(json);
         }
-        const data = def && !def.success ? undefined : result.structuredContent ?? JSON.parse(text);
-        return {success: true, type: "OK", data};
+        // `OK` (unquoted, so no string success) is a method without one.
+        const data = result.structuredContent ?? (text === "OK" ? undefined : JSON.parse(text));
+        // The server writes an optional success's undefined as null, which HTTP's client reads as undefined.
+        const success = def?.success;
+        return {success: true, type: "OK", data: data === null && success?.def.optional && !success.def.nullable ? undefined : data};
     } catch (error: unknown) {
         return ERROR.fromUnknown(error);
     }
@@ -91,6 +97,8 @@ async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: Js
         "io.modelcontextprotocol/clientCapabilities": {},
         ...options.onProgress ? {progressToken: 1} : {},
     };
+    const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS);
+    let status: number;
     let message: JsonObject;
     try {
         const path = "/" + endpoint.path;
@@ -98,16 +106,23 @@ async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: Js
             method: "POST",
             headers: outbound.headers,
             body: JSON.stringify({jsonrpc: "2.0", id: 1, method, params: {...params, _meta: meta}}),
-            signal: options.signal ?? new AbortController().signal,
+            signal,
             path,
             connectionSettings,
         });
-        message = res.headers.get("content-type") === "text/event-stream" ? await readStream(res, options) : await res.json() as JsonObject;
+        status = res.status;
+        const type = res.headers.get("content-type") ?? "";
+        if (type.startsWith("text/event-stream")) message = await readStream(res, signal, options.onProgress);
+        else if (type.startsWith("application/json")) message = await res.json() as JsonObject;
+        else throw new SERVER_ERROR({debugMessage: `MCP answered ${status}: ${await res.text()}`});
     } catch (error: unknown) {
         throw options.signal?.aborted ? new MCP_CANCELLED() : error;
     }
     if (!("jsonrpc" in message)) {
         // Refused before the JSON-RPC message (origin, a wire, the body's size): `{error, message}`.
+        if (typeof message.error !== "string" || typeof message.message !== "string") {
+            throw new SERVER_ERROR({debugMessage: `MCP answered ${status}: ${JSON.stringify(message)}`});
+        }
         throw ERROR.fromJson(errorJsonOf(message as unknown as GGMcpShownError));
     }
     if (message.error) throw rpcError(message.error as RpcError);
@@ -115,7 +130,7 @@ async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: Js
 }
 
 /** The SSE answer's progress notifications, to `onProgress`, then its response. */
-async function readStream(res: Response, options: GGMcpRequestOptions): Promise<JsonObject> {
+async function readStream(res: Response, signal: AbortSignal, onProgress: GGMcpRequestOptions["onProgress"]): Promise<JsonObject> {
     const body = res.body;
     if (!body) throw new SERVER_ERROR({debugMessage: "An event stream without a body"});
     const reader = body.pipeThrough(new TextDecoderStream()).getReader();
@@ -131,11 +146,12 @@ async function readStream(res: Response, options: GGMcpRequestOptions): Promise<
                 buffered = buffered.slice(end + 2);
                 if ("id" in event) return event;
                 const {progress, total} = event.params as {progress: number, total?: number};
-                options.onProgress?.(progress, total);
+                onProgress?.(progress, total);
             }
         }
     } finally {
-        reader.releaseLock();
+        // Done reading: close the body, unless aborting already did.
+        if (!signal.aborted) await reader.cancel();
     }
 }
 

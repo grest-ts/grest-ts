@@ -78,7 +78,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
 
     test("both modules of /mcp are one list, in mount order; a method set to false is no tool", async () => {
         const {result} = await rpc("tools/list")
-        expect(result.tools.map((t: {name: string}) => t.name)).toEqual(["notes_list", "notes_get", "notes_create", "notes_remove", "clock_now", "clock_broken", "clock_count", "clock_wait", "clock_echo", "clock_length"])
+        expect(result.tools.map((t: {name: string}) => t.name)).toEqual(["notes_list", "notes_get", "notes_create", "notes_remove", "clock_now", "clock_broken", "clock_count", "clock_wait", "clock_echo", "clock_maybe", "clock_length"])
         expect(result).toMatchObject({resultType: "complete", ttlMs: expect.any(Number), cacheScope: "public"})
         expect(result.nextCursor).toBeUndefined()
         expect((await call("notes_reset")).error).toMatchObject({code: -32602, message: "Unknown tool: notes_reset"})

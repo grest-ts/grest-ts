@@ -21,7 +21,8 @@ export class GGMcpCall<InputData, SuccessData, ErrorsUnion extends ERROR<any, an
     }
 
     /** Closes the call's stream once `trigger` settles: the server aborts its GGCall.signal, and the call ends
-     *  with MCP_CANCELLED unless it answered first. */
+     *  with MCP_CANCELLED unless it answered first. `trigger` must still be pending: a settled one cancels before
+     *  the request is sent. */
     public cancelWhen(trigger: PromiseLike<unknown>): this {
         const controller = new AbortController();
         const abort = () => controller.abort();

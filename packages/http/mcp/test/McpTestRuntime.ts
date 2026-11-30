@@ -138,6 +138,12 @@ export const ClockApiContract = new GGContractClass("ClockApi", {
         description: "Its text, or `nothing` without input; takes up to 2 MB.",
         maxBodyBytes: 2 * 1024 * 1024,
     },
+    maybe: {
+        success: IsString.orUndefined,
+        errors: [SERVER_ERROR],
+        permission: GG_NO_PERMISSIONS,
+        description: "Nothing: an optional success left out.",
+    },
     length: {
         input: IsObject({text: IsString}),
         success: IsNumber,
@@ -158,6 +164,7 @@ export const ClockApi = new GGHttpSchema({
         count: GGRpc.GET("count"),
         wait: GGRpc.GET("wait"),
         echo: GGRpc.POST("echo"),
+        maybe: GGRpc.GET("maybe"),
         length: GGRpc.POST("length"),
     },
 })
@@ -168,6 +175,7 @@ const ALL_CLOCK_TOOLS = {
     count: GGMcp.tool(),
     wait: GGMcp.tool(),
     echo: GGMcp.tool(),
+    maybe: GGMcp.tool(),
     length: GGMcp.tool(),
 }
 
@@ -189,6 +197,7 @@ export const ClockSubPathsMcp = new GGMcpSchema({
         count: false,
         wait: false,
         echo: false,
+        maybe: false,
         length: false,
     },
 })
@@ -279,6 +288,7 @@ export class ClockService {
         return "stopped"
     }
     public echo = async (input?: {text: string}): Promise<string> => input?.text ?? "nothing"
+    public maybe = async (): Promise<string | undefined> => undefined
     public length = async ({text}: {text: string}): Promise<number> => text.length
 }
 

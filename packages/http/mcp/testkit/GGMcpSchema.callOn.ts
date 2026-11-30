@@ -1,6 +1,6 @@
 import {GGContext} from "@grest-ts/context";
 import {CALL_ON_FACTORY, type GGCallOnFactory} from "@grest-ts/testkit";
-import {ERROR, type GGContractApiDefinition, type GGContractMethod, type GGContractMethodErrors, type GGSchema, type Raw, type SERVER_ERROR, type VALIDATION_ERROR} from "@grest-ts/schema";
+import {ERROR, type FORBIDDEN, type GGContractApiDefinition, type GGContractMethod, type GGContractMethodErrors, type GGSchema, type NOT_AUTHORIZED, type Raw, type SERVER_ERROR, type VALIDATION_ERROR} from "@grest-ts/schema";
 import {GGMcpEndpoint} from "../src/schema/GGMcpEndpoint";
 import {GGMcpSchema, type GGMcpEntries, type GGMcpToolMethods} from "../src/schema/GGMcpSchema";
 import {GGMcpCall} from "./GGMcpCall";
@@ -33,7 +33,10 @@ GGMcpSchema.prototype[CALL_ON_FACTORY] = function (this: GGMcpSchema, ctx: GGCon
 };
 
 /** `tools/list`, every page: the endpoint's tools, or the schema's. */
-export function listTools(target: GGMcpEndpoint | GGMcpSchema<any, any>, ctx = new GGContext("Test")): GGMcpCall<void, GGMcpListedTool[], typeof SERVER_ERROR.infer> {
+export function listTools(
+    target: GGMcpEndpoint | GGMcpSchema<any, any>,
+    ctx = new GGContext("Test"),
+): GGMcpCall<void, GGMcpListedTool[], typeof SERVER_ERROR.infer | typeof NOT_AUTHORIZED.infer | typeof FORBIDDEN.infer> {
     const endpoint = target instanceof GGMcpEndpoint ? target : target.endpoint;
     const names = target instanceof GGMcpEndpoint ? undefined : new Set(target.tools.map(tool => tool.name));
     return new GGMcpCall(ctx, "tools/list", undefined, async () => {
@@ -47,6 +50,6 @@ export function listTools(target: GGMcpEndpoint | GGMcpSchema<any, any>, ctx = n
 }
 
 /** A tool by its name, untyped: a tool no schema of the test has, or MCP_UNKNOWN_TOOL for one the endpoint lacks. */
-export function callTool(endpoint: GGMcpEndpoint, name: string, args?: Record<string, unknown>, ctx = new GGContext("Test")): GGMcpCall<Record<string, unknown> | undefined, unknown, McpErrors> {
+export function callTool(endpoint: GGMcpEndpoint, name: string, args?: Record<string, unknown>, ctx = new GGContext("Test")): GGMcpCall<Record<string, unknown> | undefined, unknown, ERROR<string, unknown>> {
     return new GGMcpCall(ctx, name, args, (input, options) => callMcpTool(endpoint, name, input, undefined, options));
 }

@@ -1,7 +1,7 @@
 import {callOn, GGTest, GGTestContext, mockOf} from "@grest-ts/testkit"
-import {FORBIDDEN, NOT_FOUND, VALIDATION_ERROR} from "@grest-ts/schema"
+import {FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND, VALIDATION_ERROR} from "@grest-ts/schema"
 import {callTool, listTools, MCP_CANCELLED, MCP_UNKNOWN_TOOL} from "../testkit/index-testkit"
-import {ClockMcp, MCP_ENDPOINT, McpTestRuntime, NotesApi, NotesMcp, NotesService, TOO_LONG, USER_WIRE, WAITING} from "./McpTestRuntime"
+import {ClockApi, ClockMcp, MCP_ENDPOINT, McpTestRuntime, NotesApi, NotesMcp, NotesService, TOO_LONG, USER_WIRE, WAITING} from "./McpTestRuntime"
 
 describe("@grest-ts/mcp testkit", () => {
     GGTest.startInline(McpTestRuntime)
@@ -47,6 +47,8 @@ describe("@grest-ts/mcp testkit", () => {
     test("a tool the endpoint lacks is MCP_UNKNOWN_TOOL; callTool calls one by name", async () => {
         await callTool(MCP_ENDPOINT, "notes_reset", {}, alice).toBeError(MCP_UNKNOWN_TOOL)
         await callTool(MCP_ENDPOINT, "clock_now", undefined, alice).toEqual("12:00")
+        await callTool(MCP_ENDPOINT, "notes_remove", {id: "none"}, alice).toBeUndefined()
+        await callTool(MCP_ENDPOINT, "notes_list", {}, new GGTestContext("Nobody")).toBeError(NOT_AUTHORIZED)
     })
 
     test("onProgress sees each progress notification", async () => {
@@ -62,11 +64,18 @@ describe("@grest-ts/mcp testkit", () => {
     })
 })
 
-describe.each([{transport: "HTTP", notes: NotesApi}, {transport: "MCP", notes: NotesMcp}])("one case over $transport", ({notes}) => {
+describe.each([
+    {transport: "HTTP", notes: NotesApi, clock: ClockApi},
+    {transport: "MCP", notes: NotesMcp, clock: ClockMcp},
+])("one case over $transport", ({notes, clock}) => {
     GGTest.startInline(McpTestRuntime)
 
     const alice = new GGTestContext("Alice").beforeAll(() => {
         alice.set(USER_WIRE, "alice")
+    })
+
+    test("an optional success left out is undefined over both", async () => {
+        await callOn(clock, alice).maybe().toBeUndefined()
     })
 
     test("a note, and a missing one", async () => {
