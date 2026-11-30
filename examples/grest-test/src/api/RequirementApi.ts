@@ -20,25 +20,25 @@ export const RequirementDocsApiContract = new GGContractClass("RequirementDocsAp
     read: {
         input: IsObject({docId: IsString}),
         success: IsString,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
         permission: on("docs:Read", "docs:doc", "docId", {hidden: true}),
     },
     publish: {
         input: IsObject({docId: IsString, text: IsString.nonEmpty}),
         success: IsString,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
         permission: {allOf: [WirePermission.ADMIN, on("docs:Write", "docs:doc", "docId")]},
     },
     save: {
         input: IsObject({docId: IsString.orUndefined, folderId: IsString}),
         success: IsString,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
         permission: on("docs:Write", "docs:doc", "docId", {createOn: {type: "docs:folder", id: {field: "folderId"}}}),
     },
     file: {
         input: IsObject({docId: IsString, place: IsPlace}),
         success: IsString,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
         permission: {allOf: [on("docs:Write", "docs:doc", "docId"), within("docs:Write", "docs:doc", "place", ["docs:desk", "docs:folder"])]},
     },
     list: {
@@ -67,13 +67,13 @@ export const RequirementDocsLiveApiContract = new GGDuplexContract("RequirementD
         read: {
             input: IsObject({docId: IsString}),
             success: IsString,
-            errors: [VALIDATION_ERROR, SERVER_ERROR],
+            errors: [SERVER_ERROR],
             permission: on("docs:Read", "docs:doc", "docId", {hidden: true}),
         },
         publish: {
             input: IsObject({docId: IsString, text: IsString.nonEmpty}),
             success: IsString,
-            errors: [VALIDATION_ERROR, SERVER_ERROR],
+            errors: [SERVER_ERROR],
             permission: {allOf: [WirePermission.ADMIN, on("docs:Write", "docs:doc", "docId")]},
         },
         ping: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},

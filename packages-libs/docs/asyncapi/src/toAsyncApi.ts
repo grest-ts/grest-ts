@@ -18,10 +18,10 @@ export interface ToAsyncApiOptions {
  * Convert a list of GGWebSocketSchema instances to an AsyncAPI 3.0 document.
  *
  * Message patterns:
- *   - clientToServer with success/errors: request/response (action:send + reply)
- *   - clientToServer without success/errors: fire-and-forget (action:send, no reply)
- *   - serverToClient with input: server push (action:receive, no reply)
- *   - serverToClient with success/errors: server-initiated request (action:receive + reply)
+ *   - clientToServer with success: request/response (action:send + reply)
+ *   - clientToServer without success: fire-and-forget (action:send, no reply), as the socket sends it
+ *   - serverToClient without success: server push (action:receive, no reply)
+ *   - serverToClient with success: server-initiated request (action:receive + reply)
  *
  * All patterns are symmetric: reply.messages lists ALL possible response messages
  * (success + each error type), correctly modelling that both parties can receive
@@ -100,8 +100,7 @@ export function toAsyncApi(
         for (const methodName of Object.keys(c2s.methods)) {
             const method = c2s.methods[methodName];
             const msgId = `${channelId}_${methodName}`;
-            const hasReply = ('success' in method && method.success != null)
-                || (method.errors && method.errors.length > 0);
+            const hasReply = method.success != null;
             const requestMsgId = hasReply ? `${msgId}_request` : msgId;
 
             // Request (or fire-and-forget) message
@@ -157,8 +156,7 @@ export function toAsyncApi(
             const msgId = `${channelId}_${methodName}`;
 
             // Server-initiated request (has success — server sends, client responds)
-            const hasReply = ('success' in method && method.success != null)
-                || (method.errors && method.errors.length > 0);
+            const hasReply = method.success != null;
 
             if (hasReply) {
                 // Server sends the trigger message

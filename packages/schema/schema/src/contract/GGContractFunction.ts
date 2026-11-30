@@ -1,10 +1,9 @@
 import {GGPromise} from "./GGPromise";
 import {GGContractExecutor} from "./GGContractExecutor";
-import {GGContractClientMethod, GGContractImplementationMethod, GGContractMethod} from "./GGContractClass";
+import {GGContractClientMethod, GGContractImplementationMethod, GGContractMethod, withImpliedErrors} from "./GGContractClass";
 import {FORBIDDEN, NOT_AUTHORIZED} from "./standardErrors";
 import {GG_NO_PERMISSIONS} from "./permission/GGPermission";
 import {GGPermissionChecker} from "./permission/GGPermissionChecker";
-import {withRequirements} from "./permission/requirementMethod";
 
 export class GGContractFunction<Method extends GGContractMethod> {
 
@@ -12,7 +11,7 @@ export class GGContractFunction<Method extends GGContractMethod> {
 
     constructor(method: Method) {
         if (method.permission !== undefined) GGPermissionChecker.validatePermission(method.permission, "permission");
-        this.method = withRequirements(method, "Contract function");
+        this.method = withImpliedErrors(method, "Contract function");
         if (method.permission !== undefined && method.permission !== GG_NO_PERMISSIONS) {
             const errs = this.method.errors ?? [];
             if (!errs.includes(NOT_AUTHORIZED as any) || !errs.includes(FORBIDDEN as any)) {

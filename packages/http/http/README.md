@@ -18,7 +18,7 @@ A schema is a plain object passed to `new GGHttpSchema({...})`: a `contract`, a
 ```typescript
 // MyApi.ts
 import { GGRpc, GGHttpSchema } from "@grest-ts/http"
-import { GGContractClass, IsArray, IsObject, IsString, IsBoolean, IsUint, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR } from "@grest-ts/schema"
+import { GGContractClass, IsArray, IsObject, IsString, IsBoolean, IsUint, NOT_FOUND, FORBIDDEN, SERVER_ERROR } from "@grest-ts/schema"
 
 // ---------------------------------------------------------
 // Type Schemas
@@ -71,12 +71,12 @@ export const MyApiContract = new GGContractClass("MyApi", {
     create: {
         input: IsCreateItemRequest,
         success: IsItem,
-        errors: [VALIDATION_ERROR, SERVER_ERROR]
+        errors: [SERVER_ERROR]
     },
     update: {
         input: IsUpdateItemRequest,
         success: IsItem,
-        errors: [NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR]
+        errors: [NOT_FOUND, FORBIDDEN, SERVER_ERROR]
     },
     delete: {
         input: IsItemIdParam,
@@ -167,12 +167,12 @@ export const MyApiContract = new GGContractClass("MyApi", {
     create: {
         input: IsCreateRequest,
         success: IsItem,
-        errors: [VALIDATION_ERROR, SERVER_ERROR]
+        errors: [SERVER_ERROR]
     },
     update: {
         input: IsUpdateRequest,
         success: IsItem,
-        errors: [VALIDATION_ERROR, SERVER_ERROR]
+        errors: [SERVER_ERROR]
     }
 })
 ```
@@ -465,7 +465,7 @@ schemas.)
 ```typescript
 export const PublicApiContract = new GGContractClass("PublicApi", {
     status: { success: IsStatusResponse, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS },
-    login:  { input: IsLoginRequest, success: IsLoginResponse, errors: [VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS },
+    login:  { input: IsLoginRequest, success: IsLoginResponse, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS },
 })
 
 export const PublicApi = new GGHttpSchema({
@@ -486,7 +486,7 @@ permission — see "Permissions" → strict mode.)
 ### Declaring Errors in Contract
 
 ```typescript
-import { GGContractClass, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR, BAD_REQUEST, ERROR } from "@grest-ts/schema"
+import { GGContractClass, NOT_FOUND, FORBIDDEN, SERVER_ERROR, BAD_REQUEST, ERROR } from "@grest-ts/schema"
 
 // Custom error type
 const INVALID_CREDENTIALS = ERROR.define("INVALID_CREDENTIALS", 400)
@@ -500,12 +500,12 @@ export const MyApiContract = new GGContractClass("MyApi", {
     update: {
         input: IsUpdateRequest,
         success: IsItem,
-        errors: [NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR]
+        errors: [NOT_FOUND, FORBIDDEN, SERVER_ERROR]
     },
     login: {
         input: IsLoginRequest,
         success: IsLoginResponse,
-        errors: [INVALID_CREDENTIALS, VALIDATION_ERROR, SERVER_ERROR]
+        errors: [INVALID_CREDENTIALS, SERVER_ERROR]
     }
 })
 ```
@@ -855,7 +855,7 @@ follows the same object-config shape as HTTP: a `GGDuplexContract` (with `connec
 
 ```typescript
 import { GGWebSocketSchema } from "@grest-ts/websocket"
-import { GGDuplexContract, IsObject, IsString, IsBoolean, GG_NO_PERMISSIONS, NOT_AUTHORIZED, SERVER_ERROR, VALIDATION_ERROR } from "@grest-ts/schema"
+import { GGDuplexContract, IsObject, IsString, IsBoolean, GG_NO_PERMISSIONS, NOT_AUTHORIZED, SERVER_ERROR } from "@grest-ts/schema"
 
 export const IsItemMarkedEvent = IsObject({ item: IsItem, markedBy: IsString })
 export type ItemMarkedEvent = typeof IsItemMarkedEvent.infer
@@ -871,7 +871,7 @@ export const NotificationApiContract = new GGDuplexContract("NotificationApi", {
         updateItem: {
             input: IsUpdateItemRequest,
             success: IsUpdateItemResponse,
-            errors: [VALIDATION_ERROR, SERVER_ERROR],
+            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS,
         },
         ping: { permission: GG_NO_PERMISSIONS },

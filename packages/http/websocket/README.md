@@ -21,7 +21,7 @@ A `GGDuplexContract` declares a typed two-way channel. Three method maps:
 import {GGWebSocketSchema} from "@grest-ts/websocket"
 import {
     GGDuplexContract, IsObject, IsString, IsBoolean, IsUint,
-    SERVER_ERROR, VALIDATION_ERROR, GG_NO_PERMISSIONS,
+    SERVER_ERROR, GG_NO_PERMISSIONS,
 } from "@grest-ts/schema"
 
 export const IsUserId = IsString.brand("UserId")
@@ -47,7 +47,7 @@ export const ChatContract = new GGDuplexContract("Chat", {
         sendMessage: {
             input: IsSendMessageRequest,
             success: IsSendMessageResponse,
-            errors: [VALIDATION_ERROR, SERVER_ERROR],
+            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS,
         },
         // Fire-and-forget: no response expected.
@@ -82,7 +82,7 @@ const MyContract = new GGDuplexContract("My", {
     connect: {errors: [SERVER_ERROR]},
     clientToServer: {
         // Request-response: input + success + errors
-        update: {input: IsUpdateRequest, success: IsUpdateResponse, errors: [VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+        update: {input: IsUpdateRequest, success: IsUpdateResponse, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
         // Fire-and-forget with data: input only
         notify: {input: IsNotifyRequest, permission: GG_NO_PERMISSIONS},
         // Fire-and-forget without data

@@ -47,7 +47,7 @@ export type GGContractClient<ContractMethods extends GGContractApiDefinition> = 
 }
 
 export type GGContractClientMethod<Method> = Method extends { input: { infer: infer I }, success: { infer: infer O } }
-    ? (data: I) => GGPromise<O, GGContractMethodErrors<Method> | typeof SERVER_ERROR.infer | typeof VALIDATION_ERROR.infer>
+    ? (data: I) => GGPromise<O, GGContractMethodErrors<Method> | typeof SERVER_ERROR.infer>
     : Method extends { success: { infer: infer O } }
         ? () => GGPromise<O, GGContractMethodErrors<Method> | typeof SERVER_ERROR.infer>
         : Method extends { input: { infer: infer I } }
@@ -60,7 +60,14 @@ export type GGContractMethodErrors<Method> = (Method extends { errors: infer E }
             ? F
             : never
         : never
-    : never) | GGRequirementErrors<Method>;
+    : never) | (Method extends {input: {infer: any}} ? typeof VALIDATION_ERROR.infer : never) | GGRequirementErrors<Method>;
+
+/** The method with the errors the framework raises for it added: VALIDATION_ERROR for an input, its requirements' errors. */
+export function withImpliedErrors<M extends GGContractMethod>(method: M, at: string): M {
+    const errors = method.errors ?? [];
+    const validated = method.input && !errors.includes(VALIDATION_ERROR) ? {...method, errors: [...errors, VALIDATION_ERROR]} : method;
+    return withRequirements(validated, at);
+}
 
 export class GGContractClass<ContractMethods extends GGContractApiDefinition> {
 
@@ -74,7 +81,7 @@ export class GGContractClass<ContractMethods extends GGContractApiDefinition> {
         for (const methodName in this.methods) {
             const permission = this.methods[methodName].permission;
             if (permission !== undefined) GGPermissionChecker.validatePermission(permission, `${name}.${methodName}.permission`);
-            const method = withRequirements(this.methods[methodName], `Contract ${name}.${methodName}`);
+            const method = withImpliedErrors(this.methods[methodName], `Contract ${name}.${methodName}`);
             this.methods[methodName] = method;
             if (permission !== undefined && permission !== GG_NO_PERMISSIONS) {
                 const errs = method.errors ?? [];

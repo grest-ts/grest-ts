@@ -81,7 +81,7 @@ const UserContract = new GGContractClass("User", {
     create: {
         input: CreateUserSchema,
         success: UserSchema,
-        errors: [EXISTS, VALIDATION_ERROR]
+        errors: [EXISTS]
     },
     delete: {
         input: IsObject({userId: IsInt}),
@@ -131,7 +131,7 @@ import {
     NOT_AUTHORIZED,   // 401 - Authentication required
     FORBIDDEN,        // 403 - Permission denied
     EXISTS,           // 409 - Resource already exists
-    VALIDATION_ERROR, // 422 - Input validation failed
+    VALIDATION_ERROR, // 422 - Input validation failed (added automatically to methods with input)
     SERVER_ERROR      // 500 - Internal server error
 } from "@grest-ts/schema"
 ```
@@ -280,7 +280,7 @@ if (result.success) {
 const GetUser = new GGContractFunction({
     input: UserIdSchema,
     success: UserSchema,
-    errors: [NOT_FOUND, NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR] // VALIDATION_ERROR must be listed explicitly when input is used.
+    errors: [NOT_FOUND, NOT_AUTHORIZED, FORBIDDEN] // VALIDATION_ERROR is added automatically: the method has input.
 });
 
 // Avoid - missing error types

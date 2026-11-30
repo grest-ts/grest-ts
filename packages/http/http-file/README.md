@@ -18,14 +18,14 @@ For production systems handling large files or high throughput, consider uploadi
 ```typescript
 import { GGHttpSchema } from "@grest-ts/http"
 import { GGFileUpload, GGFileDownload } from "@grest-ts/http-file"
-import { GGContractClass, IsObject, IsString, IsArray, VALIDATION_ERROR, SERVER_ERROR } from "@grest-ts/schema"
+import { GGContractClass, IsObject, IsString, IsArray, SERVER_ERROR } from "@grest-ts/schema"
 import { IsFile } from "@grest-ts/schema-file"
 
 const FileApiContract = new GGContractClass("FileApi", {
     upload: {
         input: IsObject({ file: IsFile, description: IsString.orUndefined }),
         success: IsObject({ fileName: IsString, size: IsNumber }),
-        errors: [VALIDATION_ERROR]
+        errors: []
     },
     uploadBatch: {
         input: IsObject({
@@ -33,7 +33,7 @@ const FileApiContract = new GGContractClass("FileApi", {
             metadata: IsObject({ tags: IsArray(IsString) })
         }),
         success: IsObject({ count: IsNumber }),
-        errors: [VALIDATION_ERROR]
+        errors: []
     },
     download: {
         input: IsObject({ id: IsString }),

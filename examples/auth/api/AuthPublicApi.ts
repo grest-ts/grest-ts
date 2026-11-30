@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
-import {ERROR, EXISTS, GG_NO_PERMISSIONS, GGContractClass, IsEmail, IsObject, IsString, NOT_AUTHORIZED, SERVER_ERROR, VALIDATION_ERROR} from "@grest-ts/schema"
+import {ERROR, EXISTS, GG_NO_PERMISSIONS, GGContractClass, IsEmail, IsObject, IsString, NOT_AUTHORIZED, SERVER_ERROR} from "@grest-ts/schema"
 import {IsGGAuthTokensResult} from "@grest-ts/auth"
 import {IsUser} from "./auth/UserAuth"
 
@@ -36,13 +36,13 @@ export const AuthPublicApiContract = new GGContractClass("AuthPublicApi", {
     register: {
         input: IsRegisterRequest,
         success: IsAuthResponse,
-        errors: [EXISTS, InvalidCredentialsError, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [EXISTS, InvalidCredentialsError, SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
     },
     login: {
         input: IsLoginRequest,
         success: IsAuthResponse,
-        errors: [InvalidCredentialsError, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [InvalidCredentialsError, SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
     },
     refresh: {

@@ -8,7 +8,6 @@ import {
     IsString,
     NOT_AUTHORIZED,
     SERVER_ERROR,
-    VALIDATION_ERROR,
 } from "@grest-ts/schema"
 import {AppPermission, TEST_RESOLVER_THROW_SCOPE, TEST_SCOPES_WIRE} from "./PermissionsApi"
 
@@ -28,7 +27,7 @@ export const WsPermissionsApiContract = new GGDuplexContract("WsPermissionsApi",
         needsRead: {
             input: IsString,
             success: IsString,
-            errors: [NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+            errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
             permission: AppPermission.Read,
         },
         needsAllReadWrite: {

@@ -6,7 +6,7 @@ import {ConfigTestSocketApi} from "../../../../examples/grest-test/src/api/Confi
 
 import {GGWebSocketSchema} from "@grest-ts/websocket";
 import type {GGSchema} from "@grest-ts/schema";
-import {IsString, IsObject, IsNumber, SERVER_ERROR, VALIDATION_ERROR, IsBearerToken, GG_NO_PERMISSIONS, GGDuplexContract } from "@grest-ts/schema";
+import {IsString, IsObject, IsNumber, SERVER_ERROR, IsBearerToken, GG_NO_PERMISSIONS, GGDuplexContract } from "@grest-ts/schema";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 
 // ---------------------------------------------------------------------------
@@ -22,7 +22,7 @@ const ChatContract = new GGDuplexContract("ChatApi", {
                 roomId: IsString.nonEmpty
             }),
             success: IsObject({messageId: IsString.nonEmpty, timestamp: IsNumber}),
-            errors: [VALIDATION_ERROR, SERVER_ERROR],
+            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS
         },
         joinRoom: {

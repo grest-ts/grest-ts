@@ -75,7 +75,7 @@ describe("requirements — HTTP end-to-end", () => {
     })
 
     test("the requirement's errors are on the contract", () => {
-        expect(RequirementDocsApiContract.methods.read.errors.map(e => e.TYPE)).toEqual(["VALIDATION_ERROR", "SERVER_ERROR", "NOT_AUTHORIZED", "FORBIDDEN", "NOT_FOUND"])
+        expect(RequirementDocsApiContract.methods.read.errors.map(e => e.TYPE)).toEqual(["SERVER_ERROR", "VALIDATION_ERROR", "NOT_AUTHORIZED", "FORBIDDEN", "NOT_FOUND"])
     })
 })
 

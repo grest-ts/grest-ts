@@ -217,7 +217,7 @@ const ItemApiContract = new GGContractClass("ItemApi", {
     create: {
         input: IsCreateItemRequest,
         success: IsItem,
-        errors: [VALIDATION_ERROR, SERVER_ERROR]
+        errors: [SERVER_ERROR]
     }
 })
 

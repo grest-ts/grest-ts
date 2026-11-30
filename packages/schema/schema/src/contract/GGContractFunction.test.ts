@@ -1,11 +1,12 @@
 import {describe, it, expect} from 'vitest';
 import {GGContractFunction} from './GGContractFunction';
 import {GGPromise} from './GGPromise';
-import {ERROR} from './ERROR';
+import {ERROR, SERVER_ERROR} from './ERROR';
 import {IsString} from '../schemas/IsString';
 import {IsNumber} from '../schemas/IsNumber';
 import {IsObject} from '../schemas/IsObject';
 import {GG_NO_PERMISSIONS} from "./permission/GGPermission";
+import {VALIDATION_ERROR} from './standardErrors';
 
 const FN_CUSTOM_ERROR = ERROR.define('FN_CUSTOM_ERROR', 400);
 
@@ -15,12 +16,16 @@ describe('GGContractFunction', () => {
 
         it('should store the method', () => {
             const method = {
-                input: IsString,
                 success: IsNumber,
                 permission: GG_NO_PERMISSIONS,
             };
             const fn = new GGContractFunction(method);
             expect(fn.method).toBe(method);
+        });
+
+        it('adds VALIDATION_ERROR to a method with input', () => {
+            const fn = new GGContractFunction({input: IsString, success: IsNumber, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS});
+            expect(fn.method.errors).toEqual([SERVER_ERROR, VALIDATION_ERROR]);
         });
 
         it('should freeze the instance', () => {

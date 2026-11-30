@@ -1,6 +1,6 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http";
 import {GGFileDownload, GGFileUpload} from "@grest-ts/http-file";
-import {FORBIDDEN, GGContractClass, IsArray, IsBoolean, IsEnum, IsLiteral, IsNumber, IsObject, IsString, IsTuple, NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR, VALIDATION_ERROR } from "@grest-ts/schema";
+import {FORBIDDEN, GGContractClass, IsArray, IsBoolean, IsEnum, IsLiteral, IsNumber, IsObject, IsString, IsTuple, NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR} from "@grest-ts/schema";
 import {IsFile} from "@grest-ts/schema-file";
 import {GG_COMPANY_AUTH_TOKEN} from "../middleware/CompanyAuthHeader";
 import {IsApartmentId, IsDate, IsEmailId, IsExpenseFileId, IsExpenseId, IsUserId} from "../Brands";
@@ -144,42 +144,42 @@ export const ExpenseFileApiContract = new GGContractClass("ExpenseFileApi", {
     list: {
         input: IsFileQuery,
         success: IsFileQueryResponse,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
     },
     get: {
         input: IsFileGetRequest,
         success: IsFileQueryResponseRow,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
     },
     sync: {
         input: IsFileSyncRequest,
         success: undefined as undefined,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
     },
     delete: {
         input: IsFileDeleteRequest,
         success: undefined as undefined,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
     },
     upload: {
         input: IsFileUploadRequest,
         success: undefined as undefined,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
     },
     download: {
         input: IsFileGetRequest,
         success: IsFile,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
     },
     parseExpenseFromFile: {
         input: IsParseFileRequest,
         success: IsInvoiceParserResult,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
     },
     reportIssue: {
         input: IsReportExpenseFileIssue,
         success: undefined as undefined,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
     }
 })
 

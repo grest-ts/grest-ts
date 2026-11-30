@@ -3,7 +3,7 @@ import {ERROR, SERVER_ERROR} from "../ERROR";
 import {GGContractClass, type GGContractMethodErrors} from "../GGContractClass";
 import {GGContractFunction} from "../GGContractFunction";
 import {GGDuplexContract} from "../GGDuplexContract";
-import {FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND} from "../standardErrors";
+import {FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND, VALIDATION_ERROR} from "../standardErrors";
 import {IsDiscriminated} from "../../schemas/IsDiscriminated";
 import {IsLiteral} from "../../schemas/IsLiteral";
 import {IsObject} from "../../schemas/IsObject";
@@ -58,7 +58,7 @@ describe("GGRequirement on contracts", () => {
         const Docs = new GGContractClass("Docs", {
             read: {input: IsObject({docId: IsString}), errors: [NOT_FOUND, SERVER_ERROR], permission: on("docs:Read", "docs:doc", "docId")},
         })
-        expect(Docs.methods.read.errors).toEqual([NOT_FOUND, SERVER_ERROR, NOT_AUTHORIZED, FORBIDDEN, APPROVAL_REQUIRED])
+        expect(Docs.methods.read.errors).toEqual([NOT_FOUND, SERVER_ERROR, VALIDATION_ERROR, NOT_AUTHORIZED, FORBIDDEN, APPROVAL_REQUIRED])
 
         // The client's error types include them too.
         const approval: GGContractMethodErrors<typeof Docs.methods.read>["type"] = "APPROVAL_REQUIRED"
@@ -138,7 +138,7 @@ describe("requirements inside a parent", () => {
             create: {input: IsObject({parent: IsPlace, title: IsString}), errors: [SERVER_ERROR], permission: within("docs:Write", "parent")},
             narrower: {input: IsObject({parent: IsObject({type: IsLiteral("org:member"), id: IsString})}), errors: [SERVER_ERROR], permission: within("docs:Write", "parent")},
         })
-        expect(Docs.methods.create.errors).toEqual([SERVER_ERROR, NOT_AUTHORIZED, FORBIDDEN, APPROVAL_REQUIRED])
+        expect(Docs.methods.create.errors).toEqual([SERVER_ERROR, VALIDATION_ERROR, NOT_AUTHORIZED, FORBIDDEN, APPROVAL_REQUIRED])
         expect(() => new GGContractClass("Docs", {
             // @ts-expect-error the input has no parent
             create: {input: IsObject({place: IsPlace}), errors: [SERVER_ERROR], permission: within("docs:Write", "parent")},

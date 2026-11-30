@@ -442,10 +442,10 @@ exports[`toAsyncApi > matches snapshot 1`] = `
             "$ref": "#/channels/ChatApi/messages/ChatApi_sendMessage_response",
           },
           {
-            "$ref": "#/channels/ChatApi/messages/ChatApi_sendMessage_error_VALIDATION_ERROR",
+            "$ref": "#/channels/ChatApi/messages/ChatApi_sendMessage_error_SERVER_ERROR",
           },
           {
-            "$ref": "#/channels/ChatApi/messages/ChatApi_sendMessage_error_SERVER_ERROR",
+            "$ref": "#/channels/ChatApi/messages/ChatApi_sendMessage_error_VALIDATION_ERROR",
           },
         ],
       },

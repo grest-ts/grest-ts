@@ -215,7 +215,7 @@ export const CompanyApiContract = new GGContractClass("CompanyApi", {
     list: {
         input: IsCompanyListQuery,
         success: IsCompanyListResponse,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
     },
     getForSelect: {
         success: IsCompanyGetForSelectResponse,
@@ -224,22 +224,22 @@ export const CompanyApiContract = new GGContractClass("CompanyApi", {
     get: {
         input: IsCompanyGetRequest,
         success: IsCompany,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
     },
     create: {
         input: IsCreateCompanyInput,
         success: IsCreateCompanyResult,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
     },
     update: {
         input: IsCompany,
         success: undefined as undefined,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
     },
     deleteFileEmail: {
         input: IsDeleteFileEmailRequest,
         success: undefined as undefined,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
     }
 })
 

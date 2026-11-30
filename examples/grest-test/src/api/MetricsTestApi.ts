@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
-import {GGContractClass, IsBoolean, IsNumber, IsObject, SERVER_ERROR, VALIDATION_ERROR, GG_NO_PERMISSIONS } from "@grest-ts/schema";
+import {GGContractClass, IsBoolean, IsNumber, IsObject, SERVER_ERROR, GG_NO_PERMISSIONS } from "@grest-ts/schema";
 
 // ---------------------------------------------------------
 // Type Schemas
@@ -46,19 +46,19 @@ export const MetricsTestApiContract = new GGContractClass("MetricsTestApi", {
     incrementCounter: {
         input: IsIncrementRequest,
         success: IsMetricsResponse,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     setGauge: {
         input: IsSetGaugeRequest,
         success: IsMetricsResponse,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     recordDuration: {
         input: IsRecordDurationRequest,
         success: IsMetricsResponse,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     resetMetrics: {

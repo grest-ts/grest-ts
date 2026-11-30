@@ -17,7 +17,6 @@ import {
     NOT_FOUND,
     requirementField,
     SERVER_ERROR,
-    VALIDATION_ERROR,
 } from "@grest-ts/schema"
 import {GGMcp, GGMcpEndpoint, GGMcpSchema} from "../src/index-node"
 
@@ -48,19 +47,19 @@ export const NotesApiContract = new GGContractClass("NotesApi", {
     get: {
         input: IsObject({id: IsString.docs({description: "The note's id"})}),
         success: IsNote,
-        errors: [NOT_FOUND, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_FOUND, SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "One note.",
     },
     create: {
         input: IsObject({text: IsString.nonEmpty}),
         success: IsNote,
-        errors: [TOO_LONG, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [TOO_LONG, SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
     },
     remove: {
         input: IsObject({id: IsString}),
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
         permission: may("notes:Delete"),
         description: "Deletes a note.",
     },
@@ -120,7 +119,7 @@ export const ClockApiContract = new GGContractClass("ClockApi", {
     count: {
         input: IsObject({to: IsNumber}),
         success: IsNumber,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "Counts to `to`, reporting progress.",
     },
@@ -133,7 +132,7 @@ export const ClockApiContract = new GGContractClass("ClockApi", {
     echo: {
         input: IsObject({text: IsString}).orUndefined,
         success: IsString,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "Its text, or `nothing` without input; takes up to 2 MB.",
         maxBodyBytes: 2 * 1024 * 1024,
@@ -147,7 +146,7 @@ export const ClockApiContract = new GGContractClass("ClockApi", {
     length: {
         input: IsObject({text: IsString}),
         success: IsNumber,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "Its text's length; takes up to 256 bytes.",
         maxBodyBytes: 256,

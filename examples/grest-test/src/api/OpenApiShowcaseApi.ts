@@ -18,7 +18,7 @@ import {GGContractClass, GG_NO_PERMISSIONS } from "@grest-ts/schema";
 import {
     IsString, IsNumber, IsBoolean, IsArray, IsObject, IsLiteral,
     IsUnion, IsRecord, IsTuple, IsAny, IsUnknown, IsBit,
-    IsDiscriminated, IsInt, IsUint, ERROR, VALIDATION_ERROR, SERVER_ERROR
+    IsDiscriminated, IsInt, IsUint, ERROR, SERVER_ERROR
 } from "@grest-ts/schema";
 import {
     IsEmail, IsCountry, IsLanguage, IsLocale, IsUrl, IsPhone,
@@ -195,7 +195,7 @@ export const ShowcaseApiContract = new GGContractClass("ShowcaseApi", {
             users: IsArray(IsUserProfile),
             total: IsUint,
         }),
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     // GET with path param
@@ -211,7 +211,7 @@ export const ShowcaseApiContract = new GGContractClass("ShowcaseApi", {
     createUser: {
         input: IsCreateUserRequest,
         success: IsUserProfile,
-        errors: [VALIDATION_ERROR, CONFLICT, SERVER_ERROR],
+        errors: [CONFLICT, SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     // PUT with path + JSON body
@@ -220,7 +220,7 @@ export const ShowcaseApiContract = new GGContractClass("ShowcaseApi", {
             id: IsString.nonEmpty.docs({description: "User ID to update"})
         }),
         success: IsUserProfile,
-        errors: [VALIDATION_ERROR, RESOURCE_NOT_FOUND, SERVER_ERROR],
+        errors: [RESOURCE_NOT_FOUND, SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     // DELETE with path param, no success body
@@ -246,7 +246,7 @@ export const ShowcaseApiContract = new GGContractClass("ShowcaseApi", {
     uploadAvatar: {
         input: IsAvatarUpload,
         success: IsObject({url: IsUrl, width: IsUint, height: IsUint}),
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     // File download (binary response)

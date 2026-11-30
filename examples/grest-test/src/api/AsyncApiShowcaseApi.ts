@@ -15,7 +15,7 @@ import {GGWebSocketSchema, GGRawWebSocketSchema} from "@grest-ts/websocket";
 import {
     GGDuplexContract, GGRawSocketContract,
     IsString, IsNumber, IsBoolean, IsArray, IsObject, IsLiteral,
-    IsDiscriminated, VALIDATION_ERROR, SERVER_ERROR, ERROR, GG_NO_PERMISSIONS } from "@grest-ts/schema";
+    IsDiscriminated, SERVER_ERROR, ERROR, GG_NO_PERMISSIONS } from "@grest-ts/schema";
 
 // ---------------------------------------------------------------------------
 // Error classes
@@ -62,7 +62,7 @@ export const ChatContract = new GGDuplexContract("ChatApi", {
                 text: IsString.nonEmpty.maxLength(2000).docs({description: "Message text to send"}),
             }).docs({title: "Send message request"}),
             success: IsChatMessage,
-            errors: [VALIDATION_ERROR, ROOM_NOT_FOUND, MESSAGE_TOO_LONG, SERVER_ERROR],
+            errors: [ROOM_NOT_FOUND, MESSAGE_TOO_LONG, SERVER_ERROR],
             permission: GG_NO_PERMISSIONS
         },
         getRooms: {
@@ -112,7 +112,7 @@ export const NotificationContract = new GGDuplexContract("NotificationApi", {
                 topics: IsArray(IsString.nonEmpty).docs({description: "Topic names to subscribe to", example: ["orders", "inventory"]})
             }).docs({description: "Subscribe to notification topics"}),
             success: IsObject({subscribed: IsArray(IsString.nonEmpty)}).docs({description: "Confirmed subscriptions"}),
-            errors: [VALIDATION_ERROR, SERVER_ERROR],
+            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS
         },
         unsubscribe: {
@@ -170,7 +170,7 @@ export const LogStreamContract = new GGRawSocketContract("LogStreamApi", {
             service: IsString.nonEmpty.docs({title: "Service name", description: "Service whose logs to stream", example: "billing"}),
             level: IsString.orUndefined.docs({title: "Min log level", example: "warn"}),
         }).docs({title: "Log stream connect", description: "Handshake query selecting which log stream to tail"}),
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
     },
 });
 

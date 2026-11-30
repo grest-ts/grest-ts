@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
-import {GGContractClass, IsBoolean, IsLiteral, IsObject, IsString, SERVER_ERROR, VALIDATION_ERROR, GG_NO_PERMISSIONS } from "@grest-ts/schema";
+import {GGContractClass, IsBoolean, IsLiteral, IsObject, IsString, SERVER_ERROR, GG_NO_PERMISSIONS } from "@grest-ts/schema";
 import {intlLocaleHeader} from "@grest-ts/intl"
 import {GGContextKey, GGInbound, GGOutbound, GGTransportMiddleware} from "@grest-ts/context";
 
@@ -111,7 +111,7 @@ export const MiddlewareTestApiContract = new GGContractClass("MiddlewareTestApi"
     echo: {
         input: IsMiddlewareTestRequest,
         success: IsMiddlewareTestResponse,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     getLanguage: {

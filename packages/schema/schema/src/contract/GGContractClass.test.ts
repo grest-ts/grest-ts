@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
-import {GGContractClass} from './GGContractClass';
+import {GGContractClass, type GGContractMethodErrors} from './GGContractClass';
+import {VALIDATION_ERROR} from './standardErrors';
 import {GGPromise} from './GGPromise';
 import {ERROR} from './ERROR';
 import {IsString} from '../schemas/IsString';
@@ -30,6 +31,23 @@ describe('GGContractClass', () => {
             };
             const contract = new GGContractClass('UserContract', methods);
             expect(contract.methods).toBe(methods);
+        });
+
+        it('adds VALIDATION_ERROR to each method with input, once', () => {
+            const contract = new GGContractClass('Implied', {
+                withInput: {input: IsString, errors: [USER_NOT_FOUND], permission: GG_NO_PERMISSIONS},
+                listed: {input: IsString, errors: [VALIDATION_ERROR], permission: GG_NO_PERMISSIONS},
+                noInput: {success: IsString, errors: [USER_NOT_FOUND], permission: GG_NO_PERMISSIONS},
+            });
+            expect(contract.methods.withInput.errors).toEqual([USER_NOT_FOUND, VALIDATION_ERROR]);
+            expect(contract.methods.listed.errors).toEqual([VALIDATION_ERROR]);
+            expect(contract.methods.noInput.errors).toEqual([USER_NOT_FOUND]);
+
+            // The client's error union has it for a method with input, listed or not, and only then.
+            const withInput: GGContractMethodErrors<typeof contract.methods.withInput>["type"] = "VALIDATION_ERROR";
+            // @ts-expect-error a method without input can't fail validation
+            const noInput: GGContractMethodErrors<typeof contract.methods.noInput>["type"] = "VALIDATION_ERROR";
+            expect([withInput, noInput]).toHaveLength(2);
         });
 
         it('should freeze the instance', () => {

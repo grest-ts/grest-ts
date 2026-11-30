@@ -18,7 +18,7 @@ Contracts live in a shared `api/` package, imported by both server and client.
 
 ```typescript
 // api/src/api/ItemApi.ts
-import {GGContractClass, IsObject, IsString, IsBoolean, IsArray, IsUint, NOT_FOUND, VALIDATION_ERROR, SERVER_ERROR} from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString, IsBoolean, IsArray, IsUint, NOT_FOUND, SERVER_ERROR} from "@grest-ts/schema"
 import {GGHttpSchema, GGRpc} from "@grest-ts/http"
 
 // --- Type schemas ---
@@ -48,7 +48,7 @@ export const ItemApiContract = new GGContractClass("ItemApi", {
     create: {
         input: IsCreateItemRequest,
         success: IsItem,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
+        errors: [SERVER_ERROR],
     },
     delete: {
         input: IsObject({id: IsUint}),
@@ -105,7 +105,7 @@ throw new INSUFFICIENT_FUNDS({required: 100, available: 50}, {displayMessage: "N
 ```
 
 **Standard errors** (import from `@grest-ts/schema`):
-- `VALIDATION_ERROR` (422) — input schema failed; auto-thrown by framework
+- `VALIDATION_ERROR` (422) — input schema failed; auto-thrown by the framework and added to every method with `input`, so never list it
 - `NOT_FOUND` (404)
 - `NOT_AUTHORIZED` (401)
 - `FORBIDDEN` (403)
