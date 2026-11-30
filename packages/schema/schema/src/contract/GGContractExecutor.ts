@@ -171,7 +171,8 @@ export class GGContractExecutor {
 
     /**
      * A result as its contract answers it: data parsed by its schema (dropped without one), an error rebuilt as its class.
-     * Never throws: an error the contract doesn't list, or invalid data, becomes SERVER_ERROR.
+     * Never throws: an error the contract doesn't list, or invalid data, becomes SERVER_ERROR, except an unlisted refusal
+     * when `acceptRefusals` (a client's).
      */
     public static toContractResult<ResponseData>(
         contract: GGContractMethod<any, ResponseData, any>,

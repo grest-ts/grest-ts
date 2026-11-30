@@ -63,8 +63,9 @@ export type GGContractMethodErrors<Method> = (Method extends { errors: infer E }
     : never) | GGFrameworkErrors<Method> | GGRequirementErrors<Method>;
 
 /** The errors the framework raises for a method itself: SERVER_ERROR, VALIDATION_ERROR for an input, NOT_AUTHORIZED and
- *  FORBIDDEN for a permission other than GG_NO_PERMISSIONS. A contract lists only what its handler throws. A wire on a
- *  public method can still refuse with NOT_AUTHORIZED: it arrives as itself, though this type doesn't name it. */
+ *  FORBIDDEN for a permission other than GG_NO_PERMISSIONS. A contract lists only what its handler throws. A public
+ *  method can still be refused before it runs (a wire, the authority, GGInternalOnly) with NOT_AUTHORIZED or FORBIDDEN:
+ *  the refusal arrives as itself, though this type doesn't name it. */
 export type GGFrameworkErrors<Method> = typeof SERVER_ERROR.infer
     | (Method extends {input: {infer: any}} ? typeof VALIDATION_ERROR.infer : never)
     | (Method extends {permission: infer P} ? [P] extends [GG_NO_PERMISSIONS | undefined] ? never : typeof NOT_AUTHORIZED.infer | typeof FORBIDDEN.infer : never);

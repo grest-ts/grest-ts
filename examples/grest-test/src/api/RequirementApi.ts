@@ -75,6 +75,7 @@ export const RequirementDocsLiveApiContract = new GGDuplexContract("RequirementD
         refused: {success: IsString, permission: GG_NO_PERMISSIONS},
         gone: {success: IsString, errors: [NOT_FOUND], permission: GG_NO_PERMISSIONS},
         oops: {success: IsString, permission: GG_NO_PERMISSIONS},
+        denied: {success: IsString, permission: GG_NO_PERMISSIONS},
     },
     serverToClient: {},
 })

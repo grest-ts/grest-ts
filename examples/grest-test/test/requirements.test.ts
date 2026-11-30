@@ -141,6 +141,12 @@ describe("requirements — WebSocket end-to-end", () => {
         })
     })
 
+    test("the handler's own FORBIDDEN, unlisted, answers SERVER_ERROR: only a refusal before the method passes", async () => {
+        await connectedAs("alice", async live => {
+            await expect(live.denied()).rejects.toMatchObject({type: "SERVER_ERROR"})
+        })
+    })
+
     test("a GG_NO_PERMISSIONS method runs for any connected caller", async () => {
         await connectedAs("bob", async live => {
             expect(await live.ping()).toBe("pong")

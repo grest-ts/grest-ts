@@ -89,7 +89,10 @@ export function startWebSocketServer(
                     socket.registerHandler({
                         path: `${schemaName}.${methodName}`,
                         handler: (data: any) => new GGPromise(call(data).then(result => {
-                            const answer = !result.success && isUnlistedRefusal(method, result) ? result : GGContractExecutor.toContractResult(method, result)
+                            // An unlisted refusal goes out as itself, without data, as on HTTP.
+                            const answer = !result.success && isUnlistedRefusal(method, result)
+                                ? GGContractExecutor.createErrorObj({...result.toJSON(), data: undefined})
+                                : GGContractExecutor.toContractResult(method, result)
                             // contractMethodCall already logged an error with debug context; a SERVER_ERROR keeps its type.
                             if (!answer.success && answer.type !== result.type && (result.success || !result.hasDebugContext())) GGLog.error(logAs, answer)
                             return answer
