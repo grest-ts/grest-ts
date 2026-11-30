@@ -211,7 +211,7 @@ class McpEndpoint {
 
         const result = await tool.run(tool.tool.def.input ? args : undefined).finally(() => clearInterval(keepalive));
         if (res.closed) return;
-        const response = {jsonrpc: "2.0", id, result: result.success === true ? success(tool.tool.def, result) : failure(tool.tool.def, result)};
+        const response = {jsonrpc: "2.0", id, result: result.success === true ? success(tool, result) : failure(tool.tool.def, result)};
         if (!res.headersSent) return sendJson(res, 200, response);
         send(response);
         res.end();
@@ -234,12 +234,14 @@ function listedTool(tool: GGMcpTool): JsonObject {
         idempotentHint: idempotent,
         openWorldHint: openWorld,
     };
-    const output = tool.def.success && jsonSchemaOf(tool.def.success);
+    // Its result always carries the structured content the schema promises: not one that may be absent or null.
+    const output = tool.def.success?.toSchemaDescription();
+    const structured = output?.node.kind === "object" && !output.optional && !output.nullable;
     return {
         name: tool.name,
         description: tool.description,
         inputSchema: tool.def.input ? jsonSchemaOf(tool.def.input) : {type: "object"},
-        outputSchema: output?.type === "object" ? output : undefined,
+        outputSchema: structured ? schemaDescriptionToOpenApi(output) : undefined,
         annotations: Object.values(annotations).some(value => value !== undefined) ? annotations : undefined,
     };
 }
@@ -248,7 +250,7 @@ function jsonSchemaOf(schema: NonNullable<GGContractMethod["input"]>): JsonObjec
     return schemaDescriptionToOpenApi(schema.toSchemaDescription()) as JsonObject;
 }
 
-function success(def: GGContractMethod, result: OK<unknown>): JsonObject {
+function success({tool: {def}, listed}: ServedTool, result: OK<unknown>): JsonObject {
     if (!def.success) return {resultType: "complete", content: [{type: "text", text: "OK"}]};
     try {
         GGContractExecutor.assertResponse(def.success, result);
@@ -259,8 +261,7 @@ function success(def: GGContractMethod, result: OK<unknown>): JsonObject {
     }
     // The compiled stringify answers a number or a boolean as itself; MCP's text is a string.
     const json = String(def.success.unsafeStringify(result.data) ?? "null");
-    const data: unknown = JSON.parse(json);
-    return {resultType: "complete", content: [{type: "text", text: json}], structuredContent: isObject(data) ? data : undefined};
+    return {resultType: "complete", content: [{type: "text", text: json}], structuredContent: listed.outputSchema ? JSON.parse(json) : undefined};
 }
 
 /** The error as the caller reads it: its type, display message and declared data, never its debug context. */

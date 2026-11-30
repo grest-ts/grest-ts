@@ -85,7 +85,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
         expect(tools[3]).toMatchObject({annotations: {destructiveHint: true, idempotentHint: true, openWorldHint: false}})
         expect(tools[3].outputSchema).toBeUndefined()
         expect(tools[4]).toMatchObject({name: "clock_now", inputSchema: {type: "object"}})
-        expect(tools[4].outputSchema).toBeUndefined()
+        expect([tools[0].name, tools[0].outputSchema, tools[4].outputSchema]).toEqual(["notes_list", undefined, undefined])
     })
 
     test("one implementation answers both .http() and .mcp()", async () => {
