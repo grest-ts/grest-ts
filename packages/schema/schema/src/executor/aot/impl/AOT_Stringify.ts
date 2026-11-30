@@ -195,7 +195,8 @@ export class AOT_Stringify {
                 elemDef.type === 'posInt' || elemDef.type === 'int8' || elemDef.type === 'int16' ||
                 elemDef.type === 'int32' || elemDef.type === 'uint8' || elemDef.type === 'uint16' ||
                 elemDef.type === 'uint32' || elemDef.type === 'bit') {
-                return `'['+${v}.join(',')+']'`;
+                // join writes a null element as nothing: `[1,]`.
+                return elemDef.nullable || elemDef.optional ? `JSON.stringify(${v})` : `'['+${v}.join(',')+']'`;
             }
         }
 

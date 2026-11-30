@@ -196,6 +196,11 @@ testUtils('IsArray', () => {
         {value: [0.5, -1, 100], expected: [0.5, -1, 100]},
     ]);
 
+    testStringify('stringify of(IsNumber.orNull)', IsArray(IsNumber.orNull), [
+        {value: [1, null, 0], expected: [1, null, 0]},
+        {value: [null], expected: [null]},
+    ]);
+
     testStringify('stringify of(IsArray(IsNumber))', IsArray(IsArray(IsNumber)), [
         {value: [[1, 2], [3, 4]], expected: [[1, 2], [3, 4]]},
         {value: [[], [1]], expected: [[], [1]]},
