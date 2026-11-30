@@ -67,6 +67,7 @@
     "@grest-ts/locator": "0.0.101",
     "@grest-ts/logger": "0.0.101",
     "@grest-ts/logger-console": "0.0.101",
+    "@grest-ts/mcp": "0.0.101",
     "@grest-ts/metrics": "0.0.101",
     "@grest-ts/oauth": "0.0.101",
     "@grest-ts/schema-file": "0.0.101",
@@ -91,6 +92,9 @@
       "optional": true
     },
     "@grest-ts/job": {
+      "optional": true
+    },
+    "@grest-ts/mcp": {
       "optional": true
     },
     "@grest-ts/metrics": {

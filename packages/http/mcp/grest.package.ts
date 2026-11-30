@@ -8,4 +8,5 @@ definePackage({
     targets: {node: true, browser: true},
     hasTests: true,
     hasTestsFolder: true,
+    extendsTestKit: true,
 })

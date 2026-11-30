@@ -5,7 +5,7 @@
  * (interceptors, expectations, logging).
  */
 
-import {ERROR, GGErrorData, GGPromise, VALIDATION_ERROR, ValidationIssueJson} from "@grest-ts/schema";
+import {ERROR, GGErrorData, GGPromise, OK, VALIDATION_ERROR, ValidationIssueJson} from "@grest-ts/schema";
 import {GGTestAction, GGTestActionConfig, tActionRawData} from "@grest-ts/testkit";
 import {ConstructorOf} from "@grest-ts/common";
 import {parseContractResponse} from "../utils/validateContractResponse";
@@ -18,12 +18,14 @@ export class GGHttpCall<InputData, SuccessData, ErrorsUnion extends ERROR<any, a
 
     private _validatingError: ConstructorOf<ERROR<any, any>> | undefined;
     private _validatingContext: Partial<GGErrorData> | undefined;
+    private _settles = false;
 
-    constructor(ctx: GGContext, methodName: string, data: any, execute: (data: any) => GGPromise<any, any>) {
+    /** `transport` names it in the test log: `[HTTP list]`, `[MCP list]`. */
+    constructor(ctx: GGContext, methodName: string, data: any, execute: (data: any) => GGPromise<any, any>, transport = "HTTP") {
         const config: GGTestActionConfig = {
             noResponse: false,
             logData: {
-                message: "[HTTP " + methodName + "]",
+                message: "[" + transport + " " + methodName + "]",
                 request: data
             }
         };
@@ -46,11 +48,21 @@ export class GGHttpCall<InputData, SuccessData, ErrorsUnion extends ERROR<any, a
         return this;
     }
 
+    /** Runs the call and resolves to how it ended, its error included, where awaiting the call throws on an error it
+     *  wasn't told to expect. Mocks given to `.with()` are still checked. */
+    // Typed through `this`, which is checked bivariantly, so an MCP call with more errors stays assignable to the HTTP one.
+    public result<Errors extends ERROR<any, any>>(this: GGHttpCall<InputData, SuccessData, Errors>): Promise<OK<SuccessData> | Errors> {
+        if (this._validatingError) throw new Error(".result() resolves to the error: drop .toBeError().");
+        this._settles = true;
+        return this.execute() as Promise<unknown> as Promise<OK<SuccessData> | Errors>;
+    }
+
     protected async executeAction(): Promise<tActionRawData> {
         return this._execute(this.data).asResult();
     }
 
     protected processRawResponse(result: tActionRawData): Promise<SuccessData> {
+        if (this._settles) return result;
         return parseContractResponse(result, this._validatingError, this._validatingContext);
     }
 }

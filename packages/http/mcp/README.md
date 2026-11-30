@@ -127,7 +127,7 @@ a tool call's arguments over its tool's `maxBodyBytes`, as its HTTP body would b
     - A contract error, a validation failure or the authority's refusal: an `isError` result whose text is
       `{"error": "<type>", "message": "<displayMessage or type>", "data"?: …}`, never its debug context. A success
       the contract doesn't allow is a logged `SERVER_ERROR`.
-    - An unknown tool: JSON-RPC `-32602`.
+    - An unknown tool: JSON-RPC `-32602`, with `data: {unknownTool: <name>}`.
     - Without `arguments` (or with `null`), a method whose input is optional gets `undefined`, as over HTTP; any other
       gets `{}`. Its `inputSchema` is the object's, so `{}` is validated as the object: a client that always sends
       `arguments` needs the object's fields to be optional for an empty call.
@@ -184,21 +184,52 @@ export const APP_TOKEN_WIRE_HANDLER = APP_TOKEN_WIRE.define((oauth: GGOAuthResou
 
 ## Testing
 
-Boot the runtime and POST JSON-RPC to the runtime's routing URL; `mockOf`/`spyOn` reach the implementation as for any
-request.
+`@grest-ts/mcp/testkit` (loaded by `@grest-ts/testkit-vitest` like every testkit) calls an endpoint as a client
+would: a real JSON-RPC request through the test router, carrying the caller's wires from the test context.
 
 ```typescript
-GGTest.startInline(AppRuntime)
+import {callOn, GGTest, GGTestContext, mockOf} from "@grest-ts/testkit"
+import {callTool, discover, listTools, MCP_CANCELLED, MCP_UNKNOWN_TOOL} from "@grest-ts/mcp/testkit"
 
-test("lists the tools", async () => {
-    const res = await fetch(`${GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl(SitesHttp.name)}/mcp`, {
-        method: "POST",
-        headers: {authorization: "Bearer alice", "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list"},
-        body: JSON.stringify({jsonrpc: "2.0", id: 1, method: "tools/list", params: {_meta: {
-            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-            "io.modelcontextprotocol/clientCapabilities": {},
-        }}}),
-    })
-    expect((await res.json()).result.tools.map((t: {name: string}) => t.name)).toContain("sites_list")
+GGTest.startInline(AppRuntime)
+const alice = new GGTestContext("Alice").beforeAll(() => {
+    alice.set(USER_TOKEN_WIRE, "alice-token")
+})
+
+test("sites over MCP", async () => {
+    await callOn(SitesMcp, alice).list().toHaveLength(2)                       // typed as the contract's success
+    await callOn(SitesMcp, alice).delete({siteId: "x"}).toBeError(NOT_FOUND).withContext({displayMessage: "No site x"})
+    await callOn(SitesMcp, alice).list().with(mockOf(SiteStore).list.andReturn([])).toEqual([])
+    await listTools(SitesMcp, alice).toMatchObject([{name: "sites_list"}])     // or listTools(APP_MCP): the endpoint's
+    await callTool(APP_MCP, "sites_presign_upload", {}, alice).toBeError(MCP_UNKNOWN_TOOL)
 })
 ```
+
+- `callOn(schema, ctx?)` offers the schema's tools only (`GGMcpToolMethods`): a method set to `false` is a tsc error.
+  Each call is a `GGHttpCall`: `.toEqual`, `.toMatchObject`, `.toBeError(TYPE).withContext(…)`, `.with(mockOf(…))`. An
+  `isError` result becomes its contract error class again, data and display message included.
+- A success that is both optional and nullable reads `null` when the method returns `undefined`: the tool's text is
+  `null` either way, where HTTP leaves the value out.
+- `.onProgress((progress, total) => …)` sends a progress token and sees each notification as it arrives.
+- `.cancelWhen(promise)` closes the call's stream once the promise settles: the tool's `GGCall.signal` aborts, and the
+  call ends with `MCP_CANCELLED` (unless it answered first).
+- `listTools(endpoint | schema)` is `tools/list`, every page. `callTool(endpoint, name, args?)` calls a tool by name,
+  untyped; a name the endpoint doesn't have is `MCP_UNKNOWN_TOOL`. `discover(endpoint)` is `server/discover`.
+- `.at("work")` sends any of these to `/<path>/work` of an endpoint with `subPaths`.
+- `.result()` resolves to the `OK` or the error, without throwing, as on any schema call.
+
+### One case over HTTP and MCP
+
+The HTTP schema and the MCP schema of a contract answer the same calls, so a case can run over both:
+
+```typescript
+describe.each([{transport: "HTTP", sites: SitesHttp}, {transport: "MCP", sites: SitesMcp}])("sites over $transport", ({sites}) => {
+    GGTest.startInline(AppRuntime)
+
+    test("a missing site", async () => {
+        await callOn(sites, alice).delete({siteId: "x"}).toBeError(NOT_FOUND)
+    })
+})
+```
+
+Only methods that are tools typecheck there.

@@ -1,8 +1,8 @@
 import type http from "http";
-import {ERROR, FORBIDDEN, GGContractExecutor, GGContractImplementation, GGContractMethod, OK, PAYLOAD_TOO_LARGE, SERVER_ERROR} from "@grest-ts/schema";
+import {ERROR, type ERROR_JSON, FORBIDDEN, GGContractExecutor, GGContractImplementation, GGContractMethod, OK, PAYLOAD_TOO_LARGE, SERVER_ERROR} from "@grest-ts/schema";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GGLocator} from "@grest-ts/locator";
-import {abortedOnClose, applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, DEFAULT_MAX_BODY_BYTES, GGAuthority, GGCall, GGContractMethodCall, GGHttpServer, readBody, wireChallengeOf} from "@grest-ts/http";
+import {abortedOnClose, announcedApi, applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, DEFAULT_MAX_BODY_BYTES, GGAuthority, GGCall, GGContractMethodCall, GGHttpServer, readBody, wireChallengeOf} from "@grest-ts/http";
 import {schemaDescriptionToOpenApi} from "@grest-ts/openapi";
 import {GGLog} from "@grest-ts/logger";
 import {GG_METRICS} from "@grest-ts/metrics";
@@ -45,7 +45,7 @@ interface ServedTool {
     /** Its schema's name, the contract's. */
     api: string
     tool: GGMcpTool
-    listed: JsonObject
+    listed: GGMcpListedTool
     run: GGContractMethodCall
 }
 
@@ -63,6 +63,15 @@ class RpcFailure extends Error {
     public get status(): number {
         return this.code === INVALID_PARAMS ? 200 : this.code === METHOD_NOT_FOUND ? 404 : this.code === INTERNAL_ERROR ? 500 : 400;
     }
+}
+
+/** The api name service discovery knows the endpoint by. */
+export function mcpDiscoveryApi(endpoint: GGMcpEndpoint): string {
+    return announcedApi(ownerOf(endpoint), "/" + endpoint.path);
+}
+
+function ownerOf(endpoint: GGMcpEndpoint): string {
+    return `mcp:${endpoint.path}`;
 }
 
 const ENDPOINTS = new WeakMap<GGHttpServer, Map<GGMcpEndpoint, McpEndpoint>>();
@@ -106,7 +115,7 @@ class McpEndpoint {
         this.middlewares = middlewares;
         this.wires = [...this.endpoint.use.filter(mw => !(mw instanceof GGAuthority)), ...middlewares];
         this.at = "/" + this.endpoint.path;
-        const owner = `mcp:${this.endpoint.path}`;
+        const owner = ownerOf(this.endpoint);
         http.registerCorsHeaders(["mcp-protocol-version", "mcp-method", "mcp-name"]);
         http.registerCorsExposeHeaders(["www-authenticate"]);
         for (const mw of this.wires) {
@@ -208,7 +217,7 @@ class McpEndpoint {
         return tool ? (tool.tool.def.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES) + ENVELOPE_BYTES : DEFAULT_MAX_BODY_BYTES;
     }
 
-    private discover(): JsonObject {
+    private discover(): GGMcpDiscovery {
         return {
             resultType: "complete",
             supportedVersions: [MCP_PROTOCOL_VERSION],
@@ -242,7 +251,7 @@ class McpEndpoint {
         if (typeof name !== "string") throw new RpcFailure(INVALID_PARAMS, "params.name must be a tool name");
         if (args !== undefined && !isObject(args)) throw new RpcFailure(INVALID_PARAMS, "params.arguments must be an object");
         const tool = this.tools.get(name);
-        if (!tool) throw new RpcFailure(INVALID_PARAMS, `Unknown tool: ${name}`);
+        if (!tool) throw new RpcFailure(INVALID_PARAMS, `Unknown tool: ${name}`, {[UNKNOWN_TOOL_KEY]: name});
         // The body may be over the tool's limit by the envelope; its arguments, as over HTTP, may not.
         const limit = tool.tool.def.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
         if (bodyBytes > limit && Buffer.byteLength(JSON.stringify(args ?? {})) > limit) {
@@ -293,9 +302,35 @@ class McpEndpoint {
     }
 }
 
+/** The endpoint as `server/discover` describes it. */
+export interface GGMcpDiscovery {
+    resultType: "complete"
+    supportedVersions: string[]
+    instructions?: string
+    capabilities: {tools: {listChanged: boolean}}
+    _meta: {"io.modelcontextprotocol/serverInfo": {name: string, version: string}}
+    ttlMs: number
+    cacheScope: "public"
+}
+
+/** A tool as `tools/list` lists it. */
+export interface GGMcpListedTool {
+    name: string
+    description: string
+    inputSchema: JsonObject
+    outputSchema?: JsonObject
+    annotations?: {
+        title?: string
+        readOnlyHint?: boolean
+        destructiveHint?: boolean
+        idempotentHint?: boolean
+        openWorldHint?: boolean
+    }
+}
+
 /** As tools/list sends it, JSON leaving out what is undefined. Only an object is structured output: what every client
  *  revision takes (an earlier one refuses a whole list with another `outputSchema`); any other result is its JSON text. */
-function listedTool(tool: GGMcpTool): JsonObject {
+function listedTool(tool: GGMcpTool): GGMcpListedTool {
     const {title, readOnly, destructive, idempotent, openWorld} = tool.options;
     const annotations = {
         title,
@@ -311,7 +346,7 @@ function listedTool(tool: GGMcpTool): JsonObject {
         name: tool.name,
         description: tool.description,
         inputSchema: tool.def.input ? jsonSchemaOf(tool.def.input) : {type: "object"},
-        outputSchema: structured ? schemaDescriptionToOpenApi(output) : undefined,
+        outputSchema: structured ? schemaDescriptionToOpenApi(output) as JsonObject : undefined,
         annotations: Object.values(annotations).some(value => value !== undefined) ? annotations : undefined,
     };
 }
@@ -368,8 +403,28 @@ function internalError(error: unknown): RpcFailure {
     return new RpcFailure(INTERNAL_ERROR, "Internal error");
 }
 
-function shownError(error: ERROR<string, unknown>): JsonObject {
+/** The `data` key of the -32602 an unknown tool answers, naming it. */
+export const UNKNOWN_TOOL_KEY = "unknownTool";
+
+/** An error as the caller reads it, in an `isError` result's text (with `data`) or a refusal's body. */
+export interface GGMcpShownError {
+    error: string
+    message: string
+    data?: unknown
+}
+
+function shownError(error: ERROR<string, unknown>): GGMcpShownError {
     return {error: error.type, message: error.context?.displayMessage ?? error.type};
+}
+
+/** The error a shown one was: a message that is its type was no display message. */
+export function errorJsonOf(shown: GGMcpShownError): ERROR_JSON {
+    return {
+        success: false,
+        type: shown.error,
+        data: shown.data,
+        context: shown.message === shown.error ? undefined : {displayMessage: shown.message},
+    };
 }
 
 type RpcMessage = JsonObject & {method: string, params?: JsonObject}

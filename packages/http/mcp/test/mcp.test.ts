@@ -27,7 +27,7 @@ interface Rpc {
     headers?: Record<string, string>
     path?: string
     signal?: AbortSignal
-    /** To the runtime's own port, not through the test router, which keeps a request going after its client left. */
+    /** To the runtime's own port, not through the test router. */
     direct?: boolean
 }
 
@@ -80,7 +80,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
 
     test("both modules of /mcp are one list, in mount order; a method set to false is no tool", async () => {
         const {result} = await rpc("tools/list")
-        expect(result.tools.map((t: {name: string}) => t.name)).toEqual(["notes_list", "notes_get", "notes_create", "notes_remove", "clock_now", "clock_broken", "clock_count", "clock_wait", "clock_echo", "clock_length"])
+        expect(result.tools.map((t: {name: string}) => t.name)).toEqual(["notes_list", "notes_get", "notes_create", "notes_remove", "clock_now", "clock_broken", "clock_count", "clock_wait", "clock_echo", "clock_maybe", "clock_length"])
         expect(result).toMatchObject({resultType: "complete", ttlMs: expect.any(Number), cacheScope: "public"})
         expect(result.nextCursor).toBeUndefined()
         expect((await call("notes_reset")).error).toMatchObject({code: -32602, message: "Unknown tool: notes_reset"})
@@ -119,7 +119,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
         expect(await errorOf("notes_remove", {id: "n1"}, "carol")).toEqual({error: "FORBIDDEN", message: "Not yours: n1"})
         expect(await errorOf("notes_get", {})).toMatchObject({error: "VALIDATION_ERROR", message: "Invalid arguments", data: [{path: "id"}]})
         expect(await errorOf("clock_broken")).toEqual({error: "SERVER_ERROR", message: "Invalid response"})
-        expect((await call("nope")).error).toEqual({code: -32602, message: "Unknown tool: nope"})
+        expect((await call("nope")).error).toEqual({code: -32602, message: "Unknown tool: nope", data: {unknownTool: "nope"}})
     })
 
     test("progress: notifications on an SSE stream when the client sent a progress token, else plain JSON", async () => {
@@ -189,7 +189,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
             .createInterceptor()
         await cancelled.register()
         const abort = new AbortController()
-        const pending = post("tools/call", {params: {name: "clock_wait"}, signal: abort.signal, direct: true}).catch((e: unknown) => e)
+        const pending = post("tools/call", {params: {name: "clock_wait"}, signal: abort.signal}).catch((e: unknown) => e)
         await WAITING.started.promise
         abort.abort()
         await WAITING.stopped.promise
@@ -200,7 +200,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
     test("cancellation: an HTTP client's disconnect aborts GGCall.signal too", async () => {
         WAITING.reset()
         const abort = new AbortController()
-        const pending = fetch(`http://127.0.0.1:${TEST_SERVER.port}/api/clock/wait`, {headers: {authorization: "Bearer alice"}, signal: abort.signal}).catch((e: unknown) => e)
+        const pending = fetch(url("api/clock/wait"), {headers: {authorization: "Bearer alice"}, signal: abort.signal}).catch((e: unknown) => e)
         await WAITING.started.promise
         abort.abort()
         await WAITING.stopped.promise
@@ -320,6 +320,22 @@ describe("MCP 2026-07-28 over HTTP", () => {
             const notification = await fetch(url(), {method: "POST", headers: {authorization: "Bearer alice"}, body: JSON.stringify({jsonrpc: "2.0", method: "notifications/cancelled"})})
             expect(notification.status).toBe(202)
             expect((await fetch(url(), {headers: {authorization: "Bearer alice"}})).status).toBe(405)
+        })
+
+        test("a batch is no request: -32600", async () => {
+            const batch = [{jsonrpc: "2.0", id: 1, method: "tools/list", params: {}}, {jsonrpc: "2.0", id: 2, method: "tools/list", params: {}}]
+            const res = await fetch(url(), {
+                method: "POST",
+                headers: {
+                    "content-type": "application/json",
+                    authorization: "Bearer alice",
+                    "mcp-protocol-version": VERSION,
+                    "mcp-method": "tools/list",
+                },
+                body: JSON.stringify(batch),
+            })
+            expect(res.status).toBe(400)
+            expect(await json(res)).toEqual({jsonrpc: "2.0", id: null, error: {code: -32600, message: "Not a JSON-RPC 2.0 request"}})
         })
     })
 })
