@@ -1,6 +1,6 @@
 import {GGHttpSchema} from "@grest-ts/http"
 import {GGFileUpload, GGFileDownload} from "@grest-ts/http-file"
-import {GGContractClass, IsArray, IsLiteral, IsNumber, IsObject, IsString, IsUnion, SERVER_ERROR, GG_NO_PERMISSIONS } from "@grest-ts/schema";
+import {GGContractClass, IsArray, IsLiteral, IsNumber, IsObject, IsString, IsUnion, GG_NO_PERMISSIONS } from "@grest-ts/schema";
 import {IsFile} from "@grest-ts/schema-file";
 
 // ---------------------------------------------------------
@@ -96,41 +96,35 @@ export const FileUploadTestApiContract = new GGContractClass("FileUploadTestApi"
     uploadFile: {
         input: IsUploadFileRequest,
         success: IsUploadFileResponse,
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     // Multiple files with JSON metadata
     uploadMultiple: {
         input: IsUploadMultipleRequest,
         success: IsUploadMultipleResponse,
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     // Image-only upload with size constraint
     uploadImage: {
         input: IsUploadImageRequest,
         success: IsUploadImageResponse,
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     uploadViaUnion: {
         input: IsUploadViaUnionRequest,
         success: IsUploadViaUnionResponse,
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     // Download file (POST with JSON body, returns raw file)
     downloadFile: {
         input: IsDownloadFileRequest,
         success: IsFile,
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     // Download file by ID (GET with query params, returns raw file)
     downloadById: {
         input: IsDownloadByIdRequest,
         success: IsFile,
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     }
 })

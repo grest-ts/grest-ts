@@ -4,8 +4,7 @@ import {
     GGContractClass,
     GGDuplexContract,
     IsString,
-    SERVER_ERROR,
-} from "@grest-ts/schema"
+    } from "@grest-ts/schema"
 import {GGWebSocketSchema} from "@grest-ts/websocket"
 
 /**
@@ -13,8 +12,8 @@ import {GGWebSocketSchema} from "@grest-ts/websocket"
  * (declarations exist), but every route satisfies it — start must succeed.
  */
 export const StartupCheckAllPublicContract = new GGContractClass("StartupCheckAllPublic", {
-    ping: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
-    pong: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+    ping: {success: IsString, permission: GG_NO_PERMISSIONS},
+    pong: {success: IsString, permission: GG_NO_PERMISSIONS},
 })
 
 export const StartupCheckAllPublicApi = new GGHttpSchema({
@@ -31,8 +30,8 @@ export const StartupCheckAllPublicApi = new GGHttpSchema({
  * Strict mode is NOT triggered — start must succeed silently.
  */
 export const StartupCheckZeroConfigContract = new GGContractClass("StartupCheckZeroConfig", {
-    hello: {success: IsString, errors: [SERVER_ERROR]},
-    world: {success: IsString, errors: [SERVER_ERROR]},
+    hello: {success: IsString},
+    world: {success: IsString},
 })
 
 export const StartupCheckZeroConfigApi = new GGHttpSchema({
@@ -50,7 +49,7 @@ export const StartupCheckZeroConfigApi = new GGHttpSchema({
  * undeclared routes must fail the start.
  */
 export const StartupCheckDeclaredContract = new GGContractClass("StartupCheckDeclared", {
-    publicOne: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+    publicOne: {success: IsString, permission: GG_NO_PERMISSIONS},
 })
 
 export const StartupCheckDeclaredApi = new GGHttpSchema({
@@ -62,7 +61,7 @@ export const StartupCheckDeclaredApi = new GGHttpSchema({
 })
 
 export const StartupCheckUndeclaredContract = new GGContractClass("StartupCheckUndeclared", {
-    forgotten: {success: IsString, errors: [SERVER_ERROR]},
+    forgotten: {success: IsString},
 })
 
 export const StartupCheckUndeclaredApi = new GGHttpSchema({
@@ -86,7 +85,7 @@ export const StartupCheckUndeclaredApi = new GGHttpSchema({
 export const StartupCheckWsConnectGatedContract = new GGDuplexContract("StartupCheckWsConnectGated", {
     connect: {permission: GG_NO_PERMISSIONS},
     clientToServer: {
-        ping: {success: IsString, errors: [SERVER_ERROR]},
+        ping: {success: IsString},
     },
     serverToClient: {},
 })

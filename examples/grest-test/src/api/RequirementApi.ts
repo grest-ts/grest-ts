@@ -1,6 +1,6 @@
 import {GGAuthority, GGHttpSchema, GGRpc} from "@grest-ts/http"
 import {GGWebSocketSchema} from "@grest-ts/websocket"
-import {FORBIDDEN, GG_NO_PERMISSIONS, GGContractClass, GGDuplexContract, type GGRequirement, type GGRequirementResource, IsArray, IsLiteral, IsObject, IsString, NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR} from "@grest-ts/schema"
+import {FORBIDDEN, GG_NO_PERMISSIONS, GGContractClass, GGDuplexContract, type GGRequirement, type GGRequirementResource, IsArray, IsLiteral, IsObject, IsString, NOT_AUTHORIZED, NOT_FOUND} from "@grest-ts/schema"
 import {USER_TOKEN_WIRE, WirePermission} from "./WireAuthApi"
 
 // What a model library's builders would produce: data only, so the contract stays browser-safe.
@@ -20,30 +20,25 @@ export const RequirementDocsApiContract = new GGContractClass("RequirementDocsAp
     read: {
         input: IsObject({docId: IsString}),
         success: IsString,
-        errors: [SERVER_ERROR],
         permission: on("docs:Read", "docs:doc", "docId", {hidden: true}),
     },
     publish: {
         input: IsObject({docId: IsString, text: IsString.nonEmpty}),
         success: IsString,
-        errors: [SERVER_ERROR],
         permission: {allOf: [WirePermission.ADMIN, on("docs:Write", "docs:doc", "docId")]},
     },
     save: {
         input: IsObject({docId: IsString.orUndefined, folderId: IsString}),
         success: IsString,
-        errors: [SERVER_ERROR],
         permission: on("docs:Write", "docs:doc", "docId", {createOn: {type: "docs:folder", id: {field: "folderId"}}}),
     },
     file: {
         input: IsObject({docId: IsString, place: IsPlace}),
         success: IsString,
-        errors: [SERVER_ERROR],
         permission: {allOf: [on("docs:Write", "docs:doc", "docId"), within("docs:Write", "docs:doc", "place", ["docs:desk", "docs:folder"])]},
     },
     list: {
         success: IsArray(IsString),
-        errors: [SERVER_ERROR],
         permission: list("docs:Read"),
     },
 })
@@ -62,23 +57,21 @@ export const RequirementDocsApi = new GGHttpSchema({
 })
 
 export const RequirementDocsLiveApiContract = new GGDuplexContract("RequirementDocsLiveApi", {
-    connect: {errors: [NOT_AUTHORIZED, SERVER_ERROR]},
+    connect: {errors: [NOT_AUTHORIZED]},
     clientToServer: {
         read: {
             input: IsObject({docId: IsString}),
             success: IsString,
-            errors: [SERVER_ERROR],
             permission: on("docs:Read", "docs:doc", "docId", {hidden: true}),
         },
         publish: {
             input: IsObject({docId: IsString, text: IsString.nonEmpty}),
             success: IsString,
-            errors: [SERVER_ERROR],
             permission: {allOf: [WirePermission.ADMIN, on("docs:Write", "docs:doc", "docId")]},
         },
-        ping: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
-        gone: {success: IsString, errors: [NOT_FOUND, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
-        oops: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+        ping: {success: IsString, permission: GG_NO_PERMISSIONS},
+        gone: {success: IsString, errors: [NOT_FOUND], permission: GG_NO_PERMISSIONS},
+        oops: {success: IsString, permission: GG_NO_PERMISSIONS},
     },
     serverToClient: {},
 })
@@ -92,12 +85,11 @@ export const RequirementDocsLiveApi = new GGWebSocketSchema({
 /** Intentionally misconfigured: a requirement and no authority in `use`. */
 export const RequirementNoAuthorityLiveApi = new GGWebSocketSchema({
     contract: new GGDuplexContract("RequirementNoAuthorityLiveApi", {
-        connect: {errors: [NOT_AUTHORIZED, SERVER_ERROR]},
+        connect: {errors: [NOT_AUTHORIZED]},
         clientToServer: {
             read: {
                 input: IsObject({docId: IsString}),
                 success: IsString,
-                errors: [SERVER_ERROR],
                 permission: on("docs:Read", "docs:doc", "docId"),
             },
         },

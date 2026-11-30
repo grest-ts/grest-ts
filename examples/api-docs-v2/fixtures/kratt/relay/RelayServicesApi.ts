@@ -1,4 +1,4 @@
-import {GGContractClass, IsObject, IsString, IsBoolean, IsArray, SERVER_ERROR } from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString, IsBoolean, IsArray} from "@grest-ts/schema"
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
 import {GG_RELAY_TOKEN} from "./RelayAuthContext.js"
 import {IsServiceStatus} from "./RelayTypes.js"
@@ -26,7 +26,6 @@ export const RelayServicesApiContract = new GGContractClass("RelayServicesApi", 
     /** Return declared services + live systemd state (name, port, running). */
     list: {
         success: IsListServicesResponse,
-        errors: [SERVER_ERROR],
     },
     /**
      * Re-read `.kratt.json` across all workspace repos and reconcile
@@ -35,22 +34,18 @@ export const RelayServicesApiContract = new GGContractClass("RelayServicesApi", 
      */
     sync: {
         success: IsListServicesResponse,
-        errors: [SERVER_ERROR],
     },
     /** Restart a single declared service. */
     restart: {
         input: IsServiceNameRequest,
-        errors: [SERVER_ERROR],
     },
     /** Stop a single declared service without disabling it. */
     stop: {
         input: IsServiceNameRequest,
-        errors: [SERVER_ERROR],
     },
     /** Toggle public/private mode for all services at once. */
     setPublic: {
         input: IsObject({public: IsBoolean}),
-        errors: [SERVER_ERROR],
     },
 })
 

@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http";
-import {IsObject, IsString, IsNumber, GGContractClass, FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR} from "@grest-ts/schema";
+import {IsObject, IsString, IsNumber, GGContractClass, FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND} from "@grest-ts/schema";
 import {GG_COMPANY_AUTH_TOKEN} from "../middleware/CompanyAuthHeader";
 import {IsExpenseId, IsExpenseRowId, IsContractId} from "../Brands";
 import {GG_USER_AUTH} from "../middleware/UserAuthHeader";
@@ -51,17 +51,17 @@ export const ExpenseCompensationApiContract = new GGContractClass("ExpenseCompen
     get: {
         input: IsGetExpenseCompensationQuery,
         success: IsSyncExpenseCompensationData,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     },
     sync: {
         input: IsSyncExpenseCompensationData,
         success: IsSyncExpenseCompensationResult,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     },
     delete: {
         input: IsDeleteExpenseCompensationRequest,
         success: undefined as undefined,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     }
 })
 

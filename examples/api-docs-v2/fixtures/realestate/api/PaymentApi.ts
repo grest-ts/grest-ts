@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http";
-import {IsArray, IsObject, IsString, IsNumber, IsEnum, IsLiteral, IsTuple, GGContractClass, FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR, GGIssueInvalid } from "@grest-ts/schema";
+import {IsArray, IsObject, IsString, IsNumber, IsEnum, IsLiteral, IsTuple, GGContractClass, FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND, GGIssueInvalid } from "@grest-ts/schema";
 import {IsCreatedAndChangedBy} from "./UserApi";
 import {GG_COMPANY_AUTH_TOKEN} from "../middleware/CompanyAuthHeader";
 import {IsClientId, IsContractId, IsDate, IsExpenseId, IsPaymentId, IsUserId} from "../Brands";
@@ -111,22 +111,22 @@ export const PaymentApiContract = new GGContractClass("PaymentApi", {
     list: {
         input: IsPaymentsQuery,
         success: IsPaymentsResult,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN],
     },
     get: {
         input: IsGetPaymentQuery,
         success: IsSyncPaymentData,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     },
     sync: {
         input: IsSyncPaymentData,
         success: IsSyncPaymentResult,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN],
     },
     delete: {
         input: IsDeletePaymentQuery,
         success: undefined as undefined,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     }
 })
 

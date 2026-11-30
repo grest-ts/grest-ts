@@ -51,7 +51,6 @@ const contract = {
     downloadReport: {
         input: IsObject({ reportId: IsString }),
         success: IsFile,
-        errors: [SERVER_ERROR]
     }
 }
 ```

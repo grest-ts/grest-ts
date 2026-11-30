@@ -14,7 +14,7 @@ import {toAsyncApi} from "../src/toAsyncApi";
 function makeWs(name: string, c2sPermission: any, opts: {connectPermission?: any} = {}) {
     const contract = new GGDuplexContract(name, {
         connect: opts.connectPermission !== undefined
-            ? {permission: opts.connectPermission, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR]}
+            ? {permission: opts.connectPermission}
             : {},
         clientToServer: {
             send: {

@@ -1,5 +1,5 @@
 import {GGHttpSchema, GGRpc} from "@grest-ts/http"
-import {GGContractClass, IsObject, IsString, GG_NO_PERMISSIONS, SERVER_ERROR} from "@grest-ts/schema";
+import {GGContractClass, IsObject, IsString, GG_NO_PERMISSIONS} from "@grest-ts/schema";
 
 // ---------------------------------------------------------
 // Type Schemas
@@ -23,7 +23,6 @@ export const BenchmarkApiContract = new GGContractClass("BenchmarkApi", {
     hello: {
         input: IsBenchmarkRequest,
         success: IsBenchmarkResponse,
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     }
 })

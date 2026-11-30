@@ -3,13 +3,11 @@ import {GGContextKey} from "@grest-ts/context"
 import {
     GG_ANY_PERMISSION,
     GGContractClass,
-    FORBIDDEN,
-    IsArray,
+        IsArray,
     IsObject,
     IsString,
     NOT_AUTHORIZED,
-    SERVER_ERROR,
-} from "@grest-ts/schema"
+    } from "@grest-ts/schema"
 import {enumOf, type Values} from "@grest-ts/common"
 
 /**
@@ -59,38 +57,32 @@ export const PermissionsApiContract = new GGContractClass("PermissionsApi", {
     // Any authenticated identity with at least one scope.
     anyAuth: {
         success: IsString,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
         permission: GG_ANY_PERMISSION,
     },
     // Single scope.
     needsRead: {
         success: IsString,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
         permission: AppPermission.Read,
     },
     // AllOf — must hold both scopes.
     needsReadAndWrite: {
         success: IsString,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
         permission: {allOf: [AppPermission.Read, AppPermission.Write]},
     },
     // AnyOf — at least one of the listed scopes.
     needsReadOrAdmin: {
         success: IsString,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
         permission: {anyOf: [AppPermission.Read, AppPermission.Admin]},
     },
     // Nested anyOf(allOf, ...) — exercises depth.
     nested: {
         success: IsString,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
         permission: {anyOf: [{allOf: [AppPermission.Read, AppPermission.Write]}, AppPermission.Admin]},
     },
     // Handler does its own sub-check by reading the durable principal the wire minted.
     checksInside: {
         input: IsObject({label: IsString}),
         success: IsObject({label: IsString, branch: IsString}),
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
         permission: {anyOf: [AppPermission.Admin, AppPermission.Owner]},
     },
 })

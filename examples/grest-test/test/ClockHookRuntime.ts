@@ -1,6 +1,6 @@
 import {GGHttp, GGHttpSchema, GGHttpServer, GGRpc} from "@grest-ts/http"
 import {GGRuntime} from "@grest-ts/runtime"
-import {GGContractClass, IsArray, IsNumber, SERVER_ERROR} from "@grest-ts/schema"
+import {GGContractClass, IsArray, IsNumber} from "@grest-ts/schema"
 import {GGTestClock} from "@grest-ts/testkit"
 
 const offsets: number[] = []
@@ -10,7 +10,6 @@ export const ClockHookApi = new GGHttpSchema({
     contract: new GGContractClass("ClockHook", {
         offsets: {
             success: IsArray(IsNumber),
-            errors: [SERVER_ERROR],
         },
     }),
     pathPrefix: "api/clock-hook",

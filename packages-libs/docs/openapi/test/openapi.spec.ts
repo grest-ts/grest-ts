@@ -274,7 +274,8 @@ describe("toOpenApi", () => {
                 ?.content?.["application/json"]?.schema?.properties?.data;
             expect(data?.$ref).toBeUndefined();
             expect(data?.type).toBe("object");
-            expect((d2 as any).components).toBeUndefined();
+            // Only the implied SERVER_ERROR's shape becomes a component.
+            expect(Object.keys((d2 as any).components.schemas)).toEqual(["Error_ServerError"]);
         });
     });
 

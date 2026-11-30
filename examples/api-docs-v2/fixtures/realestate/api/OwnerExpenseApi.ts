@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http";
-import {IsArray, IsObject, IsString, IsNumber, IsLiteral, IsTuple, GGContractClass, FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR} from "@grest-ts/schema";
+import {IsArray, IsObject, IsString, IsNumber, IsLiteral, IsTuple, GGContractClass, FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND} from "@grest-ts/schema";
 import {GG_COMPANY_AUTH_TOKEN} from "../middleware/CompanyAuthHeader";
 import {IsApartmentId, IsDate, IsOwnerExpenseId, IsUserId} from "../Brands";
 import {IsOwnerId} from "./OwnerApi";
@@ -80,22 +80,22 @@ export const OwnerExpenseApiContract = new GGContractClass("OwnerExpenseApi", {
     list: {
         input: IsOwnerExpenseQuery,
         success: IsOwnerExpenseResult,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN],
     },
     get: {
         input: IsGetOwnerExpenseQuery,
         success: IsSyncOwnerExpenseData,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     },
     sync: {
         input: IsSyncOwnerExpenseData,
         success: IsSyncOwnerExpenseResult,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     },
     delete: {
         input: IsDeleteOwnerExpenseQuery,
         success: undefined as undefined,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     }
 })
 

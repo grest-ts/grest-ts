@@ -19,7 +19,7 @@ export class GGFileDownloadResponseBuilder {
         this.encodeToRaw = def.encodeToRaw.bind(def);
     }
 
-    public sendResponse = async (res: http.ServerResponse, rpcResult: ERROR<string, unknown> | OK<unknown>): Promise<void> => {
+    public sendResponse = async (res: http.ServerResponse, rpcResult: ERROR<string, unknown> | OK<unknown>, beforeMethod?: boolean): Promise<void> => {
         applyResponseMiddleware(res, this.middlewares);
         if (rpcResult.success === true) {
             const raw = await this.encodeToRaw(rpcResult.data, "");
@@ -34,7 +34,7 @@ export class GGFileDownloadResponseBuilder {
             res.writeHead(200, headers);
             res.end(buffer);
         } else {
-            const json = this.makeError(rpcResult);
+            const json = this.makeError(rpcResult, beforeMethod);
             res.writeHead(rpcResult.statusCode, {
                 'Content-Type': 'application/json',
                 'Content-Length': Buffer.byteLength(json)
@@ -43,8 +43,8 @@ export class GGFileDownloadResponseBuilder {
         }
     }
 
-    private makeError(rpcResult: ERROR<string, unknown>): string {
-        const schema = GGContractExecutor.getResponseSchema(this.contract, rpcResult);
+    private makeError(rpcResult: ERROR<string, unknown>, beforeMethod?: boolean): string {
+        const schema = beforeMethod ? undefined : GGContractExecutor.getResponseSchema(this.contract, rpcResult);
         return '{' +
             '"success":false,' +
             '"type":' + JSON.stringify(rpcResult.type) + ',' +

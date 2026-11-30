@@ -1,5 +1,5 @@
 import {GGWebSocketSchema} from "@grest-ts/websocket"
-import {IsObject, IsString, NOT_AUTHORIZED, SERVER_ERROR, GGDuplexContract } from "@grest-ts/schema"
+import {IsObject, IsString, NOT_AUTHORIZED, GGDuplexContract } from "@grest-ts/schema"
 import {UNAUTHORIZED, NOT_FOUND} from "../hub/errors"
 import {GG_USER_TOKEN, GG_ORG_TOKEN} from "../auth/AuthContext"
 import {
@@ -22,11 +22,11 @@ const IsTopicRequest = IsObject({topic: IsString})
  * method based on the topic prefix (see Topics / parseTopic).
  */
 export const SocketContract = new GGDuplexContract("KrattSocket", {
-    connect: { errors: [NOT_AUTHORIZED, SERVER_ERROR] },
+    connect: { errors: [NOT_AUTHORIZED] },
     clientToServer: {
-        subscribe:   {input: IsTopicRequest, errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        subscribe:   {input: IsTopicRequest, errors: [UNAUTHORIZED, NOT_FOUND],
         },
-        unsubscribe: {input: IsTopicRequest, errors: [SERVER_ERROR],
+        unsubscribe: {input: IsTopicRequest, 
         },
     },
     serverToClient: {

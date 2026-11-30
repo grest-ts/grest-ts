@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http";
-import {IsArray, IsObject, IsString, IsNumber, IsEnum, IsLiteral, IsTuple, GGContractClass, FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR} from "@grest-ts/schema";
+import {IsArray, IsObject, IsString, IsNumber, IsEnum, IsLiteral, IsTuple, GGContractClass, FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND} from "@grest-ts/schema";
 import {GG_COMPANY_AUTH_TOKEN} from "../middleware/CompanyAuthHeader";
 import {IsApartmentId, IsClientId, IsContractId, IsDate, IsInvoiceFutureRowId, IsInvoiceId, IsUserId} from "../Brands";
 import {GG_USER_AUTH} from "../middleware/UserAuthHeader";
@@ -101,22 +101,22 @@ export const InvoiceFutureRowApiContract = new GGContractClass("InvoiceFutureRow
     list: {
         input: IsInvoiceFutureRowQuery,
         success: IsInvoiceFutureRowResult,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN],
     },
     get: {
         input: IsGetInvoiceFutureRowQuery,
         success: IsSyncInvoiceFutureRowData,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     },
     sync: {
         input: IsSyncInvoiceFutureRowData,
         success: IsSyncInvoiceFutureRowResult,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     },
     delete: {
         input: IsDeleteInvoiceFutureRowQuery,
         success: undefined as undefined,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     }
 })
 

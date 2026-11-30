@@ -212,12 +212,11 @@ const OUT_OF_STOCK = GGerror.define("OUT_OF_STOCK", IsObject({
 const ItemApiContract = new GGContractClass("ItemApi", {
     list: {
         success: IsArray(IsItem),
-        errors: [SERVER_ERROR, OUT_OF_STOCK] // We say what errors our contract can return.
+        errors: [OUT_OF_STOCK] // We say what errors our contract can return.
     },
     create: {
         input: IsCreateItemRequest,
         success: IsItem,
-        errors: [SERVER_ERROR]
     }
 })
 

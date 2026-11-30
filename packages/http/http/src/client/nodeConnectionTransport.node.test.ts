@@ -19,7 +19,6 @@ const PingContract = new GGContractClass("PinnedTlsTestApi", {
     ping: {
         input: IsObject({msg: IsString}),
         success: IsObject({msg: IsString}),
-        errors: [SERVER_ERROR],
     },
 })
 

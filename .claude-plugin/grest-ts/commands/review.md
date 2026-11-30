@@ -56,7 +56,7 @@ Keep `error`-severity checker findings (GR001/GR002/GR003/GR004/GR005) unless yo
 | **1 — Contract-first & impl drift** | GR004 (Express), GR005 (routing/DI decorators) | Logic/routes defined without a `GGContractClass` contract; an impl whose method signatures drift from its contract; routes not bound contract-first. | §1, §3, §11 |
 | **2 — Wiring, DI & config** | GR010 (hardcoded URL/config), GR011 (module-scope config cache) | Servers/clients/services instantiated and wired anywhere other than a `GGRuntime.compose()` override; DI containers or service locators in production code; config read other than `GGSetting`/`GGSecret`/`GGResource` at point of use. | §4, §8, §10 |
 | **3 — Schema boundaries** | GR009 (hand-rolled HTTP/socket) | Raw `fetch`/HTTP/socket to another service instead of `<Api>.createClient()`, or talking to a service without its typed client; `.parse` strips undeclared `IsObject` props — a field used but not declared in the schema silently never arrives. | §1, §9 |
-| **4 — Errors, validation & testkit** | GR001/GR002 (testkit import paths), GR003 (global mocks), GR007 (missing SERVER_ERROR) | Missing `SERVER_ERROR`; reusable/exported schema without `.docs()` (low severity). | §1, §2, §6, §7 |
+| **4 — Errors, validation & testkit** | GR001/GR002 (testkit import paths), GR003 (global mocks) | An error the handler throws that the contract's `errors` doesn't list (it reaches the caller as `SERVER_ERROR`); an implied error listed (`SERVER_ERROR`, `VALIDATION_ERROR` for input, `NOT_AUTHORIZED`/`FORBIDDEN` for a permission); reusable/exported schema without `.docs()` (low severity). | §1, §2, §6, §7 |
 
 ## 4. Report
 
@@ -78,4 +78,4 @@ Beyond the §11 DynamoDB examples, scalability (unbounded reads, multi-instance 
 
 ## 5. `--fix` (only if requested)
 
-After reporting, apply fixes **only** for high-confidence, mechanical findings (`autofixable: true`): wrong testkit import paths (GR001/GR002) and missing `SERVER_ERROR` in `errors:[]` (GR007, when the method should have it). Use `Edit`. Do **not** auto-rewrite architectural issues (compose() wiring, contract-first restructuring, replacing a hand-rolled client with `createClient()`) — list those as "manual fixes needed". After editing, re-run the checker on the touched files to confirm the findings cleared, and report what was changed vs. left manual.
+After reporting, apply fixes **only** for high-confidence, mechanical findings (`autofixable: true`): wrong testkit import paths (GR001/GR002). Use `Edit`. Do **not** auto-rewrite architectural issues (compose() wiring, contract-first restructuring, replacing a hand-rolled client with `createClient()`) — list those as "manual fixes needed". After editing, re-run the checker on the touched files to confirm the findings cleared, and report what was changed vs. left manual.

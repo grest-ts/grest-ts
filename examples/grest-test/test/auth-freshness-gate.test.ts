@@ -1,9 +1,9 @@
 import {describe, it, expect, vi} from 'vitest'
 import {GGContext} from '@grest-ts/context'
 import {GGHeader, GGRpcRequestBuilder} from '@grest-ts/http'
-import {SERVER_ERROR} from '@grest-ts/schema'
+import {} from '@grest-ts/schema'
 
-const minimalContract = {errors: [SERVER_ERROR]}
+const minimalContract = {}
 
 function inContext<T>(fn: () => Promise<T>): Promise<T> {
     return new GGContext('auth-gate-test').run(fn)

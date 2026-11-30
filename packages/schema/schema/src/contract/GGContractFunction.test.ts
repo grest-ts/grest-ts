@@ -17,6 +17,7 @@ describe('GGContractFunction', () => {
         it('should store the method', () => {
             const method = {
                 success: IsNumber,
+                errors: [SERVER_ERROR],
                 permission: GG_NO_PERMISSIONS,
             };
             const fn = new GGContractFunction(method);

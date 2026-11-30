@@ -38,21 +38,19 @@ export type CreateItemRequest = typeof IsCreateItemRequest.infer
 export const ItemApiContract = new GGContractClass("ItemApi", {
     list: {
         success: IsArray(IsItem),
-        errors: [SERVER_ERROR],
     },
     get: {
         input: IsObject({id: IsUint}),
         success: IsItem,
-        errors: [NOT_FOUND, SERVER_ERROR],
+        errors: [NOT_FOUND],
     },
     create: {
         input: IsCreateItemRequest,
         success: IsItem,
-        errors: [SERVER_ERROR],
     },
     delete: {
         input: IsObject({id: IsUint}),
-        errors: [NOT_FOUND, SERVER_ERROR],
+        errors: [NOT_FOUND],
     },
 })
 
@@ -71,7 +69,7 @@ export const ItemApi = new GGHttpSchema({
 
 **Rules:**
 - `GGContractClass(name, methods)` — first arg is a string name, second is a map of method definitions.
-- Every method must have at least `errors`. `input` and `success` are optional.
+- `input`, `success` and `errors` are all optional. `errors` lists only what the handler throws: the framework adds `SERVER_ERROR`, `VALIDATION_ERROR` for a method with `input`, and `NOT_AUTHORIZED` + `FORBIDDEN` for a `permission` other than `GG_NO_PERMISSIONS`. Any other error the handler throws but doesn't list reaches the caller as `SERVER_ERROR`.
 - `success` with no value means the method returns `void`.
 - `new GGHttpSchema({contract, pathPrefix, routes})` — every route key must match a method key in the contract (add a `use: [WIRE]` array for auth wires; omit it for a public API).
 - HTTP verbs: `GGRpc.GET`, `GGRpc.POST`, `GGRpc.PUT`, `GGRpc.DELETE`.
@@ -105,13 +103,13 @@ throw new INSUFFICIENT_FUNDS({required: 100, available: 50}, {displayMessage: "N
 ```
 
 **Standard errors** (import from `@grest-ts/schema`):
-- `VALIDATION_ERROR` (422) — input schema failed; auto-thrown by the framework and added to every method with `input`, so never list it
+- `VALIDATION_ERROR` (422) — input schema failed (implied by `input`)
 - `NOT_FOUND` (404)
-- `NOT_AUTHORIZED` (401)
-- `FORBIDDEN` (403)
+- `NOT_AUTHORIZED` (401) — implied by a permission; list it on a `GG_NO_PERMISSIONS` method only if its handler throws it
+- `FORBIDDEN` (403) — same as `NOT_AUTHORIZED`
 - `EXISTS` (409)
 - `BAD_REQUEST` (400)
-- `SERVER_ERROR` (500) — always include in every method's `errors` array
+- `SERVER_ERROR` (500) — implied on every method
 
 **Error constructor context** (optional second arg):
 ```typescript
@@ -682,10 +680,10 @@ await callOn(OrderStore).place({sku: "A1"}).with(mockOf(PaymentsApi).charge.andR
 //    Fine in a plain unit test of a single class.
 jest.mock("./GeocoderService")
 
-// ❌ Missing SERVER_ERROR in contract errors
-errors: [NOT_FOUND]
-// ✅ Always include SERVER_ERROR:
+// ❌ Listing an error the framework implies (SERVER_ERROR; VALIDATION_ERROR for input; NOT_AUTHORIZED/FORBIDDEN for a permission)
 errors: [NOT_FOUND, SERVER_ERROR]
+// ✅ List only what the handler throws; `redundantErrors(contract)` from @grest-ts/schema finds the rest in a test:
+errors: [NOT_FOUND]
 
 // ❌ Importing mockable from testkit
 import {mockable} from "@grest-ts/testkit"

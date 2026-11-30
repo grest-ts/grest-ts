@@ -1,6 +1,6 @@
 import {describe, expect, it, vi} from "vitest"
 import {GGContext} from "@grest-ts/context"
-import {SERVER_ERROR} from "@grest-ts/schema"
+import {} from "@grest-ts/schema"
 import {GGRpcRequestBuilder} from "../rpc/RpcRequest/GGRpcRequestBuilder"
 import {GGHeader} from "./GGHeader"
 import {GGWireAlternatives} from "./GGWireAlternatives"
@@ -50,7 +50,7 @@ describe("GGWireAlternatives", () => {
 
             const builder = new GGRpcRequestBuilder("GET", "x", {
                 pathPrefix: "/",
-                contract: {errors: [SERVER_ERROR]},
+                contract: {},
                 middlewares: [new GGWireAlternatives([user], [agent])],
             })
             const request = await builder.createRequest(undefined)

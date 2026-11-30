@@ -107,12 +107,10 @@ export type CreateItemRequest = typeof IsCreateItemRequest.infer
 export const ItemApiContract = new GGContractClass("ItemApi", {
     list: {
         success: IsArray(IsItem),
-        errors: [SERVER_ERROR]
     },
     create: {
         input: IsCreateItemRequest,
         success: IsItem,
-        errors: [SERVER_ERROR]
     }
 })
 

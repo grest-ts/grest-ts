@@ -1,6 +1,6 @@
 import {callOn, GG_TEST_RUNNER, GGTest} from "@grest-ts/testkit"
 import {GGContext} from "@grest-ts/context"
-import {FORBIDDEN, NOT_FOUND, VALIDATION_ERROR} from "@grest-ts/schema"
+import {FORBIDDEN, type GGContractMethod, NOT_FOUND, VALIDATION_ERROR} from "@grest-ts/schema"
 import {afterEach} from "vitest"
 import {RequirementDocsApi, RequirementDocsApiContract, RequirementDocsLiveApi} from "../src/api/RequirementApi"
 import {USER_TOKEN_WIRE} from "../src/api/WireAuthApi"
@@ -75,7 +75,8 @@ describe("requirements — HTTP end-to-end", () => {
     })
 
     test("the requirement's errors are on the contract", () => {
-        expect(RequirementDocsApiContract.methods.read.errors.map(e => e.TYPE)).toEqual(["SERVER_ERROR", "VALIDATION_ERROR", "NOT_AUTHORIZED", "FORBIDDEN", "NOT_FOUND"])
+        const read: GGContractMethod = RequirementDocsApiContract.methods.read
+        expect(read.errors?.map(e => e.TYPE)).toEqual(["SERVER_ERROR", "VALIDATION_ERROR", "NOT_AUTHORIZED", "FORBIDDEN", "NOT_FOUND"])
     })
 })
 

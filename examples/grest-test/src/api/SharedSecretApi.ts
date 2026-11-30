@@ -1,12 +1,12 @@
 import {GGHeader, GGHttpSchema, GGRpc} from "@grest-ts/http"
-import {GG_NO_PERMISSIONS, GGContractClass, IsString, NOT_AUTHORIZED, SERVER_ERROR} from "@grest-ts/schema"
+import {GG_NO_PERMISSIONS, GGContractClass, IsString, NOT_AUTHORIZED} from "@grest-ts/schema"
 
 export const INTERNAL_SECRET_WIRE = new GGHeader("x-internal-secret")
 
 export const SharedSecretApiContract = new GGContractClass("SharedSecretApi", {
     ping: {
         success: IsString,
-        errors: [NOT_AUTHORIZED, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED],
         permission: GG_NO_PERMISSIONS,
     },
 })
@@ -23,12 +23,12 @@ export const SharedSecretApi = new GGHttpSchema({
 export const SharedSecretCallerApiContract = new GGContractClass("SharedSecretCallerApi", {
     withRightSecret: {
         success: IsString,
-        errors: [NOT_AUTHORIZED, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED],
         permission: GG_NO_PERMISSIONS,
     },
     withWrongSecret: {
         success: IsString,
-        errors: [NOT_AUTHORIZED, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED],
         permission: GG_NO_PERMISSIONS,
     },
 })

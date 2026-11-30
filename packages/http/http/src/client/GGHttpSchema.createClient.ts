@@ -1,9 +1,11 @@
-import {ANY_ERROR, ERROR, GGContractApiDefinition, GGContractClient, GGContractExecutor, GGContractImplementation, GGPromise, OK, SERVER_ERROR} from "@grest-ts/schema"
+import {ANY_ERROR, ERROR, FORBIDDEN, GGContractApiDefinition, GGContractClient, GGContractExecutor, GGContractImplementation, GGPromise, NOT_AUTHORIZED, OK, SERVER_ERROR} from "@grest-ts/schema"
 import {ClientHttpRouteToRpcTransformClientCodec, GGHttpCodec, GGHttpSchema} from "../schema/GGHttpSchema";
 import {isBrowser} from "@grest-ts/common";
 import {GGContext, GGContextStore, type GGConnectionSettings} from "@grest-ts/context";
 import type {GGWireContextKey} from "../schema/GGWireContextKey";
 import {expandWireAlternatives} from "../schema/GGWireAlternatives";
+
+const WIRE_REFUSALS: ReadonlySet<string> = new Set([NOT_AUTHORIZED.TYPE, FORBIDDEN.TYPE])
 
 
 declare module "../schema/GGHttpSchema" {
@@ -197,7 +199,8 @@ export function createClient<TContract extends GGContractApiDefinition>(
 
                 // ---------------------------------------------
                 // Response handling
-                const schema = GGContractExecutor.getResponseSchema(contractFunction, resData);
+                // The server sends an unlisted NOT_AUTHORIZED / FORBIDDEN only as a wire's refusal, which no contract lists.
+                const schema = WIRE_REFUSALS.has(resData.type) ? undefined : GGContractExecutor.getResponseSchema(contractFunction, resData);
                 if (schema) {
                     resData.data = noValidation ? resData.data : GGContractExecutor.parseOutputData(schema, resData.data);
                 } else if (resData.data !== undefined) {

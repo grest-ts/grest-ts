@@ -98,15 +98,18 @@ function setupRoutes<TContract extends GGContractApiDefinition>(
             GG_COOKIE_WRITES.set(cookieWriteNames);
             GGCall.SIGNAL.set(abortedOnClose(res));
             let rpcResult: ERROR<string, unknown> | OK<unknown>
+            let beforeMethod = true
             try {
-                rpcResult = await call(await requestParser.readRequest(req))
+                const input = await requestParser.readRequest(req)
+                beforeMethod = false
+                rpcResult = await call(input)
                 await requestParser.sendResponse(res, rpcResult) // can throw
             } catch (error: unknown) {
                 rpcResult = ERROR.fromUnknown(error)
                 // A refusing wire's challenge (RFC 6750); wires run in readRequest.
                 const challenge = wireChallengeOf(rpcResult)
                 if (challenge) res.setHeader("www-authenticate", challenge)
-                await requestParser.sendResponse(res, rpcResult) // Does not throw
+                await requestParser.sendResponse(res, rpcResult, beforeMethod) // Does not throw
                 GGLog.error(httpSchema, rpcResult)
             }
             return rpcResult.type

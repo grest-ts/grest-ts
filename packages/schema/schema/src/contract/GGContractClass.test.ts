@@ -2,7 +2,7 @@ import {describe, expect, it} from 'vitest';
 import {GGContractClass, type GGContractMethodErrors} from './GGContractClass';
 import {VALIDATION_ERROR} from './standardErrors';
 import {GGPromise} from './GGPromise';
-import {ERROR} from './ERROR';
+import {ERROR, SERVER_ERROR} from './ERROR';
 import {IsString} from '../schemas/IsString';
 import {IsNumber} from '../schemas/IsNumber';
 import {IsObject} from '../schemas/IsObject';
@@ -33,21 +33,34 @@ describe('GGContractClass', () => {
             expect(contract.methods).toBe(methods);
         });
 
-        it('adds VALIDATION_ERROR to each method with input, once', () => {
+        it('adds SERVER_ERROR, and VALIDATION_ERROR to each method with input, once', () => {
             const contract = new GGContractClass('Implied', {
                 withInput: {input: IsString, errors: [USER_NOT_FOUND], permission: GG_NO_PERMISSIONS},
                 listed: {input: IsString, errors: [VALIDATION_ERROR], permission: GG_NO_PERMISSIONS},
                 noInput: {success: IsString, errors: [USER_NOT_FOUND], permission: GG_NO_PERMISSIONS},
             });
-            expect(contract.methods.withInput.errors).toEqual([USER_NOT_FOUND, VALIDATION_ERROR]);
-            expect(contract.methods.listed.errors).toEqual([VALIDATION_ERROR]);
-            expect(contract.methods.noInput.errors).toEqual([USER_NOT_FOUND]);
+            expect(contract.methods.withInput.errors).toEqual([USER_NOT_FOUND, SERVER_ERROR, VALIDATION_ERROR]);
+            expect(contract.methods.listed.errors).toEqual([VALIDATION_ERROR, SERVER_ERROR]);
+            expect(contract.methods.noInput.errors).toEqual([USER_NOT_FOUND, SERVER_ERROR]);
 
             // The client's error union has it for a method with input, listed or not, and only then.
             const withInput: GGContractMethodErrors<typeof contract.methods.withInput>["type"] = "VALIDATION_ERROR";
             // @ts-expect-error a method without input can't fail validation
             const noInput: GGContractMethodErrors<typeof contract.methods.noInput>["type"] = "VALIDATION_ERROR";
             expect([withInput, noInput]).toHaveLength(2);
+        });
+
+        it('types the implied errors: SERVER_ERROR always, NOT_AUTHORIZED and FORBIDDEN only for a real permission', () => {
+            const contract = new GGContractClass('ImpliedTypes', {
+                guarded: {success: IsString, permission: 'items:read'},
+                open: {success: IsString, permission: GG_NO_PERMISSIONS},
+            });
+            const server: GGContractMethodErrors<typeof contract.methods.open>["type"] = "SERVER_ERROR";
+            const forbidden: GGContractMethodErrors<typeof contract.methods.guarded>["type"] = "FORBIDDEN";
+            const unauthorized: GGContractMethodErrors<typeof contract.methods.guarded>["type"] = "NOT_AUTHORIZED";
+            // @ts-expect-error a GG_NO_PERMISSIONS method lists FORBIDDEN only if its handler throws it
+            const notImplied: GGContractMethodErrors<typeof contract.methods.open>["type"] = "FORBIDDEN";
+            expect([server, forbidden, unauthorized, notImplied]).toHaveLength(4);
         });
 
         it('should freeze the instance', () => {

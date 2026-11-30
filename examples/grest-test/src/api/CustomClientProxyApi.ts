@@ -1,5 +1,5 @@
 import {GGRawWebSocketSchema} from "@grest-ts/websocket"
-import {FORBIDDEN, GGRawSocketContract, NOT_AUTHORIZED, SERVER_ERROR} from "@grest-ts/schema"
+import {GGRawSocketContract} from "@grest-ts/schema"
 import {AppPermission} from "./PermissionsApi"
 import {WS_SESSION} from "./WsCookieApi"
 
@@ -10,7 +10,7 @@ import {WS_SESSION} from "./WsCookieApi"
  * concrete upgrade path to prove prefix matching + GGWsUpgrade access.
  */
 export const CustomClientProxyApiContract = new GGRawSocketContract("CustomClientProxyApi", {
-    connect: {errors: [SERVER_ERROR]},
+    connect: {},
     customClient: true,
 })
 
@@ -22,7 +22,7 @@ export const CustomClientProxyApi = new GGRawWebSocketSchema({
 /** customClient byte socket behind the parse-only `session` cookie wire: auth runs on the upgrade itself. */
 export const CustomClientCookieApi = new GGRawWebSocketSchema({
     contract: new GGRawSocketContract("CustomClientCookieApi", {
-        connect: {permission: AppPermission.Read, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR]},
+        connect: {permission: AppPermission.Read},
         customClient: true,
     }),
     path: "/cc-cookie",

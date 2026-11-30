@@ -18,7 +18,7 @@ import {GGContractClass, GG_NO_PERMISSIONS } from "@grest-ts/schema";
 import {
     IsString, IsNumber, IsBoolean, IsArray, IsObject, IsLiteral,
     IsUnion, IsRecord, IsTuple, IsAny, IsUnknown, IsBit,
-    IsDiscriminated, IsInt, IsUint, ERROR, SERVER_ERROR
+    IsDiscriminated, IsInt, IsUint, ERROR
 } from "@grest-ts/schema";
 import {
     IsEmail, IsCountry, IsLanguage, IsLocale, IsUrl, IsPhone,
@@ -195,7 +195,6 @@ export const ShowcaseApiContract = new GGContractClass("ShowcaseApi", {
             users: IsArray(IsUserProfile),
             total: IsUint,
         }),
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     // GET with path param
@@ -204,14 +203,14 @@ export const ShowcaseApiContract = new GGContractClass("ShowcaseApi", {
             id: IsString.nonEmpty.docs({description: "User ID", example: "usr_abc123"})
         }),
         success: IsUserProfile,
-        errors: [RESOURCE_NOT_FOUND, SERVER_ERROR],
+        errors: [RESOURCE_NOT_FOUND],
         permission: GG_NO_PERMISSIONS
     },
     // POST with JSON body
     createUser: {
         input: IsCreateUserRequest,
         success: IsUserProfile,
-        errors: [CONFLICT, SERVER_ERROR],
+        errors: [CONFLICT],
         permission: GG_NO_PERMISSIONS
     },
     // PUT with path + JSON body
@@ -220,7 +219,7 @@ export const ShowcaseApiContract = new GGContractClass("ShowcaseApi", {
             id: IsString.nonEmpty.docs({description: "User ID to update"})
         }),
         success: IsUserProfile,
-        errors: [RESOURCE_NOT_FOUND, SERVER_ERROR],
+        errors: [RESOURCE_NOT_FOUND],
         permission: GG_NO_PERMISSIONS
     },
     // DELETE with path param, no success body
@@ -228,25 +227,23 @@ export const ShowcaseApiContract = new GGContractClass("ShowcaseApi", {
         input: IsObject({
             id: IsString.nonEmpty
         }),
-        errors: [RESOURCE_NOT_FOUND, SERVER_ERROR],
+        errors: [RESOURCE_NOT_FOUND],
         permission: GG_NO_PERMISSIONS
     },
     // GET with no input
     getStats: {
         success: IsStatsResponse,
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     // Multiple errors at same 404 status — tests oneOf merging in OpenAPI output
     multiError: {
-        errors: [RESOURCE_NOT_FOUND, PROFILE_NOT_FOUND, RATE_LIMITED, SERVER_ERROR],
+        errors: [RESOURCE_NOT_FOUND, PROFILE_NOT_FOUND, RATE_LIMITED],
         permission: GG_NO_PERMISSIONS
     },
     // File upload (multipart/form-data)
     uploadAvatar: {
         input: IsAvatarUpload,
         success: IsObject({url: IsUrl, width: IsUint, height: IsUint}),
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     // File download (binary response)
@@ -256,13 +253,12 @@ export const ShowcaseApiContract = new GGContractClass("ShowcaseApi", {
             format: IsLiteral("jpeg", "png", "webp").default("jpeg")
         }),
         success: IsFile,
-        errors: [RESOURCE_NOT_FOUND, SERVER_ERROR],
+        errors: [RESOURCE_NOT_FOUND],
         permission: GG_NO_PERMISSIONS
     },
     // Event stream: discriminated union in success
     getLatestEvent: {
         success: IsEvent,
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
 });

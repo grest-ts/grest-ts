@@ -5,7 +5,7 @@ import {
     IsNumber,
     IsObject,
     IsString,
-    SERVER_ERROR, GG_NO_PERMISSIONS } from "@grest-ts/schema"
+    GG_NO_PERMISSIONS } from "@grest-ts/schema"
 
 // ---------------------------------------------------------
 // Schemas
@@ -37,13 +37,12 @@ export type Question = typeof IsQuestion.infer
 // ---------------------------------------------------------
 
 export const ClientTestSocketApiContract = new GGDuplexContract("ClientTestSocketApi", {
-    connect: {errors: [SERVER_ERROR]},
+    connect: {},
     clientToServer: {
         // Req/res: client → server, waits for typed response
         echo: {
             input: IsEchoRequest,
             success: IsEchoResponse,
-            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS
         },
         // Fire-and-forget: client → server, no response expected
@@ -54,7 +53,6 @@ export const ClientTestSocketApiContract = new GGDuplexContract("ClientTestSocke
         // Req/res with no input: read server state
         getCounter: {
             success: IsCounterValue,
-            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS
         },
         // Req/res where the server uses the connection to ask the client back,
@@ -62,7 +60,6 @@ export const ClientTestSocketApiContract = new GGDuplexContract("ClientTestSocke
         askMeAQuestion: {
             input: IsQuestion,
             success: IsBoolean,
-            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS
         },
         // Fire-and-forget: asks the server to close this connection from its side.
@@ -80,7 +77,6 @@ export const ClientTestSocketApiContract = new GGDuplexContract("ClientTestSocke
         needsConfirmation: {
             input: IsQuestion,
             success: IsBoolean,
-            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS
         },
     },

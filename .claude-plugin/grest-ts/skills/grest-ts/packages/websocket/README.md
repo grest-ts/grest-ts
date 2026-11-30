@@ -41,13 +41,12 @@ export const IsTypingEvent = IsObject({userId: IsUserId, channelId: IsString})
 
 export const ChatContract = new GGDuplexContract("Chat", {
     // Public socket → connect can only fail with SERVER_ERROR.
-    connect: {errors: [SERVER_ERROR]},
+    connect: {},
     clientToServer: {
         // Request-response: client sends a request, server returns a typed reply.
         sendMessage: {
             input: IsSendMessageRequest,
             success: IsSendMessageResponse,
-            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS,
         },
         // Fire-and-forget: no response expected.
@@ -59,7 +58,7 @@ export const ChatContract = new GGDuplexContract("Chat", {
         newMessage: {input: IsMessage, permission: GG_NO_PERMISSIONS},
         typing: {input: IsTypingEvent, permission: GG_NO_PERMISSIONS},
         // Server-requests-client RPC (has `success`).
-        areYouThere: {success: IsBoolean, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+        areYouThere: {success: IsBoolean, permission: GG_NO_PERMISSIONS},
     },
 })
 
@@ -79,10 +78,10 @@ Both modes work in either direction (`clientToServer` and `serverToClient`).
 
 ```typescript
 const MyContract = new GGDuplexContract("My", {
-    connect: {errors: [SERVER_ERROR]},
+    connect: {},
     clientToServer: {
         // Request-response: input + success + errors
-        update: {input: IsUpdateRequest, success: IsUpdateResponse, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+        update: {input: IsUpdateRequest, success: IsUpdateResponse, permission: GG_NO_PERMISSIONS},
         // Fire-and-forget with data: input only
         notify: {input: IsNotifyRequest, permission: GG_NO_PERMISSIONS},
         // Fire-and-forget without data
@@ -102,7 +101,6 @@ export const MyApi = new GGWebSocketSchema({contract: MyContract, path: "ws/my"}
 connect: {
     input: IsObject({room: IsString}),   // handshake query schema — validated both ends
     permission: ChatPermission.USE,      // connection-level gate (resolved once at handshake)
-    errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
 }
 ```
 
@@ -131,12 +129,12 @@ When several feature modules should share a single connection but stay decoupled
 
 ```typescript
 // chat.ts — the connection, declared once
-export const ChatContract = new GGDuplexExtendableContract("Chat", {connect: {input: IsChatQuery, errors: [SERVER_ERROR]}})
+export const ChatContract = new GGDuplexExtendableContract("Chat", {connect: {input: IsChatQuery}})
 export const ChatSocket = new GGWebSocketExtendableSchema({contract: ChatContract, path: "ws/chat", use: [USER_TOKEN_WIRE]})
 
 // messaging.ts — a module; path/use/connect are inherited
 export const Messaging = ChatContract.extend("Messaging", {
-    clientToServer: {send: {input: IsMsg, success: IsAck, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS}},
+    clientToServer: {send: {input: IsMsg, success: IsAck, permission: GG_NO_PERMISSIONS}},
     serverToClient: {message: {input: IsMsg}},
 })
 export const MessagingSocket = ChatSocket.extend(Messaging)
@@ -357,7 +355,7 @@ export const SESSION_HANDLER = SESSION.define(() => ({
 export const ChatApi = new GGWebSocketSchema({
     contract: new GGDuplexContract("Chat", {
         // process() can 401, connect.permission can 403 → both errors listed.
-        connect: {permission: CHAT_USE, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR]},
+        connect: {permission: CHAT_USE},
         clientToServer: {/* ... */},
         serverToClient: {},
     }),
@@ -605,7 +603,7 @@ import {GGRawSocketContract, IsObject, IsString, NOT_AUTHORIZED, SERVER_ERROR} f
 export const PtyContract = new GGRawSocketContract("Pty", {
     connect: {
         input: IsObject({vmId: IsString}),   // same connect.input as a typed socket
-        errors: [NOT_AUTHORIZED, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED],
     },
 })
 
@@ -659,7 +657,7 @@ A `customClient` contract has **no grest-ts client** — the foreign client conn
 
 ```typescript
 export const DesktopContract = new GGRawSocketContract("Desktop", {
-    connect: {errors: [NOT_AUTHORIZED, SERVER_ERROR]},
+    connect: {errors: [NOT_AUTHORIZED]},
     customClient: true,
     protocols: ["binary"],          // optional
 })
@@ -679,7 +677,7 @@ The handler's third argument is the `GGWsUpgrade` — `{path, url, headers, remo
 
 ```typescript
 export const CodeServerContract = new GGRawSocketContract("CodeServer", {
-    connect: {errors: [SERVER_ERROR]},
+    connect: {},
     customClient: true,
     protocols: ["binary"],
 })
@@ -727,12 +725,12 @@ import {GGWebSocketSchema} from "@grest-ts/websocket"
 const ROOM_FULL = ERROR.define("ROOM_FULL", 400)
 
 export const RoomContract = new GGDuplexContract("Room", {
-    connect: {errors: [SERVER_ERROR]},
+    connect: {},
     clientToServer: {
         joinRoom: {
             input: IsObject({roomId: IsString}),
             success: IsObject({joined: IsBoolean}),
-            errors: [ROOM_FULL, NOT_FOUND, SERVER_ERROR],
+            errors: [ROOM_FULL, NOT_FOUND],
             permission: GG_NO_PERMISSIONS,
         },
     },

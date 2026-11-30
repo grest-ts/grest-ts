@@ -392,23 +392,14 @@ describe('GGContractExecutor', () => {
             expect(result.type).toBe('ROUTE_NOT_FOUND');
         });
 
-        it('should reject system errors not listed in contract', async () => {
+        it('turns an error the method does not list into SERVER_ERROR', async () => {
             const contract: GGContractMethod = {
                 success: IsString,
-                // NOT_AUTHORIZED not listed in errors
                 permission: GG_NO_PERMISSIONS,
             };
-
-            const result = await GGContractExecutor.call(
-                contract,
-                undefined,
-                undefined,
-                async () => {
-                    throw new NOT_AUTHORIZED();
-                }
-            );
-
-            expect(result.success).toBe(false);
+            const result = await GGContractExecutor.call(contract, undefined, undefined, async () => {
+                throw new FORBIDDEN();
+            });
             expect(result.type).toBe('SERVER_ERROR');
         });
     });

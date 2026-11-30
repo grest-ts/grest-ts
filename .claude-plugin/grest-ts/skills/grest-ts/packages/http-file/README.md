@@ -25,7 +25,6 @@ const FileApiContract = new GGContractClass("FileApi", {
     upload: {
         input: IsObject({ file: IsFile, description: IsString.orUndefined }),
         success: IsObject({ fileName: IsString, size: IsNumber }),
-        errors: [SERVER_ERROR]
     },
     uploadBatch: {
         input: IsObject({
@@ -33,12 +32,10 @@ const FileApiContract = new GGContractClass("FileApi", {
             metadata: IsObject({ tags: IsArray(IsString) })
         }),
         success: IsObject({ count: IsNumber }),
-        errors: [SERVER_ERROR]
     },
     download: {
         input: IsObject({ id: IsString }),
         success: IsFile,
-        errors: [SERVER_ERROR]
     }
 })
 

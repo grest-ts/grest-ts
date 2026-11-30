@@ -362,7 +362,7 @@ contract. The handshake is gated to a fresh token, and every reconnect re-gates.
 ```ts
 // authed socket → connect.errors = [NOT_AUTHORIZED, SERVER_ERROR]
 export const LiveApiContract = new GGDuplexContract("LiveApi", {
-  connect: {errors: [NOT_AUTHORIZED, SERVER_ERROR]},
+  connect: {errors: [NOT_AUTHORIZED]},
   clientToServer: {/* … per-message permissions … */},
   serverToClient: {/* … */},
 })

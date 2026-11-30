@@ -10,7 +10,6 @@ const PingContract = new GGContractClass("CreateClientTestApi", {
     ping: {
         input: IsObject({msg: IsString}),
         success: IsObject({msg: IsString}),
-        errors: [SERVER_ERROR],
     },
 })
 

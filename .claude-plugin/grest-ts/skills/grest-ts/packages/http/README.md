@@ -61,26 +61,24 @@ export const IsItemIdParam = IsObject({
 export const MyApiContract = new GGContractClass("MyApi", {
     list: {
         success: IsArray(IsItem),
-        errors: [SERVER_ERROR]
     },
     get: {
         input: IsItemIdParam,
         success: IsItem,
-        errors: [NOT_FOUND, SERVER_ERROR]
+        errors: [NOT_FOUND]
     },
     create: {
         input: IsCreateItemRequest,
         success: IsItem,
-        errors: [SERVER_ERROR]
     },
     update: {
         input: IsUpdateItemRequest,
         success: IsItem,
-        errors: [NOT_FOUND, FORBIDDEN, SERVER_ERROR]
+        errors: [NOT_FOUND, FORBIDDEN]
     },
     delete: {
         input: IsItemIdParam,
-        errors: [NOT_FOUND, SERVER_ERROR]
+        errors: [NOT_FOUND]
     }
 })
 
@@ -118,12 +116,12 @@ export const MyApiContract = new GGContractClass("MyApi", {
     getUser: {
         input: IsObject({ userId: IsUserId }),
         success: IsUser,
-        errors: [NOT_FOUND, SERVER_ERROR]
+        errors: [NOT_FOUND]
     },
     getUserPost: {
         input: IsObject({ userId: IsUserId, postId: IsPostId }),
         success: IsPost,
-        errors: [NOT_FOUND, SERVER_ERROR]
+        errors: [NOT_FOUND]
     }
 })
 
@@ -150,7 +148,6 @@ export const MyApiContract = new GGContractClass("MyApi", {
             limit: IsUint.orUndefined
         }),
         success: IsSearchResults,
-        errors: [SERVER_ERROR]
     }
 })
 
@@ -167,12 +164,10 @@ export const MyApiContract = new GGContractClass("MyApi", {
     create: {
         input: IsCreateRequest,
         success: IsItem,
-        errors: [SERVER_ERROR]
     },
     update: {
         input: IsUpdateRequest,
         success: IsItem,
-        errors: [SERVER_ERROR]
     }
 })
 ```
@@ -186,8 +181,8 @@ Declarations are opt-in but *infectious*: once any route on the server declares 
 ```typescript
 // contract: declare the permission a route requires
 export const ItemApiContract = new GGContractClass("ItemApi", {
-    list:   { success: IsArray(IsItem), errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS },
-    delete: { input: IsItemIdParam, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR], permission: ItemPermission.DELETE },
+    list:   { success: IsArray(IsItem), permission: GG_NO_PERMISSIONS },
+    delete: { input: IsItemIdParam, permission: ItemPermission.DELETE },
 })
 
 // schema: list the wire that authenticates + resolves scopes for these routes
@@ -464,8 +459,8 @@ schemas.)
 
 ```typescript
 export const PublicApiContract = new GGContractClass("PublicApi", {
-    status: { success: IsStatusResponse, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS },
-    login:  { input: IsLoginRequest, success: IsLoginResponse, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS },
+    status: { success: IsStatusResponse, permission: GG_NO_PERMISSIONS },
+    login:  { input: IsLoginRequest, success: IsLoginResponse, permission: GG_NO_PERMISSIONS },
 })
 
 export const PublicApi = new GGHttpSchema({
@@ -495,17 +490,17 @@ export const MyApiContract = new GGContractClass("MyApi", {
     get: {
         input: IsItemIdParam,
         success: IsItem,
-        errors: [NOT_FOUND, SERVER_ERROR]
+        errors: [NOT_FOUND]
     },
     update: {
         input: IsUpdateRequest,
         success: IsItem,
-        errors: [NOT_FOUND, FORBIDDEN, SERVER_ERROR]
+        errors: [NOT_FOUND, FORBIDDEN]
     },
     login: {
         input: IsLoginRequest,
         success: IsLoginResponse,
-        errors: [INVALID_CREDENTIALS, SERVER_ERROR]
+        errors: [INVALID_CREDENTIALS]
     }
 })
 ```
@@ -865,13 +860,12 @@ export const IsUpdateItemResponse = IsObject({ success: IsBoolean, message: IsSt
 
 export const NotificationApiContract = new GGDuplexContract("NotificationApi", {
     connect: {
-        errors: [NOT_AUTHORIZED, SERVER_ERROR],   // thrown at handshake (auth, etc.)
+        errors: [NOT_AUTHORIZED],   // thrown at handshake (auth, etc.)
     },
     clientToServer: {
         updateItem: {
             input: IsUpdateItemRequest,
             success: IsUpdateItemResponse,
-            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS,
         },
         ping: { permission: GG_NO_PERMISSIONS },

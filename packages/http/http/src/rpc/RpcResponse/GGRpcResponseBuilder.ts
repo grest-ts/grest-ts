@@ -15,7 +15,7 @@ export class GGRpcResponseBuilder {
         this.middlewares = config.middlewares;
     }
 
-    public sendResponse = async (res: http.ServerResponse, rpcResult: ERROR<string, unknown> | OK<unknown>): Promise<void> => {
+    public sendResponse = async (res: http.ServerResponse, rpcResult: ERROR<string, unknown> | OK<unknown>, beforeMethod?: boolean): Promise<void> => {
         let json: string;
         let statusCode: number;
         if (rpcResult.success === true) {
@@ -26,7 +26,7 @@ export class GGRpcResponseBuilder {
                 this.makeDataStr(this.contract.success, rpcResult) +
                 "}"
         } else {
-            json = this.makeError(GGContractExecutor.getResponseSchema(this.contract, rpcResult), rpcResult);
+            json = this.makeError(beforeMethod ? undefined : GGContractExecutor.getResponseSchema(this.contract, rpcResult), rpcResult);
             statusCode = rpcResult.statusCode;
         }
         applyResponseMiddleware(res, this.middlewares);

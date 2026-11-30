@@ -15,6 +15,7 @@ export * from "./contract/GGContractFunction";
 export * from "./contract/GGDuplexContract";
 export * from "./contract/GGDuplexExtendableContract";
 export * from "./contract/GGRawSocketContract";
+export * from "./contract/redundantErrors";
 export * from "./contract/GGContractExecutor";
 export * from "./contract/ERROR";
 export * from "./contract/GGPromise";
