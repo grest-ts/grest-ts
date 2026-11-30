@@ -19,11 +19,12 @@ export class GGHttpCall<InputData, SuccessData, ErrorsUnion extends ERROR<any, a
     private _validatingError: ConstructorOf<ERROR<any, any>> | undefined;
     private _validatingContext: Partial<GGErrorData> | undefined;
 
-    constructor(ctx: GGContext, methodName: string, data: any, execute: (data: any) => GGPromise<any, any>) {
+    /** `transport` names it in the test log: `[HTTP list]`, `[MCP list]`. */
+    constructor(ctx: GGContext, methodName: string, data: any, execute: (data: any) => GGPromise<any, any>, transport = "HTTP") {
         const config: GGTestActionConfig = {
             noResponse: false,
             logData: {
-                message: "[HTTP " + methodName + "]",
+                message: "[" + transport + " " + methodName + "]",
                 request: data
             }
         };

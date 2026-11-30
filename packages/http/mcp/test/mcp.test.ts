@@ -25,7 +25,7 @@ interface Rpc {
     headers?: Record<string, string>
     path?: string
     signal?: AbortSignal
-    /** To the runtime's own port, not through the test router, which keeps a request going after its client left. */
+    /** To the runtime's own port, not through the test router. */
     direct?: boolean
 }
 
@@ -117,7 +117,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
         expect(await errorOf("notes_remove", {id: "n1"}, "carol")).toEqual({error: "FORBIDDEN", message: "Not yours: n1"})
         expect(await errorOf("notes_get", {})).toMatchObject({error: "VALIDATION_ERROR", message: "Invalid arguments", data: [{path: "id"}]})
         expect(await errorOf("clock_broken")).toEqual({error: "SERVER_ERROR", message: "Invalid response"})
-        expect((await call("nope")).error).toEqual({code: -32602, message: "Unknown tool: nope"})
+        expect((await call("nope")).error).toEqual({code: -32602, message: "Unknown tool: nope", data: {unknownTool: "nope"}})
     })
 
     test("progress: notifications on an SSE stream when the client sent a progress token, else plain JSON", async () => {

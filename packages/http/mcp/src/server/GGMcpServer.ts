@@ -64,6 +64,15 @@ class RpcFailure extends Error {
     }
 }
 
+/** The api name service discovery knows the endpoint by: GGHttpServer.announce's `<owner>:<pathPrefix>`. */
+export function mcpDiscoveryApi(endpoint: GGMcpEndpoint): string {
+    return `${ownerOf(endpoint)}:/${endpoint.path}`;
+}
+
+function ownerOf(endpoint: GGMcpEndpoint): string {
+    return `mcp:${endpoint.path}`;
+}
+
 const ENDPOINTS = new WeakMap<GGHttpServer, Map<GGMcpEndpoint, McpEndpoint>>();
 
 /** Serves the schema's tools at its endpoint, joining the schemas mounted there before it. */
@@ -105,7 +114,7 @@ class McpEndpoint {
         this.middlewares = middlewares;
         this.wires = [...this.endpoint.use.filter(mw => !(mw instanceof GGAuthority)), ...middlewares];
         this.at = "/" + this.endpoint.path;
-        const owner = `mcp:${this.endpoint.path}`;
+        const owner = ownerOf(this.endpoint);
         http.registerCorsHeaders(["mcp-protocol-version", "mcp-method", "mcp-name"]);
         http.registerCorsExposeHeaders(["www-authenticate"]);
         for (const mw of this.wires) {
@@ -239,7 +248,7 @@ class McpEndpoint {
         if (typeof name !== "string") throw new RpcFailure(INVALID_PARAMS, "params.name must be a tool name");
         if (args !== undefined && !isObject(args)) throw new RpcFailure(INVALID_PARAMS, "params.arguments must be an object");
         const tool = this.tools.get(name);
-        if (!tool) throw new RpcFailure(INVALID_PARAMS, `Unknown tool: ${name}`);
+        if (!tool) throw new RpcFailure(INVALID_PARAMS, `Unknown tool: ${name}`, {unknownTool: name});
 
         const send = (message: JsonObject) => {
             if (!res.headersSent) {

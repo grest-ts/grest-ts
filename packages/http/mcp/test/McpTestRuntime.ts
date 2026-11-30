@@ -2,6 +2,7 @@ import {GGAuthority, GGCall, GGHeader, GGHttp, GGHttpSchema, GGHttpServer, GGRpc
 import {GGJsonMetricsExporter, GGMetricsLoader} from "@grest-ts/metrics"
 import {GGContextKey} from "@grest-ts/context"
 import {GGRuntime} from "@grest-ts/runtime"
+import {mockable} from "@grest-ts/testkit-runtime"
 import {
     ERROR,
     FORBIDDEN,
@@ -217,6 +218,7 @@ export const NOTES_AUTHORITY_HANDLER = NOTES_AUTHORITY.define(() => ({
     },
 }))
 
+@mockable
 export class NotesService {
     private notes: Note[] = [{id: "n1", text: "hello"}]
 

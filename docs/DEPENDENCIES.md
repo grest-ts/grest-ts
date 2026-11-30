@@ -21,7 +21,6 @@ flowchart TB
         http-file["http-file 🟢🌐"]
         intl["intl 🟢🌐"]
         lock-dynamodb["lock-dynamodb 🟢"]
-        mcp["mcp 🟢🌐"]
         plugins["plugins 🟢"]
         schema-benchmark["schema-benchmark 🟢"]
         sql["sql 🟢"]
@@ -34,8 +33,8 @@ flowchart TB
         db-postgre["db-postgre 🟢"]
         events["events 🟢"]
         job["job 🟢"]
+        mcp["mcp 🟢🌐"]
         oauth["oauth 🟢🌐"]
-        openapi["openapi 🟢🌐"]
         testkit["testkit 🟢"]
         websocket["websocket 🟢🌐"]
     end
@@ -43,6 +42,7 @@ flowchart TB
         auth["auth 🟢🌐"]
         db-dynamodb["db-dynamodb 🟢"]
         lock["lock 🟢"]
+        openapi["openapi 🟢🌐"]
         runtime["runtime 🟢"]
         service-auth["service-auth 🟢🌐"]
         testkit-runtime["testkit-runtime 🟢"]
@@ -239,6 +239,7 @@ flowchart TB
     testkit-vitest --> locator
     testkit-vitest --> logger
     testkit-vitest --> logger-console
+    testkit-vitest --> mcp
     testkit-vitest --> metrics
     testkit-vitest --> oauth
     testkit-vitest --> schema-file
@@ -480,12 +481,12 @@ flowchart TB
     linkStyle 170 stroke:#BAB0AC,stroke-width:2px
     linkStyle 171 stroke:#BAB0AC,stroke-width:2px
     linkStyle 172 stroke:#BAB0AC,stroke-width:2px
-    linkStyle 173 stroke:#86BCB6,stroke-width:2px
+    linkStyle 173 stroke:#BAB0AC,stroke-width:2px
     linkStyle 174 stroke:#86BCB6,stroke-width:2px
-    linkStyle 175 stroke:#8CD17D,stroke-width:2px
+    linkStyle 175 stroke:#86BCB6,stroke-width:2px
     linkStyle 176 stroke:#8CD17D,stroke-width:2px
     linkStyle 177 stroke:#8CD17D,stroke-width:2px
-    linkStyle 178 stroke:#B6992D,stroke-width:2px
+    linkStyle 178 stroke:#8CD17D,stroke-width:2px
     linkStyle 179 stroke:#B6992D,stroke-width:2px
     linkStyle 180 stroke:#B6992D,stroke-width:2px
     linkStyle 181 stroke:#B6992D,stroke-width:2px
@@ -494,6 +495,7 @@ flowchart TB
     linkStyle 184 stroke:#B6992D,stroke-width:2px
     linkStyle 185 stroke:#B6992D,stroke-width:2px
     linkStyle 186 stroke:#B6992D,stroke-width:2px
+    linkStyle 187 stroke:#B6992D,stroke-width:2px
 ```
 
 ---
@@ -1840,6 +1842,9 @@ flowchart TB
 
 ```mermaid
 flowchart TB
+    subgraph Dependents[" "]
+        testkit-vitest["testkit-vitest 🟢"]
+    end
     subgraph Package[" "]
         mcp["mcp 🟢🌐"]
     end
@@ -1852,6 +1857,7 @@ flowchart TB
         openapi["openapi 🟢🌐"]
         schema["schema 🟢🌐"]
     end
+    testkit-vitest --> mcp
     mcp --> context
     mcp --> http
     mcp --> locator
@@ -1860,6 +1866,7 @@ flowchart TB
     mcp --> openapi
     mcp --> schema
     style mcp fill:#499894,stroke:#499894,color:#fff
+    style testkit-vitest fill:#BAB0AC,stroke:#BAB0AC,color:#fff
     style context fill:#FF9DA7,stroke:#FF9DA7,color:#fff
     style http fill:#76B7B2,stroke:#76B7B2,color:#fff
     style locator fill:#9C755F,stroke:#9C755F,color:#fff
@@ -1867,13 +1874,14 @@ flowchart TB
     style metrics fill:#D37295,stroke:#D37295,color:#fff
     style openapi fill:#FFBE7D,stroke:#FFBE7D,color:#fff
     style schema fill:#F28E2B,stroke:#F28E2B,color:#fff
-    linkStyle 0 stroke:#499894,stroke-width:2px
+    linkStyle 0 stroke:#BAB0AC,stroke-width:2px
     linkStyle 1 stroke:#499894,stroke-width:2px
     linkStyle 2 stroke:#499894,stroke-width:2px
     linkStyle 3 stroke:#499894,stroke-width:2px
     linkStyle 4 stroke:#499894,stroke-width:2px
     linkStyle 5 stroke:#499894,stroke-width:2px
     linkStyle 6 stroke:#499894,stroke-width:2px
+    linkStyle 7 stroke:#499894,stroke-width:2px
 ```
 
 ### Metrics
@@ -2425,6 +2433,7 @@ flowchart TB
         locator["locator 🟢"]
         logger["logger 🟢🌐"]
         logger-console["logger-console 🟢"]
+        mcp["mcp 🟢🌐"]
         metrics["metrics 🟢"]
         oauth["oauth 🟢🌐"]
         schema-file["schema-file 🟢🌐"]
@@ -2444,6 +2453,7 @@ flowchart TB
     testkit-vitest --> locator
     testkit-vitest --> logger
     testkit-vitest --> logger-console
+    testkit-vitest --> mcp
     testkit-vitest --> metrics
     testkit-vitest --> oauth
     testkit-vitest --> schema-file
@@ -2463,6 +2473,7 @@ flowchart TB
     style locator fill:#9C755F,stroke:#9C755F,color:#fff
     style logger fill:#8CD17D,stroke:#8CD17D,color:#fff
     style logger-console fill:#B6992D,stroke:#B6992D,color:#fff
+    style mcp fill:#499894,stroke:#499894,color:#fff
     style metrics fill:#D37295,stroke:#D37295,color:#fff
     style oauth fill:#A0CBE8,stroke:#A0CBE8,color:#fff
     style schema-file fill:#76B7B2,stroke:#76B7B2,color:#fff
@@ -2486,6 +2497,7 @@ flowchart TB
     linkStyle 15 stroke:#BAB0AC,stroke-width:2px
     linkStyle 16 stroke:#BAB0AC,stroke-width:2px
     linkStyle 17 stroke:#BAB0AC,stroke-width:2px
+    linkStyle 18 stroke:#BAB0AC,stroke-width:2px
 ```
 
 ### Trace
