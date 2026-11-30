@@ -45,7 +45,7 @@ interface ServedTool {
     /** Its schema's name, the contract's. */
     api: string
     tool: GGMcpTool
-    listed: JsonObject
+    listed: GGMcpListedTool
     run: GGContractMethodCall
 }
 
@@ -293,7 +293,22 @@ class McpEndpoint {
 
 /** As tools/list sends it, JSON leaving out what is undefined. Only an object is structured output: what every client
  *  revision takes (an earlier one refuses a whole list with another `outputSchema`); any other result is its JSON text. */
-function listedTool(tool: GGMcpTool): JsonObject {
+/** A tool as `tools/list` lists it. */
+export interface GGMcpListedTool {
+    name: string
+    description: string
+    inputSchema: JsonObject
+    outputSchema?: JsonObject
+    annotations?: {
+        title?: string
+        readOnlyHint?: boolean
+        destructiveHint?: boolean
+        idempotentHint?: boolean
+        openWorldHint?: boolean
+    }
+}
+
+function listedTool(tool: GGMcpTool): GGMcpListedTool {
     const {title, readOnly, destructive, idempotent, openWorld} = tool.options;
     const annotations = {
         title,
@@ -309,7 +324,7 @@ function listedTool(tool: GGMcpTool): JsonObject {
         name: tool.name,
         description: tool.description,
         inputSchema: tool.def.input ? jsonSchemaOf(tool.def.input) : {type: "object"},
-        outputSchema: structured ? schemaDescriptionToOpenApi(output) : undefined,
+        outputSchema: structured ? schemaDescriptionToOpenApi(output) as JsonObject : undefined,
         annotations: Object.values(annotations).some(value => value !== undefined) ? annotations : undefined,
     };
 }

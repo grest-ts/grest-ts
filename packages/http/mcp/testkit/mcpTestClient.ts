@@ -2,21 +2,12 @@ import type {GGOutbound} from "@grest-ts/context";
 import {applyOutboundWires, discoveryUrlResolver, nodeDefaultTransport} from "@grest-ts/http";
 import {ERROR, GGContractExecutor, type GGContractMethod, OK, SERVER_ERROR} from "@grest-ts/schema";
 import type {GGMcpEndpoint} from "../src/schema/GGMcpEndpoint";
-import {errorJsonOf, type GGMcpShownError, MCP_PROTOCOL_VERSION, mcpDiscoveryApi, UNKNOWN_TOOL_KEY} from "../src/server/GGMcpServer";
+import {errorJsonOf, type GGMcpListedTool, type GGMcpShownError, MCP_PROTOCOL_VERSION, mcpDiscoveryApi, UNKNOWN_TOOL_KEY} from "../src/server/GGMcpServer";
 
 /** The endpoint has no tool of that name. */
 export const MCP_UNKNOWN_TOOL = ERROR.define("MCP_UNKNOWN_TOOL", 404);
 /** The test cancelled the call: its stream was closed before the result. */
 export const MCP_CANCELLED = ERROR.define("MCP_CANCELLED", 499);
-
-/** A tool as `tools/list` lists it. */
-export interface GGMcpListedTool {
-    name: string
-    description: string
-    inputSchema: Record<string, unknown>
-    outputSchema?: Record<string, unknown>
-    annotations?: Record<string, unknown>
-}
 
 export interface GGMcpRequestOptions {
     /** Sends a progress token; called with each `notifications/progress`. */
@@ -51,7 +42,7 @@ export async function callMcpTool(
     options: GGMcpRequestOptions,
 ): Promise<OK<unknown> | ERROR<string, unknown>> {
     try {
-        const result = await mcpRequest<ToolResult>(endpoint, "tools/call", {name, arguments: args}, options, name);
+        const result = await mcpRequest<ToolResult>(endpoint, "tools/call", {name, arguments: args}, options);
         const text = result.content[0]?.text ?? "";
         if (result.isError) {
             const json = errorJsonOf(JSON.parse(text) as GGMcpShownError);
@@ -80,7 +71,7 @@ export async function listMcpTools(endpoint: GGMcpEndpoint): Promise<GGMcpListed
 }
 
 /** One JSON-RPC request to the endpoint, as the test's caller: its result, or a thrown ERROR. */
-async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: JsonObject, options: GGMcpRequestOptions, toolName?: string): Promise<T> {
+async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: JsonObject, options: GGMcpRequestOptions): Promise<T> {
     const baseUrl = await discoveryUrlResolver(mcpDiscoveryApi(endpoint));
     const outbound: GGOutbound = {
         headers: {
@@ -90,7 +81,7 @@ async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: Js
             "mcp-method": method,
         },
     };
-    if (toolName !== undefined) outbound.headers["mcp-name"] = toolName;
+    if (method === "tools/call") outbound.headers["mcp-name"] = String(params.name);
     const connectionSettings = await applyOutboundWires(endpoint.use, outbound);
     const meta = {
         "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,

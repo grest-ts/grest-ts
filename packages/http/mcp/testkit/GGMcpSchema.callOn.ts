@@ -4,7 +4,8 @@ import {ERROR, type FORBIDDEN, type GGContractApiDefinition, type GGContractMeth
 import {GGMcpEndpoint} from "../src/schema/GGMcpEndpoint";
 import {GGMcpSchema, type GGMcpEntries, type GGMcpToolMethods} from "../src/schema/GGMcpSchema";
 import {GGMcpCall} from "./GGMcpCall";
-import {callMcpTool, type GGMcpListedTool, listMcpTools, type MCP_CANCELLED, type MCP_UNKNOWN_TOOL} from "./mcpTestClient";
+import type {GGMcpListedTool} from "../src/server/GGMcpServer";
+import {callMcpTool, listMcpTools, type MCP_CANCELLED, type MCP_UNKNOWN_TOOL} from "./mcpTestClient";
 
 type McpErrors = typeof SERVER_ERROR.infer | typeof MCP_UNKNOWN_TOOL.infer | typeof MCP_CANCELLED.infer
 
