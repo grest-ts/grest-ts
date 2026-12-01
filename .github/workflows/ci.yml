@@ -86,7 +86,13 @@ jobs:
       - name: Check
         run: npx tsx grest.1.check.ts
 
+      # The channels-redis cluster tests need a cluster of their own: they move slots and fail over.
+      - name: Start Valkey cluster
+        run: sh packages-libs/channels-redis/scripts/valkey-cluster.sh
+
       - name: Test
+        env:
+          GG_TEST_REDIS_CLUSTER_URL: redis://127.0.0.1:7101
         run: npx tsx grest.2.vitest.ts
 
       # We want to make sure build also works.

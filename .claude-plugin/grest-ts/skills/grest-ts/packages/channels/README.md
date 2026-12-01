@@ -285,9 +285,13 @@ test("nothing reaches another tenant", async () => {
 
 - **Subscribing like a browser:** `ctx.callOn(schema).subscribe(channel, params)` opens a real client with the
   context's wires. It resolves after the snapshot and rejects with a refusal; `.on(t.socket[i])` picks an instance.
+- **Asserting a refusal:** `await ctx.callOn(schema).subscribe(channel, params).toBeError(NOT_FOUND)`, as on any
+  test action, with `.withContext({displayMessage: ...})` to check the error's context. A subscribe that succeeds
+  fails the test.
 - **Mocks around a subscribe:** it is a test action, so `.with(mockOf(GitHubApi).canRead.andReturn(true))` or
   `.with(BackchannelApi.mock.resolve.andReturn(...))` answers its `resolve` and `snapshot`. Those mocks stay until the
-  feed closes, so they answer its later resyncs and resubscribes too.
+  feed closes, so they answer its later resyncs and resubscribes too. A mock expects one call by default: add
+  `.atLeastOnce()` when the test resyncs, reconnects or gaps the feed, or the second call fails.
 - **A feed has:**
   - `snapshot`, `snapshots`, `received`, `error`;
   - `expect.<event>`, for `.with()` / `.waitFor()`;

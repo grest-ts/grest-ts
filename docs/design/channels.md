@@ -769,3 +769,16 @@ Owner's decisions on the gaps the kratt migration found, built in this revision:
 
 Still not done: an `@grest-ts/events` outbox example; a per-instance cap on subjects; a snapshot throttle for
 expensive snapshots; revoking one user on every key; a React hook (react-kit).
+
+Round 4 (a review of the above, a randomized test, Redis fault injection in CI):
+
+| Topic | Change |
+|---|---|
+| A gap or queue overflow during a listener-only resync | The next snapshot replaces every listener's state (`a`), not only the new listener's. |
+| Recovery after a gap on the revoke subject | The re-checks the server asks for don't count against `clientResyncsPerSecond`. |
+| A transient failure on the client | Every listener waits for the next snapshot, so whichever comes first repairs all of them. |
+| `resyncEveryMs` with several listeners | A listener skips its timed resync when the subscription had a snapshot within half the period. |
+| `channels-redis` `close()` then `start()` | Subjects still subscribed get a gap on close and are subscribed again on start. |
+| Randomized test | `simulation.test.ts` drives two servers and three clients through random subscribes, publishes (out of order), lost messages and outages, revokes, resyncs, slow and dropped connections; once settled every listener holds the stored state or is closed for lack of access, and nothing leaks. 200 seeds, about 3 s; `GG_CHANNELS_SIM_SEEDS` runs more. |
+| Redis fault injection | CI starts a 6-node Valkey cluster (`scripts/valkey-cluster.sh`). Cluster tests kill a subscriber or publisher connection, move a slot and fail over, and check a gap followed by recovery. |
+| Known limits | A mock held by a test subscribe expects one call by default: `.atLeastOnce()` for feeds that resync. Feeds opened in a nested describe's `beforeAll` close when the top-level suite ends. |

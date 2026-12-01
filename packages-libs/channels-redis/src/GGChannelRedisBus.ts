@@ -363,6 +363,8 @@ export class GGChannelRedisBus implements GGChannelBus {
         if (!connection) return;
         this.closing = true;
         this.connection = undefined;
+        // Still subscribed: nothing arrives until a later start() subscribes them again, so that is a gap.
+        for (const subject of this.subjects.values()) subject.lose();
         const subscribers = [...this.shards.values(), ...(connection.subscriber ? [connection.subscriber] : [])];
         this.shards.clear();
         await Promise.all([

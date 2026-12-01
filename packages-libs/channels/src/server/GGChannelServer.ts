@@ -380,7 +380,8 @@ export class GGChannelServer<TPrincipal = unknown> {
         }
         const now = Date.now();
         if (now - conn.resyncWindow.start >= 1000) conn.resyncWindow = {start: now, count: 0};
-        if (++conn.resyncWindow.count > this.limits.clientResyncsPerSecond) {
+        // A re-check the server asked for (after revokes may have been lost) isn't the client's to ration.
+        if (!member.recheck && ++conn.resyncWindow.count > this.limits.clientResyncsPerSecond) {
             this.sendError(conn, id, new SERVER_ERROR({displayMessage: "Too many resyncs"}), false);
             return;
         }
@@ -474,6 +475,7 @@ export class GGChannelServer<TPrincipal = unknown> {
                 if (member.queueBytes > this.limits.maxQueuedBytes) {
                     member.overflow = true;
                     member.invalidated++;
+                    member.forAll = true;
                     member.queue = [];
                 } else {
                     member.queue.push(queued);
@@ -532,6 +534,8 @@ export class GGChannelServer<TPrincipal = unknown> {
         const batches = new Map<number, Member[]>();
         for (const member of subject.members) {
             member.invalidated++;
+            // Events may be lost for every listener, not only the one a sync in flight is for.
+            member.forAll = true;
             if (member.state !== "live") continue;
             const batch = Math.floor(Math.random() * GAP_RESYNC_BATCHES);
             batches.set(batch, [...batches.get(batch) ?? [], member]);

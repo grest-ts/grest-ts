@@ -87,6 +87,7 @@ class Wire {
     public retryAttempt = 0;
     public retryTimer?: ReturnType<typeof setTimeout>;
     public lastValidationResync = 0;
+    public lastSnapshotAt = 0;
     public listenerResyncPending = false;
     public readonly listeners = new Set<Listener>();
     public readonly wireKey: string;
@@ -314,6 +315,7 @@ export class GGChannelClient {
         wire.synced = true;
         wire.listenerResyncPending = false;
         wire.retryAttempt = 0;
+        wire.lastSnapshotAt = Date.now();
         const forAll = frame.a !== undefined || [...wire.listeners].every(listener => listener.awaitingSnapshot);
         for (const version of wire.channel.snapshotVersions?.(data) ?? []) noteVersion(wire, version.id, version.v);
         wire.fresh = new Set();
@@ -367,8 +369,12 @@ export class GGChannelClient {
             this.failWire(wire, GGContractExecutor.createErrorObj(frame.error));
             return;
         }
+        // Events may be lost meanwhile: whichever snapshot comes next replaces every listener's state.
         wire.synced = false;
-        for (const listener of wire.listeners) listener.setState("stale");
+        for (const listener of wire.listeners) {
+            listener.awaitingSnapshot = true;
+            listener.setState("stale");
+        }
         this.retry(wire, () => this.resync(wire));
     }
 
@@ -383,7 +389,9 @@ export class GGChannelClient {
     private scheduleResync(wire: Wire, listener: Listener, everyMs: number): void {
         listener.resyncTimer = setTimeout(() => {
             if (listener.state === "closed") return;
-            if (wire.synced && this.wires.get(wire.wireKey) === wire) this.resync(wire);
+            // Another listener's timer, or any other resync, may have refreshed the subscription already.
+            const recent = Date.now() - wire.lastSnapshotAt < everyMs / 2;
+            if (!recent && wire.synced && this.wires.get(wire.wireKey) === wire) this.resync(wire);
             this.scheduleResync(wire, listener, everyMs);
         }, everyMs * (0.9 + Math.random() * 0.2));
     }

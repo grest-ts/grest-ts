@@ -167,6 +167,20 @@ describe("GGChannelClient", () => {
         }
     });
 
+    test("after a transient failure the next snapshot replaces every listener's state", async () => {
+        const f = fakeSocket();
+        const first: unknown[] = [];
+        const second: unknown[] = [];
+        f.client.subscribe(Items, {list: "a"}, {snapshot: s => first.push(s)});
+        await flush();
+        await f.frame("s", {i: f.lastId(), k: KEY, d: {count: 0}});
+        f.client.subscribe(Items, {list: "a"}, {snapshot: s => second.push(s)});
+        await f.frame("x", {i: f.lastId(), error: {type: "SERVER_ERROR"}, permanent: false});
+        await f.frame("s", {i: f.lastId(), k: KEY, d: {count: 5}});
+        expect(first).toEqual([{count: 0}, {count: 5}]);
+        expect(second).toEqual([{count: 5}]);
+    });
+
     test("a permanent refusal ends the subscription with onError", async () => {
         const f = fakeSocket();
         f.subscribeAnswers.push({success: false, type: "NOT_FOUND"});

@@ -61,7 +61,11 @@ async function numsub(name: string, sharded = false): Promise<number> {
 
 /** Kill the bus's subscriber connection on the server side, as a failover or a network cut would. */
 async function killSubscriber(b: GGChannelRedisBus): Promise<void> {
-    const name = `${subscriberOf(b).options.connectionName}`;
+    await killClient(subscriberOf(b));
+}
+
+async function killClient(client: Redis): Promise<void> {
+    const name = `${client.options.connectionName}`;
     const list = await admin.client("LIST") as string;
     const id = list.split("\n").find(line => line.includes(` name=${name} `))?.match(/^id=(\d+)/)?.[1];
     if (id === undefined) throw new Error(`No Redis client named ${name}`);
@@ -176,6 +180,25 @@ describe("GGChannelRedisBus", () => {
         await vi.waitFor(() => expect(onB.messages).toEqual([{data: "after"}]));
     });
 
+    test("a killed publisher connection: publish settles, never hangs, and later publishes arrive", async () => {
+        const a = await bus(), b = await bus();
+        const name = subject();
+        const onB = recorder();
+        await b.subscribe(name, onB.handlers).whenLive();
+
+        await killClient((a as any).connection.publisher);
+
+        let timer: NodeJS.Timeout | undefined;
+        const hung = new Promise<string>(resolve => { timer = setTimeout(() => resolve("hung"), 5000); });
+        const outcome = await Promise.race([a.publish(name, {data: "x"}).then(() => "accepted", () => "rejected"), hung]);
+        clearTimeout(timer);
+        expect(outcome).not.toBe("hung");
+        await vi.waitFor(async () => {
+            await a.publish(name, {data: "after"});
+            expect(onB.messages).toContainEqual({data: "after"});
+        }, {timeout: 10_000, interval: 200});
+    });
+
     test("a subscriber link that goes silent is noticed by the ping: gap, reconnect, live again", async () => {
         const proxy = await silentableProxy();
         try {
@@ -281,6 +304,22 @@ describe("GGChannelRedisBus", () => {
 
         await vi.waitFor(() => expect(onB.state.gaps).toBe(1));
         await sub.whenLive();
+    });
+
+    test("a subject subscribed across close and start reports a gap and is subscribed again", async () => {
+        const a = await bus(), b = await bus();
+        const name = subject();
+        const onB = recorder();
+        const sub = b.subscribe(name, onB.handlers);
+        await sub.whenLive();
+
+        await b.close();
+        expect(onB.state.gaps).toBe(1);
+        await b.start();
+        await sub.whenLive();
+        expect(await numsub(name)).toBe(1);
+        await a.publish(name, {data: "after"});
+        await vi.waitFor(() => expect(onB.messages).toEqual([{data: "after"}]));
     });
 
     test("a subscribe Redis refuses (NOPERM) rejects whenLive with Redis's error, and goes live once allowed", async () => {

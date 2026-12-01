@@ -152,7 +152,7 @@ describe("GGChannelServer", () => {
         expect(reads).toHaveLength(2);
         reads[1].resolve(Items.snapshotOf({ids: 2}));
         await tick();
-        expect(c.frames).toEqual([{type: "s", data: {i: 1, k: KEY, d: {ids: 2}}}]);
+        expect(c.frames).toEqual([{type: "s", data: {i: 1, k: KEY, a: 1, d: {ids: 2}}}]);
     });
 
     test("subscribers joining in the same tick share one snapshot read", async () => {
@@ -259,6 +259,21 @@ describe("GGChannelServer", () => {
         await s.publish([added(2)]);
         expect(c.types()).toEqual(["s", "x", "s", "e"]);
         expect(resolve).toHaveBeenCalledTimes(2);
+    });
+
+    test("the re-checks a revoke gap asks for don't count against the client's resync limit", async () => {
+        const bus = new TestBus();
+        const {server: s} = server(bus, {limits: {clientResyncsPerSecond: 1, resyncSpreadMs: 0}});
+        const c = connect(s);
+        await c.subscribe(1);
+        await c.subscribe(2, "b");
+        await tick();
+        bus.gap("gg-channels:v1:~revoke");
+        bus.subs.get("gg-channels:v1:~revoke")?.live.resolve();
+        await c.resync(1);
+        await c.resync(2);
+        await tick();
+        expect(c.frames.filter(f => f.type === "s").map(f => f.data.i)).toEqual([1, 2, 1, 2]);
     });
 
     test("one sync runs at a time: a resync asked for meanwhile makes it read again", async () => {
@@ -408,7 +423,7 @@ describe("GGChannelServer", () => {
         expect(reads).toHaveLength(2);
         reads[1].resolve(Items.snapshotOf({ids: 3}));
         await tick();
-        expect(c.frames).toEqual([{type: "s", data: {i: 1, k: KEY, d: {ids: 3}}}]);
+        expect(c.frames).toEqual([{type: "s", data: {i: 1, k: KEY, a: 1, d: {ids: 3}}}]);
     });
 
     test("publish stops at the first failure and says how many were accepted", async () => {

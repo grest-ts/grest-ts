@@ -109,8 +109,10 @@ endpoint's name is used as is, because the certificate names it, not the node IP
 ## Testing
 
 The tests need a real Redis or Valkey: `GG_TEST_REDIS_URL`, default `redis://localhost:6379`. They fail if it isn't
-there. The cluster tests run only when `GG_TEST_REDIS_CLUSTER_URL` points at a cluster with at least two primaries.
-They move a slot between primaries, so don't point them at a shared cluster.
+there. The cluster tests run only when `GG_TEST_REDIS_CLUSTER_URL` points at a cluster of three primaries, each with
+a replica. They inject faults (kill connections, move a slot, fail over to a replica) and put the topology back after,
+so don't point them at a shared cluster. `scripts/valkey-cluster.sh` starts one in Docker, as CI does:
+`GG_TEST_REDIS_CLUSTER_URL=redis://127.0.0.1:7101`.
 
 For several socket instances in GGTest you don't need this package: the testkit brokers every runtime's
 `GGChannelMemoryBus` into one bus.
