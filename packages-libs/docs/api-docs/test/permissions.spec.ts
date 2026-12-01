@@ -10,7 +10,6 @@ import {
     IsString,
     NOT_AUTHORIZED,
     NOT_FOUND,
-    SERVER_ERROR,
 } from "@grest-ts/schema";
 import {GGAuthority, GGRpc, GGHttpSchema} from "@grest-ts/http";
 import {GGWebSocketSchema} from "@grest-ts/websocket";
@@ -41,7 +40,7 @@ describe("buildContractDoc — permission rendering", () => {
     it("HTTP method renders a requirement with its action and resource, never as public", () => {
         const read = Object.freeze({__permission: "requirement", action: "docs:Read", resource: {type: "docs:doc", id: {field: "docId"}}, hidden: true, errors: [NOT_AUTHORIZED, FORBIDDEN, NOT_FOUND]}) as GGRequirement<"docId">
         const C = new GGContractClass("Docs", {
-            read: {input: IsObject({docId: IsString}), success: IsString, errors: [SERVER_ERROR], permission: read},
+            read: {input: IsObject({docId: IsString}), success: IsString, permission: read},
         });
         const Api = new GGHttpSchema({contract: C as any, pathPrefix: "docs", use: [new GGAuthority("docs")], routes: {read: GGRpc.GET("read")}});
         const doc = buildContractDoc({title: "T", groups: {default: {http: [Api]}}});
@@ -53,7 +52,7 @@ describe("buildContractDoc — permission rendering", () => {
 
     it("HTTP method picks up GG_NO_PERMISSIONS as public", () => {
         const C = new GGContractClass("Pub", {
-            ping: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+            ping: {success: IsString, permission: GG_NO_PERMISSIONS},
         });
         const Api = new GGHttpSchema({contract: C as any, pathPrefix: "pub", routes: {ping: GGRpc.GET("ping")}});
         const doc = buildContractDoc({title: "T", groups: {default: {http: [Api]}}});
@@ -66,7 +65,7 @@ describe("buildContractDoc — permission rendering", () => {
 
     it("HTTP method picks up GG_ANY_PERMISSION", () => {
         const C = new GGContractClass("Any", {
-            x: {success: IsString, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR], permission: GG_ANY_PERMISSION},
+            x: {success: IsString, permission: GG_ANY_PERMISSION},
         });
         const Api = new GGHttpSchema({contract: C as any, pathPrefix: "any", routes: {x: GGRpc.GET("x")}});
         const doc = buildContractDoc({title: "T", groups: {default: {http: [Api]}}});
@@ -77,7 +76,7 @@ describe("buildContractDoc — permission rendering", () => {
 
     it("HTTP method renders single scope", () => {
         const C = new GGContractClass("S", {
-            x: {success: IsString, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR], permission: "items:read"},
+            x: {success: IsString, permission: "items:read"},
         });
         const Api = new GGHttpSchema({contract: C as any, pathPrefix: "s", routes: {x: GGRpc.GET("x")}});
         const doc = buildContractDoc({title: "T", groups: {default: {http: [Api]}}});
@@ -88,7 +87,7 @@ describe("buildContractDoc — permission rendering", () => {
 
     it("HTTP method renders allOf in plain English", () => {
         const C = new GGContractClass("All", {
-            x: {success: IsString, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR], permission: {allOf: ["a", "b"]}},
+            x: {success: IsString, permission: {allOf: ["a", "b"]}},
         });
         const Api = new GGHttpSchema({contract: C as any, pathPrefix: "all", routes: {x: GGRpc.GET("x")}});
         const doc = buildContractDoc({title: "T", groups: {default: {http: [Api]}}});
@@ -98,7 +97,7 @@ describe("buildContractDoc — permission rendering", () => {
 
     it("HTTP method renders anyOf in plain English", () => {
         const C = new GGContractClass("AnyO", {
-            x: {success: IsString, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR], permission: {anyOf: ["a", "b"]}},
+            x: {success: IsString, permission: {anyOf: ["a", "b"]}},
         });
         const Api = new GGHttpSchema({contract: C as any, pathPrefix: "anyo", routes: {x: GGRpc.GET("x")}});
         const doc = buildContractDoc({title: "T", groups: {default: {http: [Api]}}});
@@ -110,7 +109,6 @@ describe("buildContractDoc — permission rendering", () => {
         const C = new GGContractClass("Nest", {
             x: {
                 success: IsString,
-                errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
                 permission: {anyOf: [{allOf: ["a", "b"]}, "c"]},
             },
         });
@@ -124,7 +122,7 @@ describe("buildContractDoc — permission rendering", () => {
         const C = new GGDuplexContract("Sock", {
             connect: {},
             clientToServer: {
-                send: {input: IsString, success: IsString, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR], permission: "chat:write"},
+                send: {input: IsString, success: IsString, permission: "chat:write"},
             },
             serverToClient: {
                 push: {input: IsString, permission: GG_NO_PERMISSIONS},
@@ -142,9 +140,9 @@ describe("buildContractDoc — permission rendering", () => {
 
     it("WS schema.connectPermission propagates to ContractDoc", () => {
         const C = new GGDuplexContract("Feat", {
-            connect: {permission: {anyOf: ["admin", "owner"]}, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR]},
+            connect: {permission: {anyOf: ["admin", "owner"]}},
             clientToServer: {
-                ping: {success: IsString, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR], permission: "chat:read"},
+                ping: {success: IsString, permission: "chat:read"},
             },
             serverToClient: {},
         });

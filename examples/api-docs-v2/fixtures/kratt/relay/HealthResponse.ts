@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
-import {GGContractClass, IsObject, IsString, IsNumber, SERVER_ERROR } from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString, IsNumber} from "@grest-ts/schema"
 
 export const IsHealthResponse = IsObject({
     status: IsString,
@@ -14,7 +14,6 @@ export type HealthResponse = typeof IsHealthResponse.infer
 export const HealthApiContract = new GGContractClass("HealthApi", {
     health: {
         success: IsHealthResponse,
-        errors: [SERVER_ERROR],
     }
 })
 

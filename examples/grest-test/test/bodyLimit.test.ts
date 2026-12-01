@@ -1,6 +1,6 @@
 import http from "node:http"
 import {GG_TEST_RUNNER, GGTest} from "@grest-ts/testkit"
-import {GGContractClass, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString} from "@grest-ts/schema"
 import {BodyLimitRuntime} from "../src/BodyLimitRuntime"
 
 function urlFor(apiName: string): string {
@@ -69,7 +69,7 @@ describe("HTTP request body size limit", () => {
 
     test("invalid maxBodyBytes is rejected at contract-definition time", () => {
         expect(() => new GGContractClass("BadBodyLimit", {
-            x: {input: IsObject({data: IsString}), success: IsString, errors: [SERVER_ERROR], maxBodyBytes: -1},
+            x: {input: IsObject({data: IsString}), success: IsString, maxBodyBytes: -1},
         })).toThrow(/maxBodyBytes/)
     })
 })

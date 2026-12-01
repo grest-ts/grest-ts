@@ -1,4 +1,4 @@
-import {GGContractClass, IsObject, IsString, IsNumber, IsBoolean, IsLiteral, IsArray, SERVER_ERROR } from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString, IsNumber, IsBoolean, IsLiteral, IsArray} from "@grest-ts/schema"
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
 import {UNAUTHORIZED, NOT_FOUND, NAME_TAKEN, AGENT_NOT_RUNNING} from "./errors"
 import {GG_USER_TOKEN, GG_ORG_TOKEN} from "../auth/AuthContext"
@@ -153,82 +153,82 @@ export type TaskService = typeof IsTaskService.infer
 export const TaskApiContract = new GGContractClass("TaskApi", {
     list: {
         success: IsArray(IsTask),
-        errors: [UNAUTHORIZED, SERVER_ERROR],
+        errors: [UNAUTHORIZED],
     },
     get: {
         input: IsTaskIdRequest,
         success: IsTask,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     spawn: {
         input: IsSpawnTaskRequest,
         success: IsTaskResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, NAME_TAKEN, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND, NAME_TAKEN],
     },
     resume: {
         input: IsTaskIdRequest,
         success: IsTaskResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     retrySpawn: {
         input: IsTaskIdRequest,
         success: IsTaskResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     stop: {
         input: IsTaskIdRequest,
         success: IsTaskResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     archive: {
         input: IsTaskIdRequest,
         success: IsTaskResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     delete: {
         input: IsTaskIdRequest,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     rename: {
         input: IsRenameTaskRequest,
         success: IsTaskResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, NAME_TAKEN, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND, NAME_TAKEN],
     },
     syncCredentials: {
         input: IsTaskIdRequest,
         success: IsSyncCredentialsResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     snapshotAsImage: {
         input: IsSnapshotAsImageRequest,
         success: IsSnapshotAsImageResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     reconcile: {
         success: IsReconcileResponse,
-        errors: [UNAUTHORIZED, SERVER_ERROR],
+        errors: [UNAUTHORIZED],
     },
     listServices: {
         input: IsTaskIdRequest,
         success: IsListServicesResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, AGENT_NOT_RUNNING, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND, AGENT_NOT_RUNNING],
     },
     syncServices: {
         input: IsTaskIdRequest,
         success: IsListServicesResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, AGENT_NOT_RUNNING, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND, AGENT_NOT_RUNNING],
     },
     restartService: {
         input: IsServiceActionRequest,
-        errors: [UNAUTHORIZED, NOT_FOUND, AGENT_NOT_RUNNING, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND, AGENT_NOT_RUNNING],
     },
     stopService: {
         input: IsServiceActionRequest,
-        errors: [UNAUTHORIZED, NOT_FOUND, AGENT_NOT_RUNNING, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND, AGENT_NOT_RUNNING],
     },
     setServicesPublic: {
         input: IsObject({taskId: IsTaskId, public: IsBoolean}),
-        errors: [UNAUTHORIZED, NOT_FOUND, AGENT_NOT_RUNNING, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND, AGENT_NOT_RUNNING],
     },
 })
 

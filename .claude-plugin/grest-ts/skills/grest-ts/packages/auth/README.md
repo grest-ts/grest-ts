@@ -360,9 +360,9 @@ List the same wire in the socket schema's `use`; per-message permissions are dec
 contract. The handshake is gated to a fresh token, and every reconnect re-gates.
 
 ```ts
-// authed socket → connect.errors = [NOT_AUTHORIZED, SERVER_ERROR]
+// authed socket: the wire's NOT_AUTHORIZED at the handshake needs no listing
 export const LiveApiContract = new GGDuplexContract("LiveApi", {
-  connect: {errors: [NOT_AUTHORIZED, SERVER_ERROR]},
+  connect: {},
   clientToServer: {/* … per-message permissions … */},
   serverToClient: {/* … */},
 })

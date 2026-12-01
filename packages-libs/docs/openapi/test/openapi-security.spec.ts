@@ -6,7 +6,6 @@ import {
     GGContractClass,
     IsString,
     NOT_AUTHORIZED,
-    SERVER_ERROR,
 } from "@grest-ts/schema";
 import {GGRpc, GGHttpSchema} from "@grest-ts/http";
 import {toOpenApi} from "../src/toOpenApi";
@@ -15,7 +14,6 @@ function makeApi(name: string, methodName: string, permission: any) {
     const contract = new GGContractClass(name, {
         [methodName]: {
             success: IsString,
-            errors: permission === GG_NO_PERMISSIONS ? [SERVER_ERROR] : [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
             permission,
         },
     });

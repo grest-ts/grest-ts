@@ -1,4 +1,4 @@
-import {GGContractClass, IsArray, IsObject, IsString, SERVER_ERROR } from "@grest-ts/schema"
+import {GGContractClass, IsArray, IsObject, IsString} from "@grest-ts/schema"
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
 import {ALREADY_EXISTS, NOT_FOUND, UNAUTHORIZED} from "./errors"
 import {IsOrganization, IsOrgId} from "./schemas"
@@ -25,31 +25,31 @@ export const IsSetHetznerCredentialsRequest = IsObject({
 export const OrganizationApiContract = new GGContractClass("OrganizationApi", {
     list: {
         success: IsArray(IsOrganization),
-        errors: [UNAUTHORIZED, SERVER_ERROR],
+        errors: [UNAUTHORIZED],
     },
     get: {
         input: IsOrgIdRequest,
         success: IsOrganization,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     create: {
         input: IsCreateOrgRequest,
         success: IsOrganization,
-        errors: [UNAUTHORIZED, ALREADY_EXISTS, SERVER_ERROR],
+        errors: [UNAUTHORIZED, ALREADY_EXISTS],
     },
     update: {
         input: IsUpdateOrgRequest,
         success: IsOrganization,
-        errors: [UNAUTHORIZED, NOT_FOUND, ALREADY_EXISTS, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND, ALREADY_EXISTS],
     },
     delete: {
         input: IsOrgIdRequest,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     setHetznerCredentials: {
         input: IsSetHetznerCredentialsRequest,
         success: IsOrganization,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
 })
 

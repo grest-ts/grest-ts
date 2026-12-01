@@ -2,12 +2,9 @@ import {
     GGWebSocketSchema,
 } from "@grest-ts/websocket"
 import {
-    FORBIDDEN,
-    GG_NO_PERMISSIONS,
+        GG_NO_PERMISSIONS,
     GGDuplexContract,
     IsString,
-    NOT_AUTHORIZED,
-    SERVER_ERROR,
 } from "@grest-ts/schema"
 import {AppPermission, TEST_RESOLVER_THROW_SCOPE, TEST_SCOPES_WIRE} from "./PermissionsApi"
 
@@ -16,30 +13,26 @@ export const WS_TEST_RESOLVER_THROW_SCOPE = TEST_RESOLVER_THROW_SCOPE
 
 // ---- Contract: a multiplex socket (no connect permission). ----
 export const WsPermissionsApiContract = new GGDuplexContract("WsPermissionsApi", {
-    connect: {errors: [SERVER_ERROR]},
+    connect: {},
     clientToServer: {
         publicMessage: {
             input: IsString,
             success: IsString,
-            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS,
         },
         needsRead: {
             input: IsString,
             success: IsString,
-            errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
             permission: AppPermission.Read,
         },
         needsAllReadWrite: {
             input: IsString,
             success: IsString,
-            errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
             permission: {allOf: [AppPermission.Read, AppPermission.Write]},
         },
         needsAnyReadOrAdmin: {
             input: IsString,
             success: IsString,
-            errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
             permission: {anyOf: [AppPermission.Read, AppPermission.Admin]},
         },
     },
@@ -63,12 +56,10 @@ export const WsPermissionsApi = new GGWebSocketSchema({
 export const WsFeaturePermissionsApiContract = new GGDuplexContract("WsFeaturePermissionsApi", {
     connect: {
         permission: AppPermission.Admin,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
     },
     clientToServer: {
         ping: {
             success: IsString,
-            errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
             permission: AppPermission.Read,
         },
     },

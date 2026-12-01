@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
-import {GGContractClass, IsNumber, IsObject, IsString, SERVER_ERROR, VALIDATION_ERROR, GG_NO_PERMISSIONS } from "@grest-ts/schema";
+import {GGContractClass, IsNumber, IsObject, IsString, GG_NO_PERMISSIONS } from "@grest-ts/schema";
 import {intlLocaleHeader} from "@grest-ts/intl";
 
 // ---------------------------------------------------------
@@ -27,7 +27,6 @@ export const LanguageTestApiContract = new GGContractClass("LanguageTestApi", {
     echo: {
         input: IsLanguageTestRequest,
         success: IsLanguageTestResponse,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     }
 })

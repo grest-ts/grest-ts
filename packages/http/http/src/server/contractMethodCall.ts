@@ -6,12 +6,13 @@ import {GGHttpPermissionsChecker} from "../schema/GGHttpPermissionsChecker";
 import {GGAuthority} from "../schema/GGAuthority";
 import "../schema/GGAuthority.node.js";
 import {GGRpcMetrics} from "./GGRpcMetrics";
+import {markRefusal} from "./refusal";
 
 export interface GGContractMethodCallConfig {
     /** The contract's name: what the authority and the logs see as the call's api. */
     api: string
     method: string
-    /** The `transport` label of the call's metrics: `http`, `mcp`. */
+    /** The `transport` label of the call's metrics: `http`, `mcp`, `ws`. */
     transport: string
     contract: GGContractMethod
     implementation: object
@@ -19,6 +20,8 @@ export interface GGContractMethodCallConfig {
     use: readonly GGTransportMiddleware[]
     /** The transport's own input parsing (an HTTP codec's); by default the contract's input schema. */
     validateInput?: (rawInput: unknown) => unknown
+    /** Scopes the wires already granted (a socket's, at connect); by default the wires are asked on every call. */
+    grantedScopes?: ReadonlyArray<ReadonlyArray<string>>
 }
 
 /** Runs one call of a contract method once its transport has read the request and run its middleware. Never throws. */
@@ -41,19 +44,26 @@ export function contractMethodCall(config: GGContractMethodCallConfig): GGContra
     const labels = {...call, transport: config.transport};
     const logAs = {name: api};
     const validate = config.validateInput ?? ((rawInput: unknown) => GGContractExecutor.parseInput(contract.input, rawInput));
+    const {grantedScopes} = config;
 
     return async (rawInput) => {
         const startTime = performance.now();
         let result: OK<unknown> | ERROR<string, unknown>;
+        let ranImplementation = false;
         try {
-            await permissionsChecker.assert(api, method, scopes);
+            if (grantedScopes) permissionsChecker.assertGrants(api, method, grantedScopes, scopes);
+            else await permissionsChecker.assert(api, method, scopes);
             const input = validate(rawInput);
             if (authority) await authority.authorize(call, requirements, input);
             // checkPermissionsAtStart guarantees an authority when there are requirements; fail closed if it was bypassed.
             else if (requirements.length) throw new Error(`${api}.${method} has requirements but no authority`);
-            result = {success: true, type: "OK", data: await implFn(input)};
+            ranImplementation = true;
+            const data = await implFn(input);
+            if (data instanceof ERROR) throw data;
+            result = {success: true, type: "OK", data};
         } catch (error: unknown) {
             const failed: ERROR<string, unknown> = ERROR.fromUnknown(error);
+            if (!ranImplementation) markRefusal(failed);
             if (failed instanceof SERVER_ERROR || (failed as ERROR<string, unknown>).hasDebugContext()) GGLog.error(logAs, failed);
             result = failed;
         }

@@ -1,9 +1,9 @@
 import {describe, expect, it} from "vitest"
-import {GGContractClass, IsString, SERVER_ERROR} from "@grest-ts/schema"
+import {GGContractClass, IsString} from "@grest-ts/schema"
 import {GGLocatorScope} from "@grest-ts/locator"
 import "./GGContractClass.implement"
 
-const methods = {ping: {success: IsString, errors: [SERVER_ERROR]}}
+const methods = {ping: {success: IsString}}
 const impl = () => ({ping: async () => "pong"})
 
 describe("implement registers a contract for callOn", () => {

@@ -1,5 +1,5 @@
 import {describe, it, expect, beforeEach} from "vitest";
-import {IsString, IsObject, SERVER_ERROR, GG_NO_PERMISSIONS, GGDuplexContract } from "@grest-ts/schema";
+import {IsString, IsObject, GG_NO_PERMISSIONS, GGDuplexContract } from "@grest-ts/schema";
 import {GGHttpServer} from "@grest-ts/http";
 import {GGWebSocketSchema} from "@grest-ts/websocket";
 import {GGAsyncApiDocsGroups} from "../src/GGAsyncApiDocsGroups";
@@ -7,7 +7,7 @@ import {GGAsyncApiDocsGroups} from "../src/GGAsyncApiDocsGroups";
 const ChatContract = new GGDuplexContract("ChatApi", {
     connect: {},
     clientToServer: {
-        send: {input: IsObject({text: IsString}), success: IsObject({id: IsString}), errors: [SERVER_ERROR],
+        send: {input: IsObject({text: IsString}), success: IsObject({id: IsString}),
             permission: GG_NO_PERMISSIONS
         }
     },
@@ -20,7 +20,7 @@ const ChatContract = new GGDuplexContract("ChatApi", {
 const NotificationContract = new GGDuplexContract("NotificationApi", {
     connect: {},
     clientToServer: {
-        subscribe: {input: IsObject({topic: IsString}), success: IsObject({ok: IsString}), errors: [SERVER_ERROR],
+        subscribe: {input: IsObject({topic: IsString}), success: IsObject({ok: IsString}),
             permission: GG_NO_PERMISSIONS
         }
     },

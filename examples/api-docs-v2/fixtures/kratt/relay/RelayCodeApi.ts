@@ -1,4 +1,4 @@
-import {GGContractClass, IsObject, IsString, IsNumber, IsBoolean, IsArray, SERVER_ERROR } from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString, IsNumber, IsBoolean, IsArray} from "@grest-ts/schema"
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
 import {GG_RELAY_TOKEN} from "./RelayAuthContext.js"
 
@@ -102,31 +102,25 @@ export const RelayCodeApiContract = new GGContractClass("RelayCodeApi", {
     changedFiles: {
         input: IsChangedFilesRequest,
         success: IsChangedFilesResponse,
-        errors: [SERVER_ERROR],
     },
     commits: {
         input: IsWorkspaceIdRequest,
         success: IsCommitsResponse,
-        errors: [SERVER_ERROR],
     },
     fileDiff: {
         input: IsFileDiffRequest,
         success: IsFileDiffResponse,
-        errors: [SERVER_ERROR],
     },
     saveFile: {
         input: IsSaveFileRequest,
         success: IsSaveFileResponse,
-        errors: [SERVER_ERROR],
     },
     discardFile: {
         input: IsDiscardFileRequest,
-        errors: [SERVER_ERROR],
     },
     fileTree: {
         input: IsWorkspaceIdRequest,
         success: IsFileTreeResponse,
-        errors: [SERVER_ERROR],
     },
 })
 

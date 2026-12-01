@@ -1,5 +1,5 @@
 import {GGRawWebSocketSchema} from "@grest-ts/websocket"
-import {GGRawSocketContract, IsObject, IsString, NOT_AUTHORIZED, SERVER_ERROR} from "@grest-ts/schema"
+import {GGRawSocketContract, IsObject, IsString, NOT_AUTHORIZED} from "@grest-ts/schema"
 import {AuthedSocketMiddleware} from "./AuthedSocketApi"
 
 /**
@@ -10,7 +10,7 @@ import {AuthedSocketMiddleware} from "./AuthedSocketApi"
 export const RawEchoApiContract = new GGRawSocketContract("RawEchoApi", {
     connect: {
         input: IsObject({room: IsString}),
-        errors: [NOT_AUTHORIZED, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED],
     },
 })
 

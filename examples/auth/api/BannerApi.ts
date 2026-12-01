@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
-import {FORBIDDEN, GGContractClass, IsNumber, IsObject, IsString, NOT_AUTHORIZED, SERVER_ERROR, GG_NO_PERMISSIONS} from "@grest-ts/schema"
+import {GGContractClass, IsNumber, IsObject, IsString, NOT_AUTHORIZED, GG_NO_PERMISSIONS} from "@grest-ts/schema"
 import {USER_TOKEN_WIRE, UserPermission} from "./auth/UserAuth"
 
 export const IsBannerState = IsObject({
@@ -12,13 +12,12 @@ export const BannerApiContract = new GGContractClass("BannerApi", {
     // Returns current click count — anyone authenticated can read it.
     bannerStatus: {
         success: IsObject({count: IsNumber}),
-        errors: [NOT_AUTHORIZED, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED],
         permission: GG_NO_PERMISSIONS,
     },
     // Increments click counter. Requires permission.
     clickBanner: {
         success: IsBannerState,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
         permission: UserPermission.CAN_UPDATE_RED_BANNER_COUNTER,
     },
 })

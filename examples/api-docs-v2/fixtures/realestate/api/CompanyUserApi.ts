@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http";
-import {IsArray, IsObject, IsString, IsNumber, IsEnum, IsBit, IsLiteral, IsTuple, GGContractClass, FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR, VALIDATION_ERROR } from "@grest-ts/schema";
+import {IsArray, IsObject, IsString, IsNumber, IsEnum, IsBit, IsLiteral, IsTuple, GGContractClass, FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND} from "@grest-ts/schema";
 import {IsCompanyId} from "./CompanyApi";
 import {IsEmail, IsPhone, IsUserId} from "../Brands";
 import {GG_USER_AUTH} from "../middleware/UserAuthHeader";
@@ -193,32 +193,32 @@ export const CompanyUserApiContract = new GGContractClass("CompanyUserApi", {
     login: {
         input: IsCompanyAuthRequest,
         success: IsAuthCompanyJwt,
-        errors: [NOT_FOUND, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_FOUND],
     },
     getForSelect: {
         input: IsCompanyUserGetForSelectRequest,
         success: IsCompanyUserGetForSelectResponse,
-        errors: [NOT_AUTHORIZED, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED],
     },
     list: {
         input: IsCompanyUserListRequest,
         success: IsCompanyUsersResponse,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN],
     },
     get: {
         input: IsCompanyUserGetRequest,
         success: IsCompanyUser,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     },
     update: {
         input: IsUpdateCompanyUserRequest,
         success: undefined as undefined,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     },
     create: {
         input: IsCreateCompanyUserRequest,
         success: IsCreateCompanyUserResponse,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN],
     }
 })
 

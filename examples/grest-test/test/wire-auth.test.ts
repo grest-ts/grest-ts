@@ -28,7 +28,8 @@ describe("single-token wire — HTTP end-to-end", () => {
     })
 
     test("authed schema rejects anonymous at the wire (NOT_AUTHORIZED)", async () => {
-        await expect(callOn(WireUserApi).me()).rejects.toThrow(/NOT_AUTHORIZED/)
+        // A wire's refusal isn't in a public method's error type, but arrives as itself, not SERVER_ERROR.
+        expect(await callOn(WireUserApi).me().result()).toMatchObject({type: "NOT_AUTHORIZED"})
     })
 
     test("authed schema returns the durable principal after auth", async () => {

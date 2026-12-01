@@ -12,6 +12,7 @@ import {GG_COOKIE_WRITES} from "../schema/GGCookie";
 import {GGHttpServer} from "./GGHttpServer";
 import {GGLog} from "@grest-ts/logger";
 import {contractMethodCall} from "./contractMethodCall";
+import {markRefusal} from "./refusal";
 import {abortedOnClose, GGCall} from "./GGCall";
 import {wireChallengeOf} from "../schema/GGWireContextKey.node.js";
 
@@ -99,14 +100,23 @@ function setupRoutes<TContract extends GGContractApiDefinition>(
             GGCall.SIGNAL.set(abortedOnClose(res));
             let rpcResult: ERROR<string, unknown> | OK<unknown>
             try {
-                rpcResult = await call(await requestParser.readRequest(req))
+                const input = await requestParser.readRequest(req).catch((error: unknown) => {
+                    const refused = ERROR.fromUnknown(error)
+                    markRefusal(refused)
+                    throw refused
+                })
+                rpcResult = await call(input)
                 await requestParser.sendResponse(res, rpcResult) // can throw
             } catch (error: unknown) {
                 rpcResult = ERROR.fromUnknown(error)
                 // A refusing wire's challenge (RFC 6750); wires run in readRequest.
                 const challenge = wireChallengeOf(rpcResult)
                 if (challenge) res.setHeader("www-authenticate", challenge)
-                await requestParser.sendResponse(res, rpcResult) // Does not throw
+                await requestParser.sendResponse(res, rpcResult).catch(async (unlisted: unknown) => {
+                    // An error the contract can't answer with (a wire's own, unlisted) goes out as SERVER_ERROR.
+                    rpcResult = ERROR.fromUnknown(unlisted)
+                    await requestParser.sendResponse(res, rpcResult)
+                })
                 GGLog.error(httpSchema, rpcResult)
             }
             return rpcResult.type

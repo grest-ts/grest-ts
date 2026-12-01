@@ -1,6 +1,6 @@
 import type http from "http";
 import {ERROR, GGContractExecutor, GGContractMethod, GGErrorData, GGSchemaNonJsonDefinition, OK, isNonJsonDef} from "@grest-ts/schema";
-import {ClientHttpRouteToRpcTransformServerConfig, applyResponseMiddleware} from "@grest-ts/http";
+import {ClientHttpRouteToRpcTransformServerConfig, applyResponseMiddleware, errorResponseSchema} from "@grest-ts/http";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 
 export class GGFileDownloadResponseBuilder {
@@ -44,7 +44,7 @@ export class GGFileDownloadResponseBuilder {
     }
 
     private makeError(rpcResult: ERROR<string, unknown>): string {
-        const schema = GGContractExecutor.getResponseSchema(this.contract, rpcResult);
+        const schema = errorResponseSchema(this.contract, rpcResult);
         return '{' +
             '"success":false,' +
             '"type":' + JSON.stringify(rpcResult.type) + ',' +

@@ -1,4 +1,4 @@
-import {GGContractClass, IsObject, IsString, IsNumber, IsBoolean, IsArray, SERVER_ERROR } from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString, IsNumber, IsBoolean, IsArray} from "@grest-ts/schema"
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
 import {UNAUTHORIZED, NOT_FOUND} from "./errors"
 import {GG_USER_TOKEN, GG_ORG_TOKEN} from "../auth/AuthContext"
@@ -104,31 +104,31 @@ export const CodeReviewApiContract = new GGContractClass("CodeReviewApi", {
     changedFiles: {
         input: IsChangedFilesRequest,
         success: IsChangedFilesResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     commits: {
         input: IsTaskIdRequest,
         success: IsCommitsResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     fileDiff: {
         input: IsFileDiffRequest,
         success: IsFileDiffResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     saveFile: {
         input: IsSaveFileRequest,
         success: IsSaveFileResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     discardFile: {
         input: IsDiscardFileRequest,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     fileTree: {
         input: IsTaskIdRequest,
         success: IsFileTreeResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
 })
 

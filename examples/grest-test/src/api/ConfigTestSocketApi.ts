@@ -1,5 +1,5 @@
 import {GGWebSocketSchema} from "@grest-ts/websocket"
-import {GGDuplexContract, SERVER_ERROR, GG_NO_PERMISSIONS} from "@grest-ts/schema";
+import {GGDuplexContract, GG_NO_PERMISSIONS} from "@grest-ts/schema";
 import {IsConfigTestResponse} from "./ConfigTestApi";
 
 // ---------------------------------------------------------
@@ -7,11 +7,10 @@ import {IsConfigTestResponse} from "./ConfigTestApi";
 // ---------------------------------------------------------
 
 export const ConfigTestSocketApiContract = new GGDuplexContract("ConfigTestSocketApi", {
-    connect: {errors: [SERVER_ERROR]},
+    connect: {},
     clientToServer: {
         getWatchedValue: {
             success: IsConfigTestResponse,
-            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS
         }
     },

@@ -1,4 +1,4 @@
-import {GGContractClass, IsObject, IsString, IsNumber, IsLiteral, IsArray, SERVER_ERROR } from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString, IsNumber, IsLiteral, IsArray} from "@grest-ts/schema"
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
 import {UNAUTHORIZED, NOT_FOUND} from "./errors"
 import {GG_USER_TOKEN, GG_ORG_TOKEN} from "../auth/AuthContext"
@@ -50,16 +50,16 @@ export const ProjectImageApiContract = new GGContractClass("ProjectImageApi", {
     list: {
         input: IsListProjectImagesRequest,
         success: IsArray(IsProjectImage),
-        errors: [UNAUTHORIZED, SERVER_ERROR],
+        errors: [UNAUTHORIZED],
     },
     get: {
         input: IsProjectImageIdRequest,
         success: IsProjectImage,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     delete: {
         input: IsProjectImageIdRequest,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
 })
 

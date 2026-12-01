@@ -1,4 +1,4 @@
-import {GGContractClass, IsObject, IsString, IsNumber, IsLiteral, IsArray, SERVER_ERROR } from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString, IsNumber, IsLiteral, IsArray} from "@grest-ts/schema"
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
 import {UNAUTHORIZED, NOT_FOUND, NAME_TAKEN} from "./errors"
 import {GG_USER_TOKEN, GG_ORG_TOKEN} from "../auth/AuthContext"
@@ -43,21 +43,21 @@ const IsBaseImageResponse = IsObject({baseImage: IsBaseImage})
 export const BaseImageApiContract = new GGContractClass("BaseImageApi", {
     list: {
         success: IsArray(IsBaseImage),
-        errors: [UNAUTHORIZED, SERVER_ERROR],
+        errors: [UNAUTHORIZED],
     },
     get: {
         input: IsBaseImageIdRequest,
         success: IsBaseImage,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     build: {
         input: IsBuildBaseImageRequest,
         success: IsBaseImageResponse,
-        errors: [UNAUTHORIZED, NAME_TAKEN, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NAME_TAKEN],
     },
     delete: {
         input: IsBaseImageIdRequest,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
 })
 

@@ -1,4 +1,4 @@
-import {GGContractClass, IsObject, IsString, IsLiteral, SERVER_ERROR } from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString, IsLiteral} from "@grest-ts/schema"
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
 import {UNAUTHORIZED, NOT_FOUND} from "./errors"
 import {GG_USER_TOKEN, GG_ORG_TOKEN} from "../auth/AuthContext"
@@ -21,7 +21,7 @@ export const TerminalAccessApiContract = new GGContractClass("TerminalAccessApi"
     getAccessToken: {
         input: IsGetAccessTokenRequest,
         success: IsGetAccessTokenResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
 })
 

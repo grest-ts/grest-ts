@@ -1,5 +1,5 @@
 import {GGWebSocketSchema} from "@grest-ts/websocket"
-import {IsBoolean, IsObject, IsString, NOT_AUTHORIZED, SERVER_ERROR, VALIDATION_ERROR, GG_NO_PERMISSIONS, GGDuplexContract } from "@grest-ts/schema";
+import {IsBoolean, IsObject, IsString, NOT_AUTHORIZED, GG_NO_PERMISSIONS, GGDuplexContract } from "@grest-ts/schema";
 import {IsChecklistItem} from "./ChecklistApi"
 import {GG_USER_AUTH_TOKEN} from "./auth/UserAuth"
 
@@ -23,13 +23,12 @@ export const IsUpdateItemRequest = IsObject({
 
 export const ChecklistNotificationApiContract = new GGDuplexContract("ChecklistNotificationApi", {
     connect: {
-        errors: [NOT_AUTHORIZED, SERVER_ERROR]
+        errors: [NOT_AUTHORIZED]
     },
     clientToServer: {
         updateItem: {
             input: IsUpdateItemRequest,
             success: IsUpdateItemResponse,
-            errors: [VALIDATION_ERROR, SERVER_ERROR],
             permission: GG_NO_PERMISSIONS
         },
         askMeAmIHere: {permission: GG_NO_PERMISSIONS}
@@ -41,7 +40,6 @@ export const ChecklistNotificationApiContract = new GGDuplexContract("ChecklistN
         },
         areYouThere: {
             success: IsBoolean,
-            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS
         }
     }

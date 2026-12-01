@@ -1,4 +1,4 @@
-import {GGContractClass, IsObject, IsString, IsNumber, IsLiteral, IsArray, SERVER_ERROR } from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString, IsNumber, IsLiteral, IsArray} from "@grest-ts/schema"
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
 import {GG_RELAY_TOKEN} from "./RelayAuthContext.js"
 import {IsAgentId} from "../hub/schemas.js"
@@ -47,25 +47,21 @@ export const RelayAgentApiContract = new GGContractClass("RelayAgentApi", {
     /** List agents with live status (lifecycle) and activity (working/idle/no-session). */
     list: {
         success: IsListResponse,
-        errors: [SERVER_ERROR],
     },
     /** Launch a new agent in a fresh tmux session. */
     launch: {
         input: IsLaunchInput,
         success: IsAgentResponse,
-        errors: [SERVER_ERROR],
     },
     /** Stop an agent's tmux session (kills claude). Registry entry stays. */
     stop: {
         input: IsAgentIdInput,
         success: IsAgentResponse,
-        errors: [SERVER_ERROR],
     },
     /** Relaunch a stopped/suspended agent, with `claude --resume` if a session-id is known. */
     resume: {
         input: IsAgentIdInput,
         success: IsAgentResponse,
-        errors: [SERVER_ERROR],
     },
     /**
      * Soft-delete: kill tmux + mark status="deleted", keep the entry so the
@@ -75,7 +71,6 @@ export const RelayAgentApiContract = new GGContractClass("RelayAgentApi", {
      */
     delete: {
         input: IsAgentIdInput,
-        errors: [SERVER_ERROR],
     },
     /**
      * Hard-delete a soft-deleted agent. Drops the registry entry AND removes
@@ -84,12 +79,10 @@ export const RelayAgentApiContract = new GGContractClass("RelayAgentApi", {
      */
     purge: {
         input: IsAgentIdInput,
-        errors: [SERVER_ERROR],
     },
     /** Mark every running agent as suspended (called pre-VM-stop). */
     suspendAll: {
         success: IsSuspendResponse,
-        errors: [SERVER_ERROR],
     },
 })
 

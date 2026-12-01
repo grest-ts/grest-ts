@@ -1,5 +1,5 @@
 import {GGHeader, GGHttpSchema, GGRpc} from "@grest-ts/http"
-import {ERROR, FORBIDDEN, GG_NO_PERMISSIONS, GGContractClass, IsObject, IsRecord, IsString, NOT_AUTHORIZED, SERVER_ERROR} from "@grest-ts/schema"
+import {ERROR, FORBIDDEN, GG_NO_PERMISSIONS, GGContractClass, IsObject, IsRecord, IsString, NOT_AUTHORIZED} from "@grest-ts/schema"
 import {IsGGAccessTokenData} from "@grest-ts/auth"
 import {GGInternalOnly} from "@grest-ts/service-auth"
 
@@ -13,13 +13,13 @@ export const GGOAuthServiceApiContract = new GGContractClass("GGOAuthServiceApi"
     token: {
         input: IsObject({resource: IsString}),
         success: IsGGAccessTokenData,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN],
         permission: GG_NO_PERMISSIONS,
     },
     exchange: {
         input: IsObject({subjectToken: IsString, resource: IsString, params: IsRecord(IsString, IsString)}),
         success: IsGGAccessTokenData,
-        errors: [NOT_AUTHORIZED, SUBJECT_TOKEN_INVALID, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, SUBJECT_TOKEN_INVALID, FORBIDDEN],
         permission: GG_NO_PERMISSIONS,
     },
 })

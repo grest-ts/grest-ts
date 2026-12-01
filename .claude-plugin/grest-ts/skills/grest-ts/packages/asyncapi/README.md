@@ -110,10 +110,10 @@ For mixed HTTP + WebSocket setups, see [`@grest-ts/api-docs`](@pkg/api-docs) —
 
 | Contract shape | AsyncAPI emission |
 |---|---|
-| `clientToServer` with `success` and/or `errors` | `action: send` + `reply` listing success and each error message |
-| `clientToServer` with no `success` and no `errors` | `action: send` (fire-and-forget; no reply block) |
-| `serverToClient` with `input` only | `action: receive` (server push; no reply block) |
-| `serverToClient` with `success`/`errors` | `action: receive` + `reply` (server-initiated request/response) |
+| `clientToServer` with `success` | `action: send` + `reply` listing success and each error message |
+| `clientToServer` with no `success` | `action: send` (fire-and-forget; no reply block, as the socket sends it) |
+| `serverToClient` with no `success` | `action: receive` (server push; no reply block) |
+| `serverToClient` with `success` | `action: receive` + `reply` (server-initiated request/response) |
 
 Every message gets a stable id (`<ChannelName>_<methodName>[_request|_response|_error_<TYPE>]`) so spec consumers can deep-link to a particular interaction.
 
