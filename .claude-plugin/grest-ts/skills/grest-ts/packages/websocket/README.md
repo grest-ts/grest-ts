@@ -499,14 +499,17 @@ export const OrdersSocket = new GGChannelSchema({path: "/orders"})
 
 const channels = new GGChannelServer({
     bus: new GGChannelMemoryBus(),
-    resolve: () => OrdersChannel.keyOf(undefined),
-    snapshot: async () => OrdersChannel.snapshotOf({orders: await orders.list()}),
+    principal: () => undefined,
+    channels: [OrdersChannel.handle({
+        resolve: () => ({key: undefined}),
+        snapshot: async () => ({orders: await orders.list()}),
+    })],
 })
 new GGHttp(httpServer).channels(OrdersSocket, channels)
-await channels.publish([OrdersChannel.frame(undefined).order(order)])
+await channels.publish([OrdersChannel.frame().order(order)])
 
 // client
-OrdersSocket.createClient({url: ""}).subscribe(OrdersChannel, undefined, {
+OrdersSocket.createClient({url: ""}).subscribe(OrdersChannel, {
     snapshot: ({orders}) => store.replaceAll(orders),
     order: (order) => store.upsert(order),
 })

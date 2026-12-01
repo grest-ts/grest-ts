@@ -1,9 +1,9 @@
 # Channels (`@grest-ts/channels`): keyed, cross-instance, typed push to browsers
 
 Status: **implemented** (revision 5, approved). The package README (`packages-libs/channels/README.md`) is the user
-documentation; where this text and the code disagree, the code wins. Brief:
-`/workspace/.plans/grest-ts-live-topics-intent.md`. kratt is the reference consumer: its needs must be expressible,
-but nothing kratt-specific is in the API.
+documentation; where this text and the code disagree, the code wins. kratt was the reference consumer: its needs had
+to be expressible, but nothing kratt-specific is in the API. Revision 6 (§15) records what changed after an intent
+review of the built code.
 
 **Terms**:
 - **channel**: the typed definition, a name plus key, events and an optional snapshot (`GGChannel`). The industry
@@ -38,7 +38,7 @@ that layer itself. kratt did, on top of `.ws()`:
 `@grest-ts/channels` standardizes that layer **on top of** the existing websocket code. It reuses `GGSocketServer`, the
 handshake, wires, heartbeat and the reconnecting client.
 
-Adding one live-update feature, taking kratt's own plan (`/workspace/.plans/user-events-topic.md`: push "claimable builds
+Adding one live-update feature, taking a planned kratt feature (push "claimable builds
 changed" to one user):
 
 | Today, hand-built | With channels |
@@ -320,9 +320,9 @@ client.subscribe(MyApprovalsChannel, {}, {snapshot: () => reload(), changed: () 
 | Check | Where | Failure |
 |---|---|---|
 | Event data and key against the channel schema | **service X**, in `Channel.frame(key).event(data)`, before sending | throws in-process at the call site (stack trace, fails the test) |
-| Envelope: channel name, key string ≤ 512 B, message string ≤ `maxFrameBytes` (default 256 KiB), batch size | **socket service**, by the app's `NotifyApi` schema (`IsChannelFrame`) | `VALIDATION_ERROR` to service X |
+| Envelope: channel name, key string ≤ 512 chars (UTF-8 bytes checked by `keyOf`), message ≤ 256 Ki chars and one JSON object with `e`, batch size (the app's contract) | **socket service**, by the app's `NotifyApi` schema (`IsChannelFrame`) and `publish()` | `VALIDATION_ERROR` to service X, before any frame is sent |
 | Event data again | **browser**, through `implement` | logged, dropped, one rate-limited resync |
-| Snapshot data | service X in `Channel.snapshotOf` (≤ `maxSnapshotBytes`, default 1 MiB); the browser again | throws / `onError(CHANNEL_INCOMPATIBLE)` |
+| Snapshot data | service X in `Channel.snapshotOf` (≤ 1 Mi chars); the socket server checks it is JSON; the browser again | throws / transient retry / `onError(CHANNEL_INCOMPATIBLE)` |
 
 The socket service never parses a message: that would be work it doesn't need. `GGChannelFrame` is a branded type, so
 code can't hand-assemble a frame that skips the encode-time check without a cast.
@@ -487,7 +487,8 @@ Bounds:
 
 **Revocation** has three layers:
 1. `resolve` at subscribe, after every reconnect, and on every client-initiated resync.
-2. `channels.revoke(channel, key, filter?)` for an immediate cut-off on every instance.
+2. `Channel.frame(key).revoke(tags)` ends matching subscriptions on every instance, ordered after the key's earlier
+   events, and refuses subscribes whose resolve was still running when it arrived.
 3. `onConnection(conn => conn.closeAt(tokenExpiry))` to bound a connection's lifetime.
 
 `filter` matches a value the app attaches in `resolve` (for example `{userId}`), so "remove user U from list 42"
@@ -519,7 +520,7 @@ socket (use HTTP), and a grest-ts-defined publish or backchannel contract.
 
 ## 8. Wire protocol (channel socket, framework-owned)
 
-The handshake sends `lv` (channel protocol version, `1`) in the connect query.
+The handshake sends `lv` (channel protocol version, `1`) in the connect query; v1 servers don't check it yet.
 
 | Dir | Method | Payload |
 |---|---|---|
@@ -539,7 +540,9 @@ in `subscribe`, for resume.
 implement it:
 - Clients ignore unknown frame types and fields.
 - The server answers an unknown request method or field with a typed error, never by closing the socket.
-- Frames and the bus envelope carry a version (`v`), and the server passes headers (`h`) through untouched.
+- The publish envelope (`IsChannelFrame`) carries a version (`v: 1`) and the bus subject a format version (`v1`); the
+  socket frames `e`/`s`/`q`/`x` don't, so a breaking change to them needs a new protocol version (`lv`). Headers
+  (`h`) pass through untouched.
 
 Frames go out through a new internal `GGSocket.sendFrame(frame)` in `@grest-ts/websocket/internal`. The client routes
 `e` frames by `(t, k)` to its ids, and `s`/`x` frames by `i`. It ignores `e` for an id until that id's first `s` after
@@ -697,9 +700,9 @@ Owner's decisions on the remaining questions:
 |---|---|
 | `GGSocketBroadcast` | Deleted in this PR, with a migration recipe |
 | Static `permission` on channels | Dropped; access is checked in `resolve` |
-| Channel registry or dispatch helper | None in v1; extract one later if the example and kratt write the same dispatch |
+| Channel registry or dispatch helper | None at first; reversed in revision 6: `Channel.handle()` + `GGChannelRouter` (§15) |
 | Tests with several socket instances | The test runner acts as the bus |
-| Redis/Valkey adapter | **Not in v1.** Memory bus only; `GGChannelBus` stays public with documented requirements (§4) |
+| Redis/Valkey adapter | Not in v1 at first; reversed in revision 6: `@grest-ts/channels-redis` ships (§15) |
 | Package name | `@grest-ts/channels` (`GGChannel`, `GGChannelServer`, `GGChannelSchema`, `.channels()`) |
 
 ## 14. Phase 2 work list
@@ -714,3 +717,26 @@ Owner's decisions on the remaining questions:
 6. `examples/grest-test` (channels): both deployment shapes; ordering, authorization, revoke, versioned out-of-order, cross-instance,
    gap-during-seeding and slow-consumer tests; one channel published through a `@grest-ts/events` outbox.
 7. Skill docs under `.claude-plugin/` and the scalability-review line.
+
+
+## 15. Revision 6: after the intent review
+
+Five independent reviews checked the built code against the intent (requirements audit, kratt as consumer, a new
+user's first app, the guarantees above, the tests). Owner's decisions and what changed:
+
+| Topic | Decision / change |
+|---|---|
+| Several socket instances | `@grest-ts/channels-redis` ships (iovalkey; sharded pub/sub in clusters, gaps on disconnect, ping, `whenLive` from the subscribe reply). Without it a publish never reaches another instance's subscribers; tests share the memory bus through the runner only. |
+| `GGSocketBroadcast` | Stays deleted. |
+| Server side per channel | Typed: `Channel.handle({resolve(params, principal), snapshot(key)})`. `GGChannelServer({channels, principal})` in-process; `GGChannelRouter` behind an app's backchannel when the socket server is separate. String hooks stay for the socket side of a split. |
+| Versions | Per entity: `frame(key, {version: {id, v}})`; the client keeps the last version per id, reset only by a snapshot that replaces every listener's state. |
+| Keyless / param-less channels | `frame()`, `keyOf()`, `subscribe(Channel, handlers)` take no placeholder argument. |
+| Client | `reconnect()`, `onConnection(state)`; a socket that gives up ends subscriptions with `onError`; params matched canonically; a wire is dropped a microtask later (remounts reuse it); a retried subscribe unsubscribes the id it replaces. |
+| Trust boundary | `publish` checks every frame before sending any; an event must be one JSON object with `e`; `gg-` names are reserved in headers and revoke tags (`r`); unknown controls are ignored; snapshot data must be JSON. |
+| Revocation | Revokes go on the key's subject (ordered with its events) and on the shared revoke subject (for subscribes still in resolve and instances without the key). A gap on the revoke subject makes in-flight subscribes retry and every subscription resync, which re-runs resolve. A subscribe waits until the revoke subscription is live. |
+| Deadlines | Hooks (`hookTimeoutMs`) and going live (`liveTimeoutMs`) fail transiently instead of hanging a subscription. |
+| Slow consumers | `highWaterBytes` (4 MiB) must hold a full snapshot plus a full queue; a subscription's own sync frames don't mark its connection slow. |
+| `closeAt` | One deadline per connection, re-armed in steps past Node's ~24.8-day timer limit. |
+| Strict permission mode | The channel protocol is framework-owned: its socket methods need no `permission` and don't switch strict mode on. |
+| Testkit | `GGChannelsTest.publish`, `feed.reconnect()`, feeds closed after each test, a runtime that stopped no longer blocks the test bus. |
+| Not done | An `@grest-ts/events` outbox example; a per-instance cap on subjects; extendable event contracts per plugin (kratt keeps one channel per plugin, or an `IsUnknown` escape hatch); a snapshot throttle for expensive snapshots. |

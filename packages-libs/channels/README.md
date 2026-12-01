@@ -5,214 +5,227 @@
 
 # Channels (@grest-ts/channels)
 
-Typed, keyed push from your services to browsers. A browser subscribes to a channel key (one order list, one user's
-notifications). It gets the current state first, then every change, from whichever server instance holds its socket.
-Publishing needs no socket and no knowledge of where subscribers are.
+Typed, keyed push from your services to browsers. A browser subscribes to a channel key, for example one order list
+or one user's notifications. It gets the current state first, then every change, from whichever server instance holds
+its socket.
 
-```
-service X ──(your HTTP: publish frames)──> socket service ──(socket)──> browser
-  validates + encodes with the channel schema   never parses an event            validates again
-  answers resolve/snapshot <──(your HTTP)───┘   N instances: a shared bus between them
-```
+- **Typed at both ends.** Events are validated where they are published and again in the browser.
+- **Nothing lost between the state and the first change.** Lost messages trigger a fresh snapshot (§ Ordering).
+- **Access is checked in your code**, and can be revoked on every instance.
 
-grest-ts ships these building blocks:
-- the channel definition;
-- frames;
-- the socket side (`GGChannelServer`);
-- the browser client;
-- the bus.
-
-You wire the two HTTP legs with your own contracts, or call everything in-process when one runtime does it all.
-
-## 1. Define a channel (shared, browser-safe)
+## 1. One service: the whole app
 
 ```ts
+// api (shared with the browser)
 import {GGChannel, GGChannelSchema} from "@grest-ts/channels"
 import {GGContractClass, IsArray, IsNumber, IsObject, IsString} from "@grest-ts/schema"
 
-export const OrderListEvents = new GGContractClass("OrderListEvents", {
-    upserted: {input: IsOrder},
-    removed: {input: IsObject({id: IsNumber})},
-})
-
-export const IsOrderListParams = IsObject({listId: IsNumber})
+export const IsOrder = IsObject({id: IsNumber, title: IsString, version: IsNumber})
 
 export const OrderListChannel = new GGChannel("orders.list", {
-    events: OrderListEvents,                                  // an ordinary contract; methods have `input` only
-    params: IsOrderListParams,                                // what the browser names (defaults to `key`)
+    events: new GGContractClass("OrderListEvents", {        // an ordinary contract; methods have `input` only
+        upserted: {input: IsOrder},
+        removed: {input: IsObject({id: IsNumber})},
+    }),
+    params: IsObject({listId: IsNumber}),                     // what the browser names
     key: IsObject({tenant: IsString, listId: IsNumber}),      // what publishers address
-    snapshot: IsObject({orders: IsArray(IsOrder)}),           // optional: the state a subscriber gets first
-})
-
-// No snapshot schema: subscribers refetch over HTTP in `snapshot()`, which fires with no data at every sync point.
-export const MyNoticesChannel = new GGChannel("notices.mine", {
-    events: new GGContractClass("MyNoticesEvents", {changed: {}}),
-    params: IsObject({}),                                     // the key comes from the session only
-    key: IsObject({user: IsString}),
+    snapshot: IsObject({orders: IsArray(IsOrder)}),           // the state a subscriber gets first (optional)
 })
 
 export const ChannelSocket = new GGChannelSchema({path: "/channels", use: [USER_TOKEN_WIRE]})
 ```
 
-- Channel names match `^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$`. `snapshot`, `resync` and `revoke` are reserved event names.
-- A channel without `key` has a single audience (its key is `""`).
-- `Channel.keyOf(key)` is the canonical key: JSON with sorted fields, strings in NFC, extra fields stripped, at most
-  512 UTF-8 bytes. Publishers and resolvers both derive it from the definition, so they always agree.
-
-## 2. Publish (from any service)
-
 ```ts
-await db.orders.put(order)                                    // commit first
-await notify.publish({frames: [OrderListChannel.frame({tenant, listId}, {version: order.version}).upserted(order)]})
-```
-
-- `frame(key).event(data)` validates and encodes here. Bad data throws at the call site.
-- `notify` is your own internal HTTP contract carrying `IsChannelFrame[]`; the socket service passes it to
-  `channelServer.publish(frames)`.
-- Frames of one key must be sent one after another (each after the previous was accepted) or in one batch: two
-  parallel requests can overtake each other.
-- A publish that failed or timed out may or may not have happened. Don't retry it blindly. Send
-  `OrderListChannel.frame(key).resync()` instead, and every subscriber of that key gets a fresh snapshot.
-- `frame(key).revoke({user})` ends the subscriptions of that key whose `resolve` tags match, on every instance.
-  Subscribers get a permanent `FORBIDDEN`.
-- `headers` in the frame options pass through untouched to the browser (e.g. `traceparent`).
-
-## 3. Answer the socket service (in the service that owns the data)
-
-```ts
-const hooks = {
-    resolve: async (channel: string, params: unknown, user: User): Promise<GGChannelResolved> => {
-        switch (channel) {
-            case OrderListChannel.name: {
-                const {listId} = IsOrderListParams.parse(params)   // the channel's params schema
-                if (!await lists.canRead(user, listId)) throw new NOT_FOUND()
-                return {key: OrderListChannel.keyOf({tenant: user.tenant, listId}), tags: {user: user.id}}
-            }
-            case MyNoticesChannel.name:
-                return {key: MyNoticesChannel.keyOf({user: user.id})}
-            default:
-                throw new NOT_FOUND()
-        }
-    },
-    snapshot: async (channel: string, key: GGChannelKey): Promise<GGChannelSnapshot> => {
-        if (channel === OrderListChannel.name) {
-            const {tenant, listId} = OrderListChannel.parseKey(key)
-            return OrderListChannel.snapshotOf({orders: await orders.list(tenant, listId)})
-        }
-        if (channel === MyNoticesChannel.name) return GGChannelSnapshot.none
-        throw new NOT_FOUND()
-    },
-}
-```
-
-Serve these through your own backchannel contract (`IsChannelKey`, `IsChannelSnapshot` are the schemas for it), or
-pass them straight to the server when it runs in the same runtime.
-
-- **Whatever the session must decide (tenant, user) comes from the session, never from `params`.**
-- `snapshot` gets no principal: everything published to a key reaches every subscriber of it, so its state must not
-  depend on who asks. Per-user views use per-user keys.
-- **Snapshot reads must be strongly consistent** with what publishers commit (no replica, cache, or eventually
-  consistent read), or a change can fall between the snapshot and the first event.
-
-## 4. The socket service
-
-```ts
+// server: compose()
 const channels = new GGChannelServer({
-    bus: new GGChannelMemoryBus(),                    // one instance; several need a shared bus (see "Bus")
-    resolve: (channel, params) => backchannel.resolve({channel, params, user: UserContext.assert()}),
-    snapshot: async (channel, key) => (await backchannel.snapshot({channel, key})).snapshot,
-    onConnection: conn => conn.closeAt(UserContext.assert().exp * 1000),   // optional
+    bus: new GGChannelMemoryBus(),
+    principal: () => UserContext.assert(),                    // the session the socket's wires set
+    channels: [
+        OrderListChannel.handle<User>({
+            resolve: ({listId}, user) => {
+                if (!lists.canRead(user, listId)) throw new NOT_FOUND()
+                return {key: {tenant: user.tenant, listId}, tags: {user: user.id}}
+            },
+            snapshot: async ({tenant, listId}) => ({orders: await orders.list(tenant, listId)}),
+        }),
+    ],
 })
 new GGHttp(server)
     .channels(ChannelSocket, channels)
-    .http(NotifyApi, {publish: async ({frames}) => channels.publish(frames)})
+    .http(OrdersApi, new OrdersApiImpl(orders, frames => channels.publish(frames)))
+
+// publishing, in OrdersApiImpl: commit first, then publish
+await orders.put(order)
+await publish([OrderListChannel.frame({tenant, listId}, {version: {id: order.id, v: order.version}}).upserted(order)])
 ```
 
-- `resolve` runs in the connection's context (the handshake's wires set it), at subscribe and on every resync the
-  client asks for, so removed access is noticed there too. Throw `NOT_FOUND`/`FORBIDDEN` to refuse. No bus
-  subscription is made for a refused or unknown channel.
-- Options: `subjectPrefix` (default `gg-channels`; apps sharing a bus need distinct ones), `teardownSpreadMs` (spread
-  socket closes on shutdown so clients don't all reconnect at once; default 0), and `limits` (below).
-
-## 5. The browser
-
 ```ts
-const client = ChannelSocket.createClient({url: ""})  // the usual socket client options; connects on first subscribe
-
+// browser
+const client = ChannelSocket.createClient({url: ""})
 const sub = client.subscribe(OrderListChannel, {listId}, {
     snapshot: ({orders}) => store.replaceAll(orders),
     upserted: (order) => store.upsert(order),
     removed: ({id}) => store.remove(id),
-}, {onError: err => toast(err)})                      // NOT_FOUND / FORBIDDEN / a revoke / CHANNEL_INCOMPATIBLE
+}, {onError: err => toast(err)})
+```
 
+How each piece behaves:
+- **`handle()` is the channel's server side, typed:**
+  - `resolve(params, principal)` checks access and returns the key. **Take whatever the session decides (tenant,
+    user) from the principal, never from `params`.** Throw `NOT_FOUND` / `FORBIDDEN` to refuse.
+  - `snapshot(key)` returns the state. It gets no principal: everything published to a key reaches every subscriber
+    of it, so per-user views need per-user keys.
+  - Params are validated before `resolve` runs. A refused or unknown channel creates no bus subscription.
+- **`frame(key).event(data)`** validates and encodes where the data is produced; `publish(frames)` sends them.
+- **A channel without `key`** has one audience: `Channel.frame().changed()`, `client.subscribe(Channel, handlers)`.
+- **A channel without `snapshot`** is a "ping" channel. Its `snapshot()` handler fires with no data at every sync
+  point (subscribe, reconnect, gap), which is where the browser refetches over HTTP. Use one for large state too.
+- **Channel names** match `^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$`. `snapshot`, `resync` and `revoke` are reserved event
+  names.
+- **`params` defaults to `key`.** For a key that includes something the session decides, declare `params` separately,
+  so the browser can't name it.
+
+## 2. The browser client
+
+```ts
 sub.state                                             // "subscribing" | "live" | "stale" | "closed"
 sub.onState(s => showStaleBanner(s === "stale"))
 sub.close()
+
+client.onConnection(state => ...)                     // "connected" | "disconnected" | "closed"
+client.reconnect()                                    // e.g. after switching account: every subscription resubscribes
+client.close()
 ```
 
-- One subscription on the wire per channel + params, however many listeners. Closing one never deafens another.
-- A listener added later gets its own snapshot; the others carry on with no gap.
-- Reconnects (jittered backoff) resubscribe everything, and each subscription gets a fresh snapshot.
-- When frames carry a `version`, an older event than the last applied one is dropped.
-- An event that fails validation is dropped and triggers one resync (at most every 10 s). A snapshot that fails
-  validation ends the subscription with `CHANNEL_INCOMPATIBLE`: the page is older or newer than the server.
+- **One subscription on the wire** per channel + params, however many listeners. Closing one never deafens another.
+  A listener that comes right back (a React remount) reuses it.
+- **A listener added later** gets its own snapshot; the others carry on with no gap.
+- **Reconnects** (with jittered backoff) resubscribe everything, and each subscription gets a fresh snapshot before
+  any event.
+- **`onError` gets permanent failures:** `NOT_FOUND`, `FORBIDDEN`, a revoke, `CHANNEL_INCOMPATIBLE` (the page is older
+  or newer than the server), or the socket giving up for good. They end the subscription.
+- **Versions:** with `{version: {id, v}}` on a frame, the client drops an event for `id` older than the last one it
+  applied for that `id`. Two writers then can't regress an entity.
+- **An event that fails validation** is dropped, and the subscription resyncs (at most every 10 s).
 
-**Handlers must be idempotent and order-tolerant:**
-- Events published between the subscription going live and the snapshot read arrive although the snapshot already
-  has them.
+**Handlers must be idempotent:**
+- An event published between the subscription going live and the snapshot read arrives even though the snapshot
+  already contains it.
 - Replace or upsert; never increment.
-- Two processes publishing to one key have no order between them: carry a `version`.
+
+## 3. Several instances, or sockets in their own service
+
+Several instances of the service that holds the sockets need a shared bus.
+[`@grest-ts/channels-redis`](../channels-redis/README.md) connects them over Redis/Valkey:
+
+```ts
+const channels = new GGChannelServer({bus: ChannelsConfig.redis.newBus(), ...})
+```
+
+`GGChannelMemoryBus` serves one instance only: a publish never reaches subscribers on another one.
+
+When the sockets live in their own service and the data elsewhere, wire the two legs with your own internal contracts.
+Make both internal only, because anyone who can call them can push to or read for every subscriber:
+
+```ts
+// socket service: knows no channel schemas, never parses an event
+const channels = new GGChannelServer({
+    bus,
+    resolve: (channel, params) => backchannel.resolve({channel, params, user: UserContext.assert()}),
+    snapshot: async (channel, key) => (await backchannel.snapshot({channel, key})).snapshot,
+})
+new GGHttp(server)
+    .channels(ChannelSocket, channels)
+    .http(NotifyApi, {publish: async ({frames}) => channels.publish(frames)})   // NotifyApi: use [GGInternalOnly, a secret wire]
+
+// the service that owns the data: the same handle() bindings, behind a router
+const router = new GGChannelRouter<User>([OrderListChannel.handle({...}), ...])
+new GGHttp(server).http(BackchannelApi, {
+    resolve: ({channel, params, user}) => router.resolve(channel, params, user),
+    snapshot: async ({channel, key}) => ({snapshot: await router.snapshot(channel, key)}),
+})
+await notify.publish({frames: [OrderListChannel.frame(key).upserted(order)]})
+```
+
+`IsChannelFrame`, `IsChannelKey` and `IsChannelSnapshot` are the schemas for those contracts. `examples/grest-test`
+has the complete setup: `src/channels`, `src/api/ChannelsExampleApi.ts`.
+
+The socket service checks the frame envelope and that each event is one JSON object. Event data is checked where
+it is published and in the browser.
+
+## 4. Publishing that fails, and revoking access
+
+- **Unknown outcome.** A publish that failed or timed out may or may not have happened. Don't retry it blindly: two
+  copies can arrive out of order. Send `Channel.frame(key).resync()` instead, and every subscriber of the key gets a
+  fresh snapshot.
+- **One key in order.** Send a key's frames one after another (each after the previous was accepted) or in one
+  `publish` call.
+- **Failed batches.** `publish` checks every frame before sending any. It stops at the first bus failure, and its
+  `SERVER_ERROR` says how many frames were accepted.
+- **Revoking.** `Channel.frame(key).revoke({user})` ends that key's subscriptions whose `resolve` tags match, on every
+  instance, ordered after the events published before it. Subscribers get `FORBIDDEN`. A subscribe whose `resolve`
+  is still running when the revoke arrives is refused too.
+- **When access is checked.** `resolve` runs at subscribe, after every reconnect, and on every resync the client asks
+  for. To bound a connection's life, close it when the token expires:
+  `onConnection: conn => conn.closeAt(token.exp * 1000)`.
+- **Must-deliver updates.** Channels are a dual write: commit, then publish. A crash between the two loses that event
+  until the key's next resync. Updates that must arrive publish from a durable `@grest-ts/events` subscriber (an
+  outbox).
+- **Strongly consistent snapshots.** Read the snapshot strongly consistent with what publishers commit: no replica,
+  cache, or eventually consistent read. Otherwise a change can fall between the snapshot and the first event. State
+  that can only be read eventually consistent (a secondary index) belongs in a ping channel.
 
 ## Ordering: why nothing is lost
 
-On subscribe, the socket service:
+On subscribe, the socket server:
 1. subscribes the key on the bus and waits until it is live;
 2. starts queueing the key's events for the subscriber;
 3. reads the snapshot.
 
-Then it sends the snapshot, then the queue. Any change committed after the read is published after the subscription
-was live, so it is queued or delivered. A bus gap during the read throws the read away and reads again. One read
-serves every subscriber that started waiting before it was requested. docs/design/channels.md §5 has the argument.
-
-Channels are a dual write (commit, then publish). A crash between the two loses that event until the key's next
-resync. Updates that must arrive publish from a durable `@grest-ts/events` subscriber (an outbox).
+Then it sends the snapshot, then the queue. Any change committed after the read is published after the
+subscription was live, so it is queued or delivered.
+- A bus gap, an overflowing queue, or a resync request during the read throws that read away and reads again.
+- One read serves every subscriber that started waiting before it was requested.
 
 ## Failures and limits
 
 | What happens | What the server does |
 |---|---|
-| Bus subscription can't go live | subscribe fails with `SERVER_ERROR`; the client retries with backoff |
-| Bus gap (lost messages) | every subscriber of the key resyncs, spread over `resyncSpreadMs` (5 s) |
-| Send buffer > `highWaterBytes` (1 MiB) | stop sending events to that connection; below `lowWaterBytes` (256 KiB) resync its subscriptions one by one; still slow after `slowCloseMs` (30 s): close it |
-| Queue during a snapshot > `maxQueuedBytes` (1 MiB) | throw the read away and read again (3 tries), then tell the client to retry |
+| The bus subscription doesn't go live in `liveTimeoutMs` (10 s) | the subscription is told to retry; the client retries with backoff |
+| A resolve/snapshot hook doesn't answer in `hookTimeoutMs` (30 s) | same: a transient failure the client retries |
+| A bus gap (lost messages) | every subscriber of the key resyncs, spread over `resyncSpreadMs` (5 s) |
+| Send buffer above `highWaterBytes` (4 MiB) | stop sending events to that connection. Below `lowWaterBytes` (1 MiB), resync its subscriptions one by one. Still slow after `slowCloseMs` (30 s): close it |
+| Queue during a snapshot above `maxQueuedBytes` (1 MiB) | read again (3 tries), then tell the client to retry |
 | More than `maxSubscriptionsPerConnection` (256) / `maxPendingPerConnection` (32) | refuse with `SERVER_ERROR` |
-| resolve/snapshot calls | at most `hookConcurrency` (64) at once; the queue is capped (`hookQueueSize`) and has a deadline (`hookQueueTimeoutMs`) |
+| resolve/snapshot calls | at most `hookConcurrency` (64) at once; the queue is capped (`hookQueueSize`) with a deadline (`hookQueueTimeoutMs`) |
 
-Metrics (`/channels/`):
+**Options:**
+- **`subjectPrefix`:** default `gg-channels`. Apps sharing a bus need distinct ones.
+- **`teardownSpreadMs`:** on shutdown, close sockets spread over this window so clients don't all reconnect at once.
+  Default 0; set a few seconds in production.
+- **`limits`:** the table above.
+
+**Metrics (`/channels/`):**
 - `subscriptions_active`, `subjects_active`;
 - `subscribe_total{channel,result}`, `resyncs_total{reason}`, `frames_dropped_total{reason}`, `bus_gaps_total`;
 - `hook_calls_total{hook,result}`, `snapshot_duration_ms`;
 - `published_total{channel,result}`, `revokes_total{channel}`.
 
-Labels are channel names and outcomes, never key values.
+Labels are channel names and outcomes, never key values. A failed push on any typed socket is counted in
+`GGWebSocketMetrics.pushFailures`.
+
+The channel protocol is the framework's own. Its socket methods need no `permission` and don't switch on a server's
+permission strict mode: access is `resolve`'s job.
 
 ## Bus
 
-`GGChannelBus` is how socket-service instances share what is published. Its contract:
+`GGChannelBus` is how instances of the socket service share what is published:
 - fan-out, not a queue;
 - FIFO per subject from one publisher connection;
 - at most once, with loss reported through `gap()`;
 - `whenLive()` confirms a subscription.
 
-`GGChannelMemoryBus` serves one instance. A shared bus for several instances (Redis/Valkey) implements the same
-interface. It must:
-- use sharded pub/sub in a cluster;
-- ping its subscriber connection;
-- report a gap on every disconnect;
-- prefix subjects per app.
-
-The interface is public, so a service *could* publish straight to a shared bus. Prefer HTTP to the socket service:
-it keeps the bus private to that service.
+`GGChannelMemoryBus` serves one instance; `@grest-ts/channels-redis` serves many.
 
 ## Testing
 
@@ -239,14 +252,20 @@ test("nothing reaches another tenant", async () => {
 })
 ```
 
-- `ctx.callOn(schema).subscribe(channel, params)` opens a real client with the context's wires. It resolves after
-  the snapshot and rejects with a refusal (`NOT_FOUND`, …). `.on(t.socket[i])` picks an instance.
-- A feed has `snapshot`, `snapshots`, `received`, `error`, `expect.<event>` (for `.with()`/`.waitFor()`) and
-  `settle()`. Use `settle()` before asserting that nothing arrived: it waits until everything published has been
-  delivered, then does a round trip on the feed's socket.
-- Under GGTest every runtime's `GGChannelMemoryBus` is one bus brokered by the runner, so several socket instances
-  need no Redis. `GGChannelsTest.gap()` simulates lost messages, and every subscriber should resync.
-- "Did the service publish?" uses your notify contract's HTTP spy (`NotifyApi.spy.publish`). Snapshots are mocked
-  like any HTTP call (`Backchannel.mock.snapshot`) or with `@mockable`.
+- **Subscribing like a browser:** `ctx.callOn(schema).subscribe(channel, params)` opens a real client with the
+  context's wires. It resolves after the snapshot and rejects with a refusal; `.on(t.socket[i])` picks an instance.
+- **A feed has:**
+  - `snapshot`, `snapshots`, `received`, `error`;
+  - `expect.<event>`, for `.with()` / `.waitFor()`;
+  - `reconnect()`, which drops the socket like a network blip;
+  - `settle()`: it waits until everything published (and awaited) has been delivered, then does a round trip on the
+    feed's socket. Use it before asserting that nothing arrived.
 
-Example: `examples/grest-test/src/channels` and `examples/grest-test/test/channels.test.ts`.
+  Feeds are closed after each test.
+- **`GGChannelsTest.publish(frames)`** publishes from the test through a channel server of the test;
+  **`GGChannelsTest.gap()`** simulates lost messages.
+- **The shared memory bus:** under GGTest, every runtime's `GGChannelMemoryBus` is one bus brokered by the runner, so
+  several socket instances need no Redis in tests. Production does: see § 3.
+- **Asserting what the service published, and mocking:** use your notify contract's HTTP spy
+  (`NotifyApi.spy.publish`). Snapshots are mocked like any HTTP call (`BackchannelApi.mock.snapshot`) or with
+  `@mockable`.
