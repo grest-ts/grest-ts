@@ -1,17 +1,13 @@
-import type {GGSchemaDescription} from "../../GGSchemaDescription";
 import type {ANY_ERROR} from "../ERROR";
 import type {GGContractMethod} from "../GGContractClass";
-import type {GGRequirement, GGRequirementResource} from "./GGRequirement";
+import {requiredInputField, type GGRequirement} from "./GGRequirement";
 import {GGPermissionChecker} from "./GGPermissionChecker";
 
 type RequirementsIn<P> = P extends GGRequirement<any> ? P : P extends {allOf: readonly (infer E)[]} ? RequirementsIn<E> : never
 // A field typed plain `string` can't be checked here; contract construction still checks it.
 type Literal<F> = string extends F ? never : F
-type FieldOf<R> =
-    | (R extends {id?: infer I} ? I extends {field: infer F extends string} ? Literal<F> : never : never)
-    | (R extends {in?: infer P} ? P extends {field: infer F extends string} ? Literal<F> : never : never)
 type RequirementFields<P> = RequirementsIn<P> extends infer R
-    ? R extends {__permission: "requirement", resource?: infer A, createOn?: infer B} ? FieldOf<A> | FieldOf<B> : never
+    ? R extends {__permission: "requirement", reads: readonly (infer F)[]} ? F extends string ? Literal<F> : never : never
     : never
 type InputOf<M> = M extends {input: {infer: infer I}} ? NonNullable<I> : never
 type PermissionOf<M> = M extends {permission: infer P} ? P : never
@@ -37,59 +33,6 @@ export type GGCheckRequirements<Methods> = {
         : {permission: `requirement reads input.${MethodMissing<Methods[K]> & string}, which the input doesn't have`}
 }
 
-/** The node at `path` from `input`; every step must be a required property of an object, the last one only when
- *  `lastRequired` (an upsert's id may be absent). */
-function nodeAt(input: GGSchemaDescription | undefined, path: string, at: string, shown: string, lastRequired: boolean): GGSchemaDescription {
-    if (input?.optional || input?.nullable) {
-        throw new Error(`${at}: the requirement reads input.${shown}, but the input itself is optional; make it required`)
-    }
-    if (!path) return input!
-    const parts = path.split(".")
-    let desc = input
-    parts.forEach((part, i) => {
-        const node = desc?.node
-        if (node?.kind !== "object" || !(part in node.properties)) {
-            throw new Error(`${at}: the requirement reads input.${shown}, which the input doesn't have`)
-        }
-        const last = i === parts.length - 1
-        desc = node.properties[part]!
-        if ((lastRequired || !last) && (!node.required.includes(part) || (!last && desc.nullable))) {
-            throw new Error(`${at}: the requirement reads input.${shown}, which is optional; make it required${last ? " or add createOn for an upsert" : ""}`)
-        }
-    })
-    return desc!
-}
-
-function checkField(resource: GGRequirementResource | undefined, required: boolean, input: GGSchemaDescription | undefined, at: string): void {
-    if (resource?.in) return checkParent(resource.in.field, resource.in.types, input, at)
-    const id = resource?.id
-    if (!id || !("field" in id)) return
-    nodeAt(input, id.field, at, id.field, required)
-}
-
-/** The parent field is a required `{type, id}`: a literal `type` that can only be one of `types`, and a string `id`. */
-function checkParent(field: string, types: readonly string[], input: GGSchemaDescription | undefined, at: string): void {
-    const parent = nodeAt(input, field, at, field, true)
-    if (parent.nullable) throw new Error(`${at}: the requirement reads input.${field}, which is nullable; make it required`)
-    const variants = parent.node.kind === "discriminated" ? parent.node.variants : [parent]
-    for (const v of variants) {
-        const node = v.node
-        const required = (key: string) => node.kind === "object" && node.required.includes(key) && !node.properties[key]!.nullable
-        const tag = node.kind === "object" ? node.properties.type?.node : undefined
-        const id = node.kind === "object" ? node.properties.id?.node : undefined
-        if (tag?.kind !== "literal" || id?.kind !== "string" || !required("type") || !required("id")) {
-            throw new Error(`${at}: the requirement reads input.${field} as a parent, which must be {type, id} with a literal type`)
-        }
-        const other = tag.values.filter(t => !types.includes(t as string))
-        if (other.length) throw new Error(`${at}: input.${field} may name ${other.join(", ")}, which the requirement's type can't be in (${types.join(", ")})`)
-    }
-}
-
-function checkRequirement(r: GGRequirement, input: GGSchemaDescription | undefined, at: string): void {
-    checkField(r.resource, !r.createOn, input, at)
-    checkField(r.createOn, false, input, at)
-}
-
 /**
  * Checks a method's requirements against its input and adds their errors to its own. Other methods pass unchanged.
  * Expects an already validated permission.
@@ -100,7 +43,8 @@ export function withRequirements<M extends GGContractMethod>(method: M, at: stri
     const input = method.input?.toSchemaDescription()
     const errors = [...method.errors ?? []]
     for (const r of requirements) {
-        checkRequirement(r, input, at)
+        for (const path of r.reads) requiredInputField(input, path, at)
+        r.check?.(method, at)
         for (const e of r.errors) if (!errors.includes(e)) errors.push(e)
     }
     return {...method, errors}

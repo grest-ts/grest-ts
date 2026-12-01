@@ -1,5 +1,5 @@
 import {FORBIDDEN, type GGRequirement, NOT_FOUND, requirementField} from "@grest-ts/schema"
-import {DOCS_AUTHORITY} from "./api/RequirementApi"
+import {DOCS_AUTHORITY, type DocsRequirement} from "./api/RequirementApi"
 import {USER_DATA} from "./WireAuthService"
 
 // `${user} ${action} ${type}/${id}` the authority allows.
@@ -16,16 +16,13 @@ export const AUTHORITY_SEEN: string[] = []
 
 export const DOCS_AUTHORITY_HANDLER = DOCS_AUTHORITY.define((seen: string[]) => ({
     authorize: async (_call: unknown, requirements: readonly GGRequirement[], input: unknown) => {
-        for (const r of requirements) {
-            seen.push(`${r.action} ${JSON.stringify(input ?? null)}`)
-            if (r.list) continue
-            const fromInput = r.resource?.id && "field" in r.resource.id ? requirementField(input, r.resource.id.field) : undefined
-            const resource = fromInput === undefined && r.createOn ? r.createOn : r.resource!
-            const parent = resource.in && requirementField(input, resource.in.field) as {type: string, id: string}
-            const id = resource.id && "field" in resource.id ? requirementField(input, resource.id.field) : undefined
-            const target = parent ? `${parent.type}/${parent.id}` : `${resource.type}/${id}`
-            if (ALLOWED.has(`${USER_DATA.get()!.username} ${r.action} ${target}`)) continue
-            throw r.hidden ? new NOT_FOUND() : new FORBIDDEN()
+        for (const {action, target} of requirements as readonly DocsRequirement[]) {
+            seen.push(`${action} ${JSON.stringify(input ?? null)}`)
+            if ("list" in target) continue
+            const parent = "parent" in target ? requirementField(input, target.parent) as {type: string, id: string} : undefined
+            const resource = parent ? `${parent.type}/${parent.id}` : "type" in target ? `${target.type}/${String(requirementField(input, target.field))}` : ""
+            if (ALLOWED.has(`${USER_DATA.get()!.username} ${action} ${resource}`)) continue
+            throw "hidden" in target && target.hidden ? new NOT_FOUND() : new FORBIDDEN()
         }
     },
 }))
@@ -33,7 +30,8 @@ export const DOCS_AUTHORITY_HANDLER = DOCS_AUTHORITY.define((seen: string[]) => 
 export class RequirementDocsService {
     public read = async ({docId}: {docId: string}): Promise<string> => `read:${docId}`
     public publish = async ({docId}: {docId: string, text: string}): Promise<string> => `published:${docId}`
-    public save = async ({docId, folderId}: {docId?: string, folderId: string}): Promise<string> => docId ? `updated:${docId}` : `created-in:${folderId}`
+    public create = async ({folderId}: {folderId: string}): Promise<string> => `created-in:${folderId}`
+    public update = async ({docId}: {docId: string}): Promise<string> => `updated:${docId}`
     public file = async ({docId, place}: {docId: string, place: {type: string}}): Promise<string> => `filed:${docId}:${place.type}`
     public list = async (): Promise<string[]> => ["d1"]
 }
