@@ -12,8 +12,6 @@ import {
     IsUnknown,
     NOT_AUTHORIZED,
     NOT_FOUND,
-    SERVER_ERROR,
-    VALIDATION_ERROR,
 } from "@grest-ts/schema"
 
 // --- The session: a demo token names a user and their tenant ---
@@ -79,17 +77,18 @@ export const OrdersApi = new GGHttpSchema({
         create: {
             input: IsObject({tenant: IsString, listId: IsNumber, title: IsString}),
             success: IsOrder,
-            errors: [VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS,
+            permission: GG_NO_PERMISSIONS,
         },
         remove: {
             input: IsObject({tenant: IsString, listId: IsNumber, id: IsNumber}),
-            errors: [NOT_FOUND, VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS,
+            errors: [NOT_FOUND],
+            permission: GG_NO_PERMISSIONS,
         },
-        notice: {input: IsObject({user: IsString}), errors: [VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+        notice: {input: IsObject({user: IsString}), permission: GG_NO_PERMISSIONS},
         /** Takes `user`'s access to a list away, and ends their subscriptions to it on every socket instance. */
         revokeAccess: {
             input: IsObject({tenant: IsString, listId: IsNumber, user: IsString}),
-            errors: [VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS,
+            permission: GG_NO_PERMISSIONS,
         },
     }),
     pathPrefix: "api/orders",
@@ -104,7 +103,7 @@ export const OrdersApi = new GGHttpSchema({
 /** Service → socket server: publish frames. Internal in a real app (GGInternalOnly + a shared-secret wire). */
 export const ChannelNotifyApi = new GGHttpSchema({
     contract: new GGContractClass("ChannelNotifyApi", {
-        publish: {input: IsObject({frames: IsArray(IsChannelFrame).maxLength(500)}), errors: [VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+        publish: {input: IsObject({frames: IsArray(IsChannelFrame).maxLength(500)}), permission: GG_NO_PERMISSIONS},
     }),
     pathPrefix: "internal/channels",
     routes: {publish: GGRpc.POST("publish")},
@@ -116,12 +115,14 @@ export const ChannelBackchannelApi = new GGHttpSchema({
         resolve: {
             input: IsObject({channel: IsString, params: IsUnknown, user: IsChannelUser}),
             success: IsObject({key: IsChannelKey, tags: IsRecord(IsString, IsString)}),
-            errors: [NOT_FOUND, VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS,
+            errors: [NOT_FOUND],
+            permission: GG_NO_PERMISSIONS,
         },
         snapshot: {
             input: IsObject({channel: IsString, key: IsChannelKey}),
             success: IsObject({snapshot: IsChannelSnapshot}),
-            errors: [NOT_FOUND, VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS,
+            errors: [NOT_FOUND],
+            permission: GG_NO_PERMISSIONS,
         },
     }),
     pathPrefix: "internal/channel-backchannel",

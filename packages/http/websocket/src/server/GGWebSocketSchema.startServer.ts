@@ -10,7 +10,6 @@ import {GGConnectQuery, GGContractClient, GGContractExecutor, GGContractImplemen
 import {contractMethodCall, isUnlistedRefusal} from "@grest-ts/http";
 import {GGLog} from "@grest-ts/logger";
 import {SocketServerConfig, prepareSocketServer} from "./prepareSocketServer";
-import {GGLog} from "@grest-ts/logger";
 import {GG_METRICS} from "@grest-ts/metrics";
 import {GGWebSocketMetrics} from "./GGWebSocketMetrics";
 import {GG_WS_SOCKET} from "./GG_WS_SOCKET";

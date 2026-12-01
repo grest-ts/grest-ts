@@ -177,7 +177,7 @@ Channel helpers. Each returns a branded type, so it can only be produced by the 
 ```ts
 export const NotifyApi = new GGHttpSchema({
     contract: new GGContractClass("NotifyApi", {
-        publish: {input: IsObject({frames: IsArray(IsChannelFrame).maxLength(500)}), errors: [VALIDATION_ERROR, SERVER_ERROR]},
+        publish: {input: IsObject({frames: IsArray(IsChannelFrame).maxLength(500)})},
     }),
     pathPrefix: "internal/notify",
     use: [GGInternalOnly, INTERNAL_TOKEN],
@@ -189,12 +189,12 @@ export const ChannelBackchannelApi = new GGHttpSchema({
         resolve: {
             input: IsObject({channel: IsString, params: IsUnknown, tenantId: IsTenantId, userId: IsUserId}),
             success: IsObject({key: IsChannelKey}),
-            errors: [NOT_FOUND, VALIDATION_ERROR, SERVER_ERROR],
+            errors: [NOT_FOUND],
         },
         snapshot: {
             input: IsObject({channel: IsString, key: IsChannelKey}),
             success: IsObject({snapshot: IsChannelSnapshot}),
-            errors: [NOT_FOUND, SERVER_ERROR],
+            errors: [NOT_FOUND],
         },
     }),
     pathPrefix: "internal/channels",

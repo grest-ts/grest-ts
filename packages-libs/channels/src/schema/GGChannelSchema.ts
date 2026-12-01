@@ -9,7 +9,6 @@ import {
     IsUnknown,
     NOT_AUTHORIZED,
     NOT_FOUND,
-    SERVER_ERROR,
     VALIDATION_ERROR,
 } from "@grest-ts/schema";
 import {GGWebSocketSchema} from "@grest-ts/websocket";
@@ -37,19 +36,19 @@ const IsChannelId = IsObject({id: IsNumber});
 export const GGChannelsContract = new GGDuplexContract("GGChannels", {
     connect: {
         input: IsObject({lv: IsNumber.orUndefined}).orUndefined,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN],
     },
     clientToServer: {
         subscribe: {
             input: IsChannelSubscribe,
             success: IsObject({key: IsChannelKey}),
-            errors: [NOT_FOUND, NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+            errors: [NOT_FOUND, NOT_AUTHORIZED, FORBIDDEN],
             permission: GG_NO_PERMISSIONS,
         },
-        unsubscribe: {input: IsChannelId, errors: [VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
-        resync: {input: IsChannelId, errors: [VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+        unsubscribe: {input: IsChannelId, permission: GG_NO_PERMISSIONS},
+        resync: {input: IsChannelId, permission: GG_NO_PERMISSIONS},
         /** A round trip: every frame the server sent before answering has arrived when the answer does. */
-        flush: {success: IsObject({}), errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+        flush: {success: IsObject({}), permission: GG_NO_PERMISSIONS},
     },
     serverToClient: {
         /** An event, shared by every connection with a synced subscription to its key: `{t, k, m, h?}`. */
