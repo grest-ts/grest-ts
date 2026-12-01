@@ -1,10 +1,10 @@
 # Live topics: keyed, cross-instance, typed push to browsers
 
-Status: **design proposal, revision 3**, waiting for the owner's approval. Nothing here is built. Brief:
+Status: **design proposal, revision 4**, waiting for the owner's approval. Nothing here is built. Brief:
 `/workspace/.plans/grest-ts-live-topics-intent.md`. kratt is the reference consumer: its needs must be expressible,
 but nothing kratt-specific is in the API.
 
-Revision 2 follows the owner's review. grest-ts ships **building blocks, not a live service**:
+Since revision 2 (owner's review), grest-ts ships **building blocks, not a live service**:
 - the topic definition (the schema, defined once);
 - opaque frames;
 - the socket side (`.live()`);
@@ -129,15 +129,38 @@ Topic rules:
   publisher and resolver agree), the params and snapshot schemas, and frame encoding. These are topic-only fields,
   so they don't belong on `GGContractClass` itself.
 - No `key` means a single-audience topic, with the key `""`.
-- **Canonical key**: the validated key as JSON with sorted object keys, at most 512 bytes. Publishers and resolvers
-  compute it from the same definition, so they always agree. The socket service treats it as an opaque string.
+- **Canonical key**, specified exactly because a publisher and a resolver that disagree lose events silently:
+  - parse with the key schema, which strips extra fields (`keyOf(order)` with a whole order gives the same key as
+    the resolver);
+  - serialize as JSON with object keys sorted by UTF-16 code unit, no whitespace;
+  - normalize strings to NFC, and write `-0` as `0`;
+  - format numbers with `JSON.stringify`, and serialize branded values as their base type;
+  - at most 512 **UTF-8 bytes**.
 
-Topic helpers. Each returns a branded string type, so it can only be produced by the topic:
+  Golden test vectors in the unit tests freeze the format. The socket service treats the key as an opaque string.
+
+Topic helpers. Each returns a branded type, so it can only be produced by the topic:
 - `Topic.frame(key).<event>(data)` → `GGLiveFrame`.
+- `Topic.frame(key, {version}).<event>(data)`: the optional per-key version (§5.3).
+- `Topic.frame(key).resync()`: a control frame that makes every subscriber of that key resync. Publishers send it
+  when a publish failed or its outcome is unknown (§6).
 - `Topic.keyOf(key)` → `GGLiveKey`, and `Topic.parseKey(GGLiveKey)` → the typed key.
 - `Topic.snapshotOf(data)` → `GGLiveSnapshot`. A ping topic uses `GGLiveSnapshot.none`.
+- `Topic.decode(frame)` → `{event, data}`, validated, for Node consumers.
 - `IsLiveFrame`, `IsLiveKey` and `IsLiveSnapshot` are schemas for the app's own HTTP contracts. They check structure
   and size only.
+
+**Frame envelope** (versioned, with room for extra fields; §8 has the rules):
+
+```
+{v: 1, t: topic, k: key, m: message, h?: {string: string}}
+```
+
+- `m` is the encoded message `{"e": event, "d": data, "ver"?: number}`.
+- `h` is a headers map the socket service copies onto the bus and into the browser frame untouched, for example
+  `traceparent`.
+- `IsLiveFrame` keeps unknown fields rather than stripping them, so a newer publisher's additions survive an older
+  socket service.
 
 ### 2.2 The app's internal contracts (app-defined, as kratt has today)
 
@@ -178,7 +201,10 @@ principal carries.
 ```ts
 // publishing: validate + encode locally, then the app's own HTTP call
 await db.orders.put(order)                                            // commit first (§5)
-await notify.publish({frames: [OrderListTopic.frame({tenantId, listId}).upserted(order)]})
+const key = {tenantId, listId}
+await notify.publish({frames: [OrderListTopic.frame(key, {version: order.version}).upserted(order)]})
+    .asResult()
+    .then(r => r.success || notify.publish({frames: [OrderListTopic.frame(key).resync()]}))   // outcome unknown → resync
 
 // answering the socket service
 const backchannel: typeof LiveBackchannelApi.contract.infer = {
@@ -222,17 +248,23 @@ const live = new GGLiveServer({
         params,
         tenantId: TenantContext.assert().id,
         userId: UserContext.assert().id,
-    }).then(r => r.key),
+    }).then(r => ({key: r.key, tags: {userId: UserContext.assert().id}})),   // tags: what live.revoke can filter on
     snapshot: (topic, key) => backchannel.snapshot({topic, key}).then(r => r.snapshot),
-    onConnection: conn => conn.closeAt(UserContext.assert().exp * 1000),    // optional app policy
+    onConnection: conn => conn.closeAt(UserContext.assert().exp * 1000),    // optional app policy;
+                                                                              // conn is a small GGLiveConnection, not the socket class
 })
 new GGHttp(server)
     .live(LiveSocket, live)                                                   // returns `this`, like .ws()/.http()
     .http(NotifyApi, {publish: async ({frames}) => live.publish(frames)})
 ```
 
-`live.publish(frames)` puts each frame on the bus. The memory bus delivers in-process. The Redis bus reaches every
-socket instance, including this one. It resolves once the bus accepted the frames.
+`live.publish(frames)` puts each frame on the bus in order. The memory bus delivers in-process. The Redis bus reaches
+every socket instance, including this one. It resolves once the bus accepted the frames. A batch stops at the first
+failure and rejects with how many frames were accepted, so the app knows which keys to send `resync()` for.
+
+`live.revoke(topic, key, filter?)` ends matching subscriptions on every socket instance: it travels over the bus as
+a control message. The client gets a permanent `FORBIDDEN` for each one. Use it when access is removed, for example a
+user leaving a list. `filter` can match a principal-derived subscription property (§6, revocation).
 
 In a single-runtime app, `resolve` and `snapshot` are local functions, and service X calls `live.publish(...)`
 directly with no HTTP.
@@ -247,18 +279,30 @@ const sub = live.subscribe(OrderListTopic, {listId}, {
     upserted: (order) => store.upsert(order),
     removed:  ({orderId}) => store.remove(orderId),
 }, {onError: err => toast(err)})                    // permanent refusal: NOT_FOUND / FORBIDDEN / NOT_AUTHORIZED
+sub.state                 // "subscribing" | "live" | "stale" | "closed"
+sub.onState(s => banner(s === "stale"))
 sub.close()
 
-live.subscribe(MyApprovalsTopic, {snapshot: () => reload(), changed: () => reload()})   // empty params omitted
+live.subscribe(MyApprovalsTopic, {}, {snapshot: () => reload(), changed: () => reload()})
 ```
 
+- One signature, `subscribe(topic, params, handlers, opts?)`, with no positional overloads, so it can be extended
+  later without a breaking change.
 - One wire subscription per `(topic, stable JSON of params)`, however many listeners. The last `close()`
   unsubscribes, and closing one listener never deafens another.
-- A listener added to an existing wire subscription gets the state: the client sends `resync`, and the snapshot goes
-  to every listener of that wire subscription on this connection. Snapshots replace state, so seeing one again is
-  harmless.
-- Reconnect (the existing jittered backoff) resubscribes everything, and each subscription gets a snapshot.
-- A transient failure retries with jittered backoff (1 s → 30 s). A permanent one calls `onError` once and stops.
+- **A listener added to an existing wire subscription gets the snapshot alone.** The client sends `resync`. The
+  server pauses deltas for that subscription id until the snapshot goes out, then flushes them. The client hands the
+  `s` frame only to listeners waiting for one; the others continue with the flushed deltas and lose nothing. N
+  components mounting on a ping topic cause N fetches, not N².
+- Reconnect (the existing jittered backoff) resubscribes everything, and each subscription gets a snapshot. Reserved
+  protocol fields allow resume-from-position later (§8).
+- A transient failure retries with jittered backoff (1 s → 30 s). A permanent one (`NOT_FOUND`, `FORBIDDEN`,
+  `NOT_AUTHORIZED`, a revoke) calls `onError` once, closes the subscription and stops.
+- **Versions**: when frames carry `ver`, the client drops an event whose version is lower than the last one it applied
+  for that key, so out-of-order publishes don't regress state.
+- **Validation failure**: an event that fails validation triggers one rate-limited resync; a dropped event would
+  otherwise leave state wrong forever. A snapshot that fails validation calls `onError` with `LIVE_INCOMPATIBLE`, so
+  the app can ask the user to reload.
 - Handlers must be idempotent and order-tolerant (§5.3).
 
 ## 3. Validation: where each check happens
@@ -267,8 +311,8 @@ live.subscribe(MyApprovalsTopic, {snapshot: () => reload(), changed: () => reloa
 |---|---|---|
 | Event data and key against the topic schema | **service X**, in `Topic.frame(key).event(data)`, before sending | throws in-process at the call site (stack trace, fails the test) |
 | Envelope: topic name, key string ≤ 512 B, message string ≤ `maxFrameBytes` (default 256 KiB), batch size | **socket service**, by the app's `NotifyApi` schema (`IsLiveFrame`) | `VALIDATION_ERROR` to service X |
-| Event data again | **browser**, through `implement` | logged and dropped (an old bundle, a bug) |
-| Snapshot data | service X in `Topic.snapshotOf`; the browser again | throws / logged and dropped |
+| Event data again | **browser**, through `implement` | logged, dropped, one rate-limited resync |
+| Snapshot data | service X in `Topic.snapshotOf` (≤ `maxSnapshotBytes`, default 1 MiB); the browser again | throws / `onError(LIVE_INCOMPATIBLE)` |
 
 The socket service never parses a message: that would be work it doesn't need. `GGLiveFrame` is a branded type, so
 code can't hand-assemble a frame that skips the encode-time check without a cast.
@@ -276,12 +320,17 @@ code can't hand-assemble a frame that skips the encode-time check without a cast
 ## 4. Bus (private to the socket service)
 
 ```ts
+export interface GGLiveBusMessage {
+    data: string                        // the encoded frame body; never parsed by the bus
+    meta?: Record<string, string>       // headers and, later, a bus-assigned position
+}
+
 export interface GGLiveBus {
     /** Fan out to every current subscription of `channel` in every socket instance. Ephemeral. Resolves once accepted. */
-    publish(channel: string, message: string): Promise<void>
+    publish(channel: string, message: GGLiveBusMessage): Promise<void>
     subscribe(channel: string, handlers: {
-        message(message: string): void
-        /** Messages may have been lost (connection dropped, server-side unsubscribe, slot migration). The bus
+        message(message: GGLiveBusMessage): void
+        /** Messages may have been lost (connection dropped or dead, server-side unsubscribe, slot migration). The bus
          *  resubscribes by itself; `whenLive()` confirms the new subscription. */
         gap(): void
     }): {whenLive(): Promise<void>; close(): void}
@@ -292,16 +341,27 @@ export interface GGLiveBus {
 - **FIFO per channel from one publisher connection.**
 - **At most once, with gap detection.** `whenLive()` resolves once every publish accepted from then on is delivered,
   and rejects after 5 s.
+- Messages are objects, not bare strings, so a third-party bus doesn't break when metadata or positions are added.
+- **Channel format**: `{prefix}:v1:{topic}:{key}`. The `prefix` is **required** in the Redis config, so apps or
+  environments sharing one Valkey can't receive each other's frames; kratt uses `kratt:ws:` today. `v1` lets a
+  rolling deploy change the format deliberately rather than by accident.
 - `GGLiveMemoryBus`: one process.
 - `GGLiveRedisBus` (`@grest-ts/live-redis`, `iovalkey` peer dependency):
-  - one publisher connection and one subscriber connection per instance;
-  - `whenLive` = the `SUBSCRIBE` reply;
-  - on connection close, a gap for every channel, then a resubscribe on `ready`;
+  - one publisher connection and one subscriber connection per instance, or **one subscriber connection per shard**
+    in sharded mode;
+  - `whenLive` = the `SUBSCRIBE`/`SSUBSCRIBE` reply;
+  - on connection close, a gap for every channel on it, then a resubscribe on `ready`;
+  - **the bus pings its subscriber connections** every 10 s, and a missed `PONG` (3 s) counts as a close and a gap.
+    A connection that only receives has no traffic of its own, so a half-dead TCP link would otherwise lose events
+    silently for hours;
   - kratt's hard-won settings (no offline queue, no auto-resubscribe, bounded command timeouts);
   - subscribe batches of ≤ 1000 channels.
-- **Sharded pub/sub** (`SSUBSCRIBE`) for clusters is preferred because classic `PUBLISH` broadcasts to every node.
-  Phase 2 verifies it on ElastiCache Serverless. If it isn't supported there, the bus falls back to classic pub/sub,
-  which is what kratt runs today.
+- **Cluster mode needs sharded pub/sub** (`SPUBLISH`/`SSUBSCRIBE`). Classic `PUBLISH` in a cluster goes to any node
+  and is relayed to the others over separate links. That breaks per-publisher FIFO, and with it the ordering argument
+  in §5. A server-pushed `sunsubscribe` (the slot moved) is a gap.
+  - If phase 2 finds ElastiCache Serverless lacks sharded pub/sub, the fallback is classic pub/sub with every
+    publish pinned to one node, and the README says so.
+  - Single-node Redis uses classic pub/sub as is.
 - The interface is public, so an app *could* give every service its own bus and publish directly. That is not the
   default, and the docs don't recommend it: it makes every service depend on a shared Redis.
 
@@ -312,11 +372,21 @@ retried), but here every socket instance must see every message for the keys it 
 
 ### 5.1 Join of connection C to key K at socket instance G
 
-1. `resolve(topic, params)` → K. Respond `{key: K}` to C.
-2. If G holds no bus subscription for K, subscribe. Await `whenLive()` (moment L).
-3. Add C to K's members in state **seeding**, with an empty queue Q. Messages for K go to Q.
+Each channel on G has an **epoch** that increments on every gap. Membership is per **(connection, subscription id)**,
+not per connection.
+
+1. `resolve(topic, params)` → K.
+2. Subscribe K on the bus if G has no subscription yet, then **always** await the current epoch's `whenLive()`
+   (moment L). This holds even when the channel already exists, because its connection may be in a gap right now.
+3. Add (C, id) to K's members in state **seeding**, with an empty queue Q, tagged with the epoch. Messages for K go to
+   Q. Respond `{key: K}` to C; the client ignores `e` frames for this id until its first `s` frame.
 4. Call `snapshot(topic, K)` (moment R > L, after step 3). The answering service reads its state at T ≥ R.
-5. Send the snapshot frame to C, flush Q in order, and mark C **live**.
+5. If the epoch is still the same, send the snapshot frame, flush Q in order, and mark the member **live**. If a gap
+   came in between, discard this read and repeat from step 2.
+
+After every `await` (`resolve`, `whenLive`, `snapshot`), G re-checks that the connection is open and the id is still
+wanted. If not, it stops, and closes the bus subscription when no members are left. Ids increase per connection, and
+a reused id is rejected.
 
 ### 5.2 Why nothing is lost
 
@@ -328,6 +398,13 @@ Take a state change W whose delta D is published after W commits.
 
 `resolve` and `snapshot` must be separate calls: a combined call would read state before the subscription is live.
 
+The argument rests on three assumptions, which the README states as rules:
+1. **The state change commits before the publish.**
+2. **Snapshot reads are strongly consistent** with the commit store. A read from a replica, a cache, or DynamoDB's
+   default eventually consistent read can return state from before R, and then a delta published before L is missing
+   from both the snapshot and the queue. kratt runs on DynamoDB, so its snapshot reads must use `ConsistentRead`.
+3. **The bus delivers in per-publisher FIFO order**: single-node Redis, or sharded pub/sub in a cluster (§4).
+
 **The HTTP publish leg doesn't weaken this**: "published" means accepted onto G's bus, and the app sends it after
 the commit. **Rule for the app** (README): frames for one key are sent one after another, each after the previous
 one was accepted, or in one batch. Two parallel HTTP requests can overtake each other.
@@ -337,15 +414,29 @@ one was accepted, or in one batch. Two parallel HTTP requests can overtake each 
 - **Duplicates**: deltas published between the join and the snapshot read.
 - **A transient regression during the flush**: the state converges because Q holds every delta in order. Use
   replace or upsert, never increment.
-- **No order across publishers**: keep a single writer per entity, or carry a version the client compares.
+- **No order across publishers, or across concurrent requests in one service.** Two requests that commit W1 then W2
+  can publish D2 before D1, and this is the common case, not an edge case. The answer is `Topic.frame(key, {version})`:
+  the client drops an event older than the last one it applied for that key. Use the entity's version or `updatedAt`.
+  A single serialized writer per key is the alternative.
 
 ### 5.4 Resync and coalescing
 
-- **Resync** = steps 3–5 for an existing member, without re-resolving. Triggers: a listener added, a bus gap (after
-  `whenLive`), a slow consumer recovering, a queue overflow.
-- One snapshot read serves every member of K that entered *seeding* before the read was requested. A member that
-  started seeding later waits for the next read.
-- After a gap, resyncs are spread over `resyncSpreadMs` (5 s).
+- **Resync** = steps 2–5 for an existing member. Triggers:
+  - server-side: a bus gap, a slow consumer recovering, a queue overflow, or a publisher's `resync()` frame;
+  - client-side: a listener added, or a validation failure.
+
+  **A client-initiated resync re-runs `resolve` first**, so a user whose access was removed gets `FORBIDDEN` instead
+  of a fresh snapshot. Server-side resyncs don't call `resolve`.
+- **Rules that keep resyncs safe and bounded:**
+  - a resync on a member that is already seeding is a no-op, which keeps its queue intact;
+  - at most one resync is in flight per member;
+  - client resyncs are rate-limited per connection (default 10/s);
+  - repeated queue overflow backs off and, after 3 tries, ends in an `x` frame with a transient error.
+- One snapshot read serves every member of K in the same epoch that entered *seeding* before the read was requested.
+  A member that started seeding later waits for the next read.
+- After a gap, resyncs are spread over `resyncSpreadMs` (5 s). The hook queue has a cap and a deadline, so real
+  recovery time is roughly subscriptions ÷ (`hookConcurrency` × snapshots per second). The README states this
+  honestly; for example 250k subscriptions at 64 × 50/s ≈ 80 s.
 - `snapshot` takes no principal. Everything published to K reaches every member of K, so K's state must not depend
   on who asks: per-user views use per-user keys.
 
@@ -353,28 +444,43 @@ one was accepted, or in one batch. Two parallel HTTP requests can overtake each 
 
 | Failure | What happens | Visible as |
 |---|---|---|
-| Socket service down when service X publishes | Its HTTP call fails, and the app decides what to do (log; it must not fail the business op). Subscribers resync when they reconnect. | app log, HTTP client metrics |
-| Service X crashes between commit and publish | Delta never sent; repaired at the next resync of K | — |
+| Publish fails or times out (outcome unknown) | Don't retry the frame blindly: a late original plus a retry can arrive out of order. Send `Topic.frame(key).resync()` once the socket service is reachable, so every subscriber re-fetches. | app log, HTTP client metrics |
+| Socket service down when service X publishes | As above; subscribers also resync when they reconnect | app log |
+| Service X crashes between commit and publish | Delta never sent; repaired at the next resync of K. Live is a dual write: must-deliver updates publish from a `@grest-ts/events` outbox (one example topic does) | — |
+| Redis subscriber connection half-open | Ping times out → gap → resubscribe → resync | `live_bus_gaps_total{reason="ping"}` |
+| Gap while a member is seeding | Epoch changed → discard that read, wait for the new `whenLive`, read again | `live_resyncs_total{reason="gap"}` |
 | Bus down at subscribe | `whenLive` rejects → `SERVER_ERROR` → client retries with backoff | `live_subscribe_total{result}` |
 | Bus connection drops | gap → resubscribe → spread resync of each channel's members | `live_bus_gaps_total`, `live_resyncs_total{reason}` |
 | `resolve`/`snapshot` backchannel down | subscribe `SERVER_ERROR`, or an `x` frame → client retries | `live_hook_calls_total{hook,result}` |
-| Slow snapshot, queue grows past `maxQueuedFrames` (1000) | drop queue, discard that read for C, re-request | `live_resyncs_total{reason="overflow"}` |
-| Slow consumer (`bufferedAmount` > 1 MiB) | stop sending, mark stale; below 256 KiB resync; still above after 30 s close | `live_frames_dropped_total{reason}` |
+| Slow snapshot, queue grows past `maxQueuedBytes` (default 1 MiB per member) | drop queue, discard that read, re-request with backoff; after 3 tries an `x` frame | `live_resyncs_total{reason="overflow"}` |
+| Slow consumer (`bufferedAmount` > 1 MiB) | stop sending, mark stale; below 256 KiB resync its subscriptions **one at a time**; still above after 30 s close | `live_frames_dropped_total{reason}` |
+| Snapshot larger than the free send buffer | checked **before** sending: wait for drain, so a large snapshot can't loop between stale and resync | — |
+| Access removed while subscribed | `live.revoke(topic, key, filter?)` ends it on every instance; otherwise the next client resync or reconnect re-runs `resolve` | `live_revokes_total` |
+| Old browser bundle | event failure → one rate-limited resync; snapshot failure → `onError(LIVE_INCOMPATIBLE)` | client log |
 | Socket instance crash or deploy | clients reconnect (jitter) and resubscribe; server closes spread over `teardownSpreadMs` | `connections_total` |
 | Unknown topic or refused key | `NOT_FOUND`; **no bus channel created** | `live_subscribe_total{result="NOT_FOUND"}` |
 | Typed `.ws()` push fails (any socket) | logged once and counted, awaited or not | `GGWebSocketMetrics.pushFailures` |
 
-No periodic re-init is built in. A lost publish is either detected and resynced (bus gap, slow consumer) or visible
-on the publisher's side. Apps that must deliver publish from a durable `@grest-ts/events` subscriber (outbox).
+No periodic re-init is built in. A lost message is detected and resynced (bus gap, dead connection, slow consumer,
+or a publisher's `resync()`), or it was never sent (the dual-write case above).
 
 Bounds:
 - A bus channel exists only for a resolved key with at least one local member, and is dropped on the last leave.
+  A late `SUBSCRIBE` reply for a channel that has no members left closes it.
 - `maxSubscriptionsPerConnection` 256 and `maxPendingPerConnection` 32.
-- `hookConcurrency` 64 per socket instance, which caps the reconnect storm's load on the backchannel.
+- `hookConcurrency` 64 per socket instance, with a capped queue that has a deadline. This caps the reconnect storm's
+  load on the backchannel.
+- Queues are bounded in bytes, not frames (1000 × 256 KiB would be 256 MiB). `maxSnapshotBytes` defaults to 1 MiB;
+  large state belongs in a ping topic plus a paged HTTP fetch.
 - No per-message DB work: a delta is one string concatenation plus one `ws.send` per local member.
 
-Revocation: `resolve` runs at subscribe and after every reconnect, not on resync. Apps bound a subscription's
-lifetime with `onConnection(conn => conn.closeAt(tokenExpiry))`.
+**Revocation** has three layers:
+1. `resolve` at subscribe, after every reconnect, and on every client-initiated resync.
+2. `live.revoke(topic, key, filter?)` for an immediate cut-off on every instance.
+3. `onConnection(conn => conn.closeAt(tokenExpiry))` to bound a connection's lifetime.
+
+`filter` matches a value the app attaches in `resolve` (for example `{userId}`), so "remove user U from list 42"
+doesn't cut off everyone else on list 42.
 
 ## 7. Scale limits (estimates; phase 2 benchmarks them)
 
@@ -387,22 +493,44 @@ lifetime with `onConnection(conn => conn.closeAt(tokenExpiry))`.
 | HTTP publish | thousands of frames/s per publisher | batching amortizes the hop |
 | Redis | 0.5–1M publishes/s per shard | sharded pub/sub scales with shards |
 
-Non-goals: durable history or resume-from-cursor, presence, per-subscriber filtering of one key's events,
-client→server messages on the live socket (use HTTP), and a grest-ts-defined publish or backchannel contract.
+**Not in v1, and none of them needs a breaking change to add later:**
+- **Resume from a per-key position** (Centrifugo/Ably style). The client would resubscribe with its position and get
+  no snapshot when nothing changed. It cuts reconnect cost to actual churn, and costs a Redis `INCR` per publish. The
+  protocol reserves the fields (§8), so it is added when reconnect load hurts.
+- **Signed subscription tokens** (Pusher/Centrifugo style). The socket service would check them locally, so
+  reconnects make no backchannel call. This would be an alternative to `resolve`, added as an option.
+- **Presence**. The server exposes local member join/leave per key, so presence can be layered on later.
+- **Conflation** of repeated ping frames per member, as an opt-in per topic.
+- **Binary encodings** (msgpack). Frames carry a version, so an encoding marker can be added.
+
+**Non-goals**: durable history, per-subscriber filtering of one key's events, client→server messages on the live
+socket (use HTTP), and a grest-ts-defined publish or backchannel contract.
 
 ## 8. Wire protocol (live socket, framework-owned)
 
+The handshake sends `lv` (live protocol version, `1`) in the connect query.
+
 | Dir | Method | Payload |
 |---|---|---|
-| c→s | `subscribe` | `{id, topic, params}` → `{key}`. The response goes out before the snapshot frame. |
+| c→s | `subscribe` | `{id, topic, params}` → `{key}` (sent after the member is added, before its snapshot) |
 | c→s | `unsubscribe` | `{id}` (also cancels a pending subscribe) |
-| c→s | `resync` | `{id}` |
-| s→c | `e` | `{t, k, e: <message>}`: one string per bus message per instance, shared by every member |
+| c→s | `resync` | `{id}` (re-runs `resolve`) |
+| s→c | `e` | `{t, k, m, h?}`: one string per bus message per instance, sent **once per connection** while any of its ids on K is live |
 | s→c | `s` | `{i, d?}`: the snapshot, only to the asking connection |
-| s→c | `x` | `{i, error}`: sync failed; the client retries `resync` |
+| s→c | `x` | `{i, error, permanent}`: permanent (`NOT_FOUND`, `FORBIDDEN`, revoke) ends the subscription and calls `onError`; transient → the client retries `resync` with backoff |
 
-Frames go out through a new internal `GGSocket.sendFrame(frame)` in `@grest-ts/websocket/internal`. The client
-routes `e` frames by `(t, k)` and `s`/`x` frames by `i`.
+**Reserved now, unused in v1**: the field names `p` (position) and `ep` (epoch) in `e` and `s` frames, and `since`
+in `subscribe`, for resume.
+
+**Forward-compatibility rules**, tested and documented as a stable spec so mobile and other-language clients can
+implement it:
+- Clients ignore unknown frame types and fields.
+- The server answers an unknown request method or field with a typed error, never by closing the socket.
+- Frames and the bus envelope carry a version (`v`), and the server passes headers (`h`) through untouched.
+
+Frames go out through a new internal `GGSocket.sendFrame(frame)` in `@grest-ts/websocket/internal`. The client routes
+`e` frames by `(t, k)` to its ids, and `s`/`x` frames by `i`. It ignores `e` for an id until that id's first `s` after
+each (re)subscribe or resync.
 
 ## 9. Testkit (part of this work, not a follow-up)
 
@@ -457,6 +585,10 @@ test("nothing reaches another list", async () => {
 - The Redis adapter is tested against a real Valkey (a CI service): gap, resubscribe, `whenLive`.
 - Ordering test: a mocked snapshot that publishes a delta before returning. The subscriber must get it after the
   snapshot.
+- Gap test: `GGTest.live.gap()` while a member is seeding. It must still get every delta.
+- Revocation test: `live.revoke(...)` makes `feed` reject with `FORBIDDEN`, and nothing arrives after it (`settle()`).
+- Out-of-order test: two versioned frames published in reverse; the feed applies only the newer one.
+- Canonical-key golden vectors (unicode, numbers, extra fields), shared by the publisher and resolver tests.
 - kratt's socket comp tests move from `callOn(SocketApi)` plus hand-checked `onOrgTopic` payloads to feed assertions
   with typed events.
 
@@ -515,7 +647,35 @@ cross-instance push.
 - No new secrets, tables or infra. The one-time cost: socket-server, hub and the UI ship together, and open tabs
   reload once.
 
-## 13. Questions for the owner (recommendation first)
+## 13. Decisions
+
+Revision 4 applies three independent reviews (industry comparison, future lock-in, correctness adversary) and the
+owner's answers:
+
+| Question | Decision |
+|---|---|
+| Resume from a per-key position | Reserve the protocol fields now (§8); build it later when reconnect load hurts |
+| Revocation | A client resync re-runs `resolve`, plus `live.revoke(topic, key, filter?)` |
+| Publish failures and ordering | `Topic.frame(key).resync()` plus an optional per-key `version` that the client compares |
+| Signed subscription tokens | Later, as an option; the forward-compatibility rules keep the door open |
+
+Applied from the reviews without needing a decision:
+- per-channel epochs, so a join or resync during a gap can't lose events;
+- pinging the Redis subscriber connection;
+- membership per subscription id;
+- re-checking after every await;
+- defined error paths;
+- byte-bounded queues and a snapshot pre-check;
+- an exact canonical-key spec with golden vectors;
+- a required Redis prefix and a versioned channel format;
+- sharded pub/sub required in cluster mode;
+- versioned frames with pass-through headers;
+- forward-compatibility rules;
+- a per-listener snapshot on listener add;
+- subscription state;
+- the strong-consistency and dual-write rules.
+
+Still open, with a recommendation (unchanged from revision 3):
 
 1. **Keep `GGSocketBroadcast` for now?** *Recommended: yes*, and point its README at live. Deleting it would force
    kratt's relay plugins to migrate for little gain (one socket instead of about ten). Revisit when those plugins
@@ -535,9 +695,11 @@ cross-instance push.
 
 1. websocket: `sendFrame`/`bufferedAmount` (internal), push-failure log + metric, teardown spread.
 2. `@grest-ts/live`: topic + frames, client, schema, server, memory bus, metrics, README.
-3. `@grest-ts/live-redis` + CI Valkey + adapter tests (gap, resubscribe, `whenLive`, sharded check).
+3. `@grest-ts/live-redis` + CI Valkey + adapter tests (gap, ping-detected dead connection, resubscribe, `whenLive`,
+   prefix, sharded pub/sub check on ElastiCache Serverless).
 4. Testkit: broker bus, `callOn(LiveSocket)` feed.
 5. Unit tests: canonical keys and frames, the server state machine (seeding/live/stale, coalescing, overflow, slow
    consumer), client refcount/resync/backoff.
-6. `examples/live`: both deployment shapes; ordering, authorization, cross-instance, gap and slow-consumer tests.
+6. `examples/live`: both deployment shapes; ordering, authorization, revoke, versioned out-of-order, cross-instance,
+   gap-during-seeding and slow-consumer tests; one topic published through a `@grest-ts/events` outbox.
 7. Skill docs under `.claude-plugin/` and the scalability-review line.
