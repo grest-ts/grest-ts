@@ -94,6 +94,8 @@ class Member {
     public queueBytes = 0;
     public overflow = false;
     public syncAgain = false;
+    /** The next snapshot replaces every listener's state, not only a newly added listener's: events may have been lost. */
+    public forAll = false;
     public syncToken = 0;
 
     constructor(conn: Connection, id: number, subject: Subject, params: unknown, tags: Record<string, string> | undefined) {
@@ -216,6 +218,7 @@ export class GGChannelServer {
             subscribe: (input: {id: number, channel: string, params: unknown}) => this.subscribe(conn, input),
             unsubscribe: async ({id}: {id: number}) => this.unsubscribe(conn, id),
             resync: async ({id}: {id: number}) => this.clientResync(conn, id),
+            flush: async () => ({}),
         });
         this.config.onConnection?.({
             close: () => conn.socket.close(),
@@ -408,8 +411,12 @@ export class GGChannelServer {
     // Sync: a snapshot, then every event since the subscription is live (docs/design/channels.md §5)
     // ------------------------------------------------------------------------------------------------------------
 
-    /** A sync for a member already syncing runs once more after it, so a snapshot taken too early is replaced. */
+    /**
+     * A resync the server decides on (a gap, a publisher's resync, a slow connection): its snapshot goes to every
+     * listener. One for a member already syncing runs once more after it, so a snapshot taken too early is replaced.
+     */
     private requestSync(member: Member, reason: string): void {
+        member.forAll = true;
         if (member.state === "syncing") {
             member.syncAgain = true;
             return;
@@ -450,7 +457,8 @@ export class GGChannelServer {
             // A gap during the read, an overflowing queue, or a publisher's resync make this read unusable.
             if (subject.epoch !== epoch || member.overflow || member.syncAgain) continue;
 
-            const body = '{"i":' + member.id + ',"k":' + JSON.stringify(subject.key) + (snapshot.d === undefined ? "" : ',"d":' + snapshot.d) + "}";
+            const body = '{"i":' + member.id + ',"k":' + JSON.stringify(subject.key) + (member.forAll ? ',"a":1' : "") + (snapshot.d === undefined ? "" : ',"d":' + snapshot.d) + "}";
+            member.forAll = false;
             if (!await this.drained(conn, body.length) || !alive()) return;
             this.send(conn, Message.createEncoded("GGChannels.s", body));
             for (const part of member.queue) this.send(conn, Message.createEncoded("GGChannels.q", '{"i":' + member.id + "," + part + "}"));
@@ -499,7 +507,9 @@ export class GGChannelServer {
             if (!await this.drained(conn, 0, this.limits.lowWaterBytes)) return;
             conn.slowSince = undefined;
             for (const member of [...conn.members.values()]) {
-                if (member.state === "stale" && conn.members.get(member.id) === member) await this.sync(member, "slow_consumer");
+                if (member.state !== "stale" || conn.members.get(member.id) !== member) continue;
+                member.forAll = true;
+                await this.sync(member, "slow_consumer");
             }
         })();
     }

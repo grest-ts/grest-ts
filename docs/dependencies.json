@@ -65,7 +65,8 @@
       },
       "layer": 0,
       "color": "#59A14F",
-      "category": "libs"
+      "category": "libs",
+      "readme": "<!-- GREST-TS-BANNER-START -->\n> Part of the [grest-ts](https://github.com/grest-ts/grest-ts) framework.\n> [Documentation](https://github.com/grest-ts/grest-ts#readme) | [All packages](https://github.com/grest-ts/grest-ts#package-reference)\n<!-- GREST-TS-BANNER-END -->\n\n"
     },
     {
       "name": "cli",

@@ -140,6 +140,12 @@ export class GGChannelClient {
         };
     }
 
+    /** Resolves once every frame the server sent before now has been handled. */
+    public async flush(): Promise<void> {
+        if (!this.outgoing) throw new Error("GGChannelClient.flush(): not connected");
+        await this.outgoing.flush();
+    }
+
     /** Close the socket and every subscription. */
     public close(): void {
         for (const wire of [...this.wires.values()]) {
@@ -155,7 +161,7 @@ export class GGChannelClient {
         this.socket.connect(({incoming, outgoing}) => {
             incoming.on({
                 e: async (frame: {t: string, k: string, m: ChannelMessage}) => this.onEvent(frame),
-                s: async (frame: {i: number, k: string, d?: unknown}) => this.onSnapshot(frame),
+                s: async (frame: {i: number, k: string, a?: number, d?: unknown}) => this.onSnapshot(frame),
                 q: async (frame: {i: number, m: ChannelMessage}) => {
                     const wire = this.byId.get(frame.i);
                     if (wire) this.dispatch(wire, frame.m);
@@ -195,7 +201,8 @@ export class GGChannelClient {
         });
     }
 
-    private onSnapshot(frame: {i: number, k: string, d?: unknown}): void {
+    /** A snapshot the server sent on its own (`a`) replaces every listener's state; one a new listener asked for, only its. */
+    private onSnapshot(frame: {i: number, k: string, a?: number, d?: unknown}): void {
         const wire = this.byId.get(frame.i);
         if (!wire) return;
         wire.key = frame.k;
@@ -211,7 +218,7 @@ export class GGChannelClient {
         wire.retryAttempt = 0;
         wire.lastVersion = undefined;
         for (const listener of [...wire.listeners]) {
-            if (!listener.awaitingSnapshot) continue;
+            if (!listener.awaitingSnapshot && !frame.a) continue;
             listener.awaitingSnapshot = false;
             call(wire, listener, "snapshot", data);
             listener.setState("live");

@@ -247,7 +247,7 @@ describe("GGChannelServer", () => {
         setState(9);
         await s.publish([Items.frame({list: "a"}).resync()]);
         await tick();
-        expect(c.frames.at(-1)).toEqual({type: "s", data: {i: 1, k: KEY, d: {ids: 9}}});
+        expect(c.frames.at(-1)).toEqual({type: "s", data: {i: 1, k: KEY, a: 1, d: {ids: 9}}});
     });
 
     test("a gap resyncs live subscribers once the bus is live again", async () => {
@@ -263,7 +263,7 @@ describe("GGChannelServer", () => {
         expect(c.types()).toEqual(["s"]);
         bus.subs.get(subject)!.live.resolve();
         await new Promise(r => setTimeout(r, 20));
-        expect(c.frames.at(-1)).toEqual({type: "s", data: {i: 1, k: KEY, d: {ids: 4}}});
+        expect(c.frames.at(-1)).toEqual({type: "s", data: {i: 1, k: KEY, a: 1, d: {ids: 4}}});
     });
 
     test("a slow connection stops getting events and resyncs once it drains", async () => {
@@ -279,7 +279,7 @@ describe("GGChannelServer", () => {
         setState(2);
         c.state.buffered = 0;
         await new Promise(r => setTimeout(r, 300));
-        expect(c.frames.at(-1)).toEqual({type: "s", data: {i: 1, k: KEY, d: {ids: 2}}});
+        expect(c.frames.at(-1)).toEqual({type: "s", data: {i: 1, k: KEY, a: 1, d: {ids: 2}}});
     });
 
     test("a queue past its byte limit discards the read and syncs again", async () => {

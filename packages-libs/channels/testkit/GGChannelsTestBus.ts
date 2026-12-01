@@ -1,0 +1,70 @@
+import {GG_TEST_RUNNER, GGTestComponent, GGTestRunner} from "@grest-ts/testkit";
+import {GGChannelsIPC} from "./GGChannelsIPC";
+
+/**
+ * Under GGTest, every runtime's GGChannelMemoryBus is this one bus: the runner relays each publish to the runtimes
+ * subscribed to its subject, so several socket-server instances in one test share it without Redis.
+ */
+export class GGChannelsTestBus implements GGTestComponent {
+
+    private readonly runner: GGTestRunner;
+    private readonly subscribers = new Map<string, Set<string>>();
+    private inFlight = 0;
+    private readonly idle: Array<() => void> = [];
+
+    constructor(runner: GGTestRunner) {
+        this.runner = runner;
+        const ipc = runner.ipcServer;
+        ipc.onFrameworkMessage(GGChannelsIPC.test.subscribe, async ({runtimeId, subject}) => {
+            let set = this.subscribers.get(subject);
+            if (!set) {
+                set = new Set();
+                this.subscribers.set(subject, set);
+            }
+            set.add(runtimeId);
+        });
+        ipc.onFrameworkMessage(GGChannelsIPC.test.unsubscribe, async ({runtimeId, subject}) => {
+            this.subscribers.get(subject)?.delete(runtimeId);
+        });
+        // Delivered one runtime after another before answering, so a publisher's next message can't overtake it.
+        ipc.onFrameworkMessage(GGChannelsIPC.test.publish, async ({subject, message}) => {
+            this.inFlight++;
+            try {
+                for (const runtimeId of [...this.subscribers.get(subject) ?? []]) {
+                    await ipc.sendFrameworkMessage(runtimeId, GGChannelsIPC.worker.deliver, {subject, message});
+                }
+            } finally {
+                if (--this.inFlight === 0) this.idle.splice(0).forEach(resolve => resolve());
+            }
+        });
+    }
+
+    /** Resolves once everything published so far has been handed to every subscribed runtime. */
+    public settle(): Promise<void> {
+        if (this.inFlight === 0) return Promise.resolve();
+        return new Promise(resolve => this.idle.push(resolve));
+    }
+
+    /** As if the bus lost messages: every subscription of `subject` (all when omitted) gets a gap, then is live again. */
+    public async gap(subject?: string): Promise<void> {
+        const runtimes = new Set<string>();
+        for (const [s, set] of this.subscribers) if (subject === undefined || s === subject) set.forEach(r => runtimes.add(r));
+        for (const runtimeId of runtimes) {
+            await this.runner.ipcServer.sendFrameworkMessage(runtimeId, GGChannelsIPC.worker.gap, {subject});
+        }
+    }
+
+    public async teardown(): Promise<void> {
+        this.subscribers.clear();
+    }
+}
+
+GGTestRunner.registerExtension(GGChannelsTestBus);
+
+/** Test controls for channels. */
+export const GGChannelsTest = {
+    /** Make every bus subscription (or one subject's) report lost messages; subscribers resync. */
+    gap: (subject?: string): Promise<void> => GG_TEST_RUNNER.get().getExtensionInstance(GGChannelsTestBus).gap(subject),
+    /** Resolves once everything published so far reached every socket-server runtime. */
+    settle: (): Promise<void> => GG_TEST_RUNNER.get().getExtensionInstance(GGChannelsTestBus).settle(),
+};

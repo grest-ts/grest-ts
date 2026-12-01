@@ -45,11 +45,13 @@ export const GGChannelsContract = new GGDuplexContract("GGChannels", {
         },
         unsubscribe: {input: IsChannelId, errors: [VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
         resync: {input: IsChannelId, errors: [VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+        /** A round trip: every frame the server sent before answering has arrived when the answer does. */
+        flush: {success: IsObject({}), errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
     },
     serverToClient: {
         /** An event, shared by every connection with a synced subscription to its key: `{t, k, m, h?}`. */
         e: {input: IsUnknown, permission: GG_NO_PERMISSIONS},
-        /** A snapshot for one subscription id: `{i, d?}`. */
+        /** A snapshot for subscription `i` of key `k`: `{i, k, a?, d?}`; `a` when it replaces every listener's state. */
         s: {input: IsUnknown, permission: GG_NO_PERMISSIONS},
         /** An event queued while subscription `i` was syncing, delivered after its snapshot: `{i, m, h?}`. */
         q: {input: IsUnknown, permission: GG_NO_PERMISSIONS},

@@ -1,0 +1,183 @@
+import type {GGContext} from "@grest-ts/context";
+import type {ERROR} from "@grest-ts/schema";
+import {
+    CALL_ON_FACTORY,
+    GG_TEST_RUNNER,
+    GGCallInterceptor,
+    GGCallInterceptorConfig,
+    GGCallOnFactory,
+    GGMockWith,
+    GGTestRunner,
+    GGTestRuntime,
+    singleRuntime,
+} from "@grest-ts/testkit";
+import type {GGChannel, GGChannelEventData} from "../src/channel/GGChannel";
+import {GGChannelClient, GGChannelParams, GGChannelSubscription} from "../src/client/GGChannelClient";
+import {GGChannelSchema} from "../src/schema/GGChannelSchema";
+import {GGChannelsIPC} from "./GGChannelsIPC";
+import {GGChannelsTestBus} from "./GGChannelsTestBus";
+import {GGWsLogMode} from "@grest-ts/websocket";
+
+const SUBSCRIBE_TIMEOUT_MS = 5_000;
+
+type Events<C> = C extends GGChannel<infer E, any, any, any> ? E : never;
+type Snapshot<C> = C extends GGChannel<any, any, any, infer S> ? S : never;
+
+export interface GGChannelFeedEvent {
+    event: string
+    data: unknown
+}
+
+/** A real channel subscription a test holds, as a browser would. */
+export interface GGChannelFeed<C extends GGChannel<any, any, any, any>> {
+    /** The last snapshot received. */
+    readonly snapshot: Snapshot<C>
+    /** Every snapshot received: the first, and one per resync. */
+    readonly snapshots: Snapshot<C>[]
+    /** Why the subscription ended (a revoke, a refusal on resync), if it did. */
+    readonly error?: ERROR<any, any>
+    /** Every event received since the subscription, in order. */
+    readonly received: GGChannelFeedEvent[]
+    /** One expectation per event, for `.with()` / `.waitFor()`: `feed.expect.added.toMatchObject({...})`. */
+    readonly expect: {[K in keyof Events<C>]: GGMockWith<GGChannelEventData<Events<C>[K]>, void, never>}
+    /** Resolves once everything published so far has reached this feed, so "nothing arrived" can be asserted. */
+    settle(): Promise<void>
+    close(): void
+}
+
+export interface GGChannelCallOn {
+    /** Subscribe like a browser, with this test context's wires. Resolves after the snapshot; rejects with a refusal. */
+    subscribe<C extends GGChannel<any, any, any, any>>(channel: C, ...params: GGChannelParams<C> extends undefined ? [] : [GGChannelParams<C>]): Promise<GGChannelFeed<C>>
+    /** Connect to this socket-server instance instead of the one discovery picks. */
+    on(runtime: {readonly runtimes: GGTestRuntime[]}): GGChannelCallOn
+}
+
+declare module "../src/schema/GGChannelSchema" {
+    interface GGChannelSchema extends GGCallOnFactory {
+        [CALL_ON_FACTORY](ctx: GGContext): GGChannelCallOn
+    }
+}
+
+GGChannelSchema.prototype[CALL_ON_FACTORY] = function (this: GGChannelSchema, ctx: GGContext): GGChannelCallOn {
+    return callOn(this, ctx, undefined);
+};
+
+function callOn(schema: GGChannelSchema, ctx: GGContext, target: GGTestRuntime | undefined): GGChannelCallOn {
+    return {
+        subscribe: (channel: GGChannel<any, any, any, any>, ...rest: unknown[]) => openFeed(schema, ctx, target, channel, rest[0]) as any,
+        on: (runtime) => callOn(schema, ctx, singleRuntime(runtime)),
+    };
+}
+
+async function openFeed(schema: GGChannelSchema, ctx: GGContext, target: GGTestRuntime | undefined, channel: GGChannel<any, any, any, any>, params: unknown): Promise<GGChannelFeed<any>> {
+    const runner = GG_TEST_RUNNER.get();
+    let url: string;
+    if (target) {
+        const [address] = await target.sendCommand(GGChannelsIPC.worker.address, undefined);
+        if (!address) throw new Error(`${target.label} serves no channels`);
+        url = `http://${address.host === "0.0.0.0" || address.host === "::" ? "localhost" : address.host}:${address.port}`;
+    } else {
+        url = runner.discoveryServer.getRoutingUrl(schema.ws.name);
+    }
+    const client = new GGChannelClient(schema, {url, logMode: GGWsLogMode.OFF});
+    const feed = new Feed(runner, client, channel);
+    await ctx.run(() => new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`No snapshot for channel ${channel.name} within ${SUBSCRIBE_TIMEOUT_MS} ms`)), SUBSCRIBE_TIMEOUT_MS);
+        const handlers: Record<string, (data: unknown) => void> = {
+            snapshot: (data) => {
+                feed.snapshot = data;
+                feed.snapshots.push(data);
+                clearTimeout(timer);
+                resolve();
+            },
+        };
+        for (const event of Object.keys(channel.events.methods)) handlers[event] = (data) => feed.onEvent(event, data);
+        feed.subscription = client.subscribe(channel, params as any, handlers as any, {
+            onError: (error: ERROR<any, any>) => {
+                feed.error = error;
+                clearTimeout(timer);
+                reject(error);
+            },
+        });
+    }).catch(error => {
+        client.close();
+        throw error;
+    }));
+    return feed;
+}
+
+class Feed {
+    public snapshot: unknown;
+    public readonly snapshots: unknown[] = [];
+    public error?: ERROR<any, any>;
+    public readonly received: GGChannelFeedEvent[] = [];
+    public readonly expect: Record<string, GGMockWith>;
+    public subscription?: GGChannelSubscription;
+    public readonly interceptors = new Set<FeedEventInterceptor>();
+    private readonly runner: GGTestRunner;
+    private readonly client: GGChannelClient;
+
+    constructor(runner: GGTestRunner, client: GGChannelClient, channel: GGChannel<any, any, any, any>) {
+        this.runner = runner;
+        this.client = client;
+        this.expect = {};
+        for (const event of Object.keys(channel.events.methods)) {
+            Object.defineProperty(this.expect, event, {
+                get: () => new GGMockWith(FeedEventInterceptor, {feed: this, event, label: `${channel.name}.${event}`}),
+                enumerable: true,
+            });
+        }
+    }
+
+    public onEvent(event: string, data: unknown): void {
+        this.received.push({event, data});
+        for (const interceptor of this.interceptors) {
+            if (interceptor.event === event) void interceptor.onRequest(data);
+        }
+    }
+
+    public async settle(): Promise<void> {
+        await this.runner.getExtensionInstance(GGChannelsTestBus).settle();
+        await this.client.flush();
+    }
+
+    public close(): void {
+        this.client.close();
+    }
+}
+
+interface FeedInterceptorConfig extends GGCallInterceptorConfig {
+    feed: Feed
+    event: string
+    label: string
+}
+
+class FeedEventInterceptor extends GGCallInterceptor {
+    public readonly event: string;
+    private readonly feed: Feed;
+    private readonly label: string;
+
+    constructor(test: GGTestRunner, config: FeedInterceptorConfig) {
+        if (config.passThrough) throw new Error("A channel feed can only expect events, not spy on them");
+        super(test, config);
+        this.feed = config.feed;
+        this.event = config.event;
+        this.label = config.label;
+    }
+
+    public getKey(): string {
+        return this.label;
+    }
+
+    protected doRegister(): void {
+        this.feed.interceptors.add(this);
+    }
+
+    protected doUnregister(): void {
+        this.feed.interceptors.delete(this);
+    }
+
+    protected parseResponseData(result: unknown): unknown {
+        return result;
+    }
+}
