@@ -1,6 +1,6 @@
 # Live topics: keyed, cross-instance, typed push to browsers
 
-Status: **design proposal, revision 2**, waiting for the owner's approval. Nothing here is built. Brief:
+Status: **design proposal, revision 3**, waiting for the owner's approval. Nothing here is built. Brief:
 `/workspace/.plans/grest-ts-live-topics-intent.md`. kratt is the reference consumer: its needs must be expressible,
 but nothing kratt-specific is in the API.
 
@@ -13,6 +13,40 @@ Revision 2 follows the owner's review. grest-ts ships **building blocks, not a l
 
 The app wires the HTTP legs itself. Publishing goes over HTTP to the socket service by default; Redis is only ever
 between socket instances.
+
+## Why build this (what it solves)
+
+grest-ts websocket today is a typed connection between one browser and one server process: handshake, wires,
+typed calls both ways, heartbeat, reconnect. It has no "subscribe to X", no keys or audience, nothing across
+instances, and no "current state first". Every app that needs "push to user X / resource Y across instances" builds
+that layer itself. kratt did, on top of `.ws()`:
+- the subscribe/unsubscribe/requestInit protocol;
+- channel naming;
+- Valkey fan-out and `whenSubscribed`;
+- a 286-line browser `SocketClient` with refcounts, replay, generation counters and a 5-minute heartbeat.
+
+`@grest-ts/live` standardizes that layer **on top of** the existing websocket code. It reuses `GGSocketServer`, the
+handshake, wires, heartbeat and the reconnecting client.
+
+Adding one live feature, taking kratt's own plan (`/workspace/.plans/user-events-topic.md`: push "claimable builds
+changed" to one user):
+
+| Today, hand-built | With live |
+|---|---|
+| A new kind in `IsSubscribeInput`, a new `serverToClient` method with `event: IsUnknown`, a `TopicPayload` member | `new GGLiveTopic("builds.claimableMine", {key, events: ClaimableEvents})` in the plugin's shared api |
+| A new `NotifyApi` method and two new backchannel methods | One `case` in the app's `resolve` (the key from the session) |
+| socket-server guards, `assertAuthorized`, `topicKey`, `dispatch` | — (the socket service is generic) |
+| hub registry, a `notifyUser` helper that validates by hand | `notify.publish({frames: [Topic.frame(key).changed()]})` |
+| `SocketClient` `isInitable`, reseed rule, dispatch, bucket key, heartbeat exclusion; a validating SDK helper | `live.subscribe(Topic, {snapshot: load, changed: load})` |
+
+It also removes these problems:
+- plugin events typed `IsUnknown` and parsed by hand (about 21 kratt files);
+- an init broadcast to every subscriber (N² refetches across one user's tabs);
+- silent loss patched by a periodic re-init;
+- race handling written by hand in each app.
+
+It is not a new capability: kratt already pushes across instances. The gain is per-feature cost, typing,
+correctness, and a single pattern that people and agents copy correctly.
 
 ## 0. Summary
 
@@ -62,31 +96,38 @@ a question, not added quietly.
 ```ts
 import {GGLiveTopic, GGLiveSchema} from "@grest-ts/live"
 
-export const OrderListTopic = GGLiveTopic.define("orders.list", {
+// The events are an ordinary grest-ts contract: an existing GGContractClass can be reused as is.
+export const OrderListEvents = new GGContractClass("OrderListEvents", {
+    upserted: {input: IsOrder},
+    removed:  {input: IsObject({orderId: IsOrderId})},
+})
+
+export const OrderListTopic = new GGLiveTopic("orders.list", {
+    events: OrderListEvents,
     params: IsObject({listId: IsListId}),                       // what the browser names; defaults to `key`
     key: IsObject({tenantId: IsTenantId, listId: IsListId}),    // what publishers address
     snapshot: IsObject({orders: IsArray(IsOrder)}),             // optional
-    events: {
-        upserted: {input: IsOrder},
-        removed:  {input: IsObject({orderId: IsOrderId})},
-    },
 })
 
 // A "ping" topic: no snapshot schema. The client's `snapshot()` fires with no data at every sync point
 // (subscribe, reconnect, gap), which is where it refetches over HTTP.
-export const MyApprovalsTopic = GGLiveTopic.define("approvals.mine", {
+export const MyApprovalsTopic = new GGLiveTopic("approvals.mine", {
+    events: new GGContractClass("MyApprovalsEvents", {changed: {}}),
     params: IsObject({}),                                       // the key comes only from the session
     key: IsObject({userId: IsUserId}),
-    events: {changed: {}},
 })
 
 export const LiveSocket = new GGLiveSchema({path: "/live", use: [USER_TOKEN_WIRE]})
 ```
 
 Topic rules:
+- Constructed like every grest-ts contract: `new GGLiveTopic(name, def)`.
 - The name matches `^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$`. `snapshot` is a reserved event name.
-- `events` is a `GGContractClass` method map with `input` only (no `success`, `errors` or per-event `permission`).
-  The client validates through `implement`.
+- `events` is a `GGContractClass` whose methods have `input` only (no `success`, `errors` or per-event
+  `permission`). The client validates through `implement`.
+- What the topic adds to the contract is small: the key schema, its canonical channel string (one shared place, so
+  publisher and resolver agree), the params and snapshot schemas, and frame encoding. These are topic-only fields,
+  so they don't belong on `GGContractClass` itself.
 - No `key` means a single-audience topic, with the key `""`.
 - **Canonical key**: the validated key as JSON with sorted object keys, at most 512 bytes. Publishers and resolvers
   compute it from the same definition, so they always agree. The socket service treats it as an opaque string.
@@ -172,7 +213,8 @@ does with `GGPoint`. grest-ts offers no registry (Q3).
 ### 2.4 Socket service
 
 ```ts
-const live = new GGHttp(server).live(LiveSocket, {
+// Same shape as `.http(Api, impl)`: build the server object, bind it, keep it to publish.
+const live = new GGLiveServer({
     bus: SocketConfig.redis.get() ? SocketConfig.live.newRedisBus() : new GGLiveMemoryBus(),
     // Runs in the connection's context (its wires ran at the handshake), so it reads the session itself.
     resolve: (topic, params) => backchannel.resolve({
@@ -184,7 +226,9 @@ const live = new GGHttp(server).live(LiveSocket, {
     snapshot: (topic, key) => backchannel.snapshot({topic, key}).then(r => r.snapshot),
     onConnection: conn => conn.closeAt(UserContext.assert().exp * 1000),    // optional app policy
 })
-new GGHttp(server).http(NotifyApi, {publish: async ({frames}) => live.publish(frames)})
+new GGHttp(server)
+    .live(LiveSocket, live)                                                   // returns `this`, like .ws()/.http()
+    .http(NotifyApi, {publish: async ({frames}) => live.publish(frames)})
 ```
 
 `live.publish(frames)` puts each frame on the bus. The memory bus delivers in-process. The Redis bus reaches every
@@ -360,7 +404,35 @@ client→server messages on the live socket (use HTTP), and a grest-ts-defined p
 Frames go out through a new internal `GGSocket.sendFrame(frame)` in `@grest-ts/websocket/internal`. The client
 routes `e` frames by `(t, k)` and `s`/`x` frames by `i`.
 
-## 9. Testkit
+## 9. Testkit (part of this work, not a follow-up)
+
+**What works with the existing testkit, no new code:**
+- **One runtime doing everything**: its in-memory bus is in-process, so publish → socket → test client just works.
+- **Separate socket runtime + app runtime** (kratt's shape). The publish leg (`NotifyApi`) and the backchannel are the
+  app's own HTTP contracts, so the testkit router already handles them:
+  - `NotifyApi.spy.publish` asserts that service X published;
+  - `LiveBackchannelApi.mock.resolve` / `.mock.snapshot` choose answers without the real service;
+  - `@mockable` + `mockOf` reach what the hooks call.
+
+  The socket runtime's bus is in-memory, so this shape needs neither a broker nor Redis.
+- **Time**: `closeAt` and any business timers use `GGLocator.setTimeout`, so `GGTest.clock.advance()` drives them.
+  Transport timers (resync spread, drain polling) stay on real time, per the clock rules.
+- **Auth**: the test client connects with the test context's wires, as `callOn(SocketApi)` does today.
+
+**What is built:**
+1. **A feed**: `ctx.callOn(LiveSocket).subscribe(topic, params?)` wraps the real browser client, so tests run the
+   same code browsers do. It resolves after the snapshot and rejects with the typed error (`NOT_FOUND` etc.).
+2. **`feed.settle()`**: a barrier for "nothing arrived" assertions, which the security tests need. It waits until
+   the bus has delivered everything published so far, then does one round trip on the feed's socket (which is FIFO).
+   Absence tests then neither sleep nor pass for the wrong reason.
+3. **A test broker bus**, only for tests with several socket instances (`{socket: [SocketRuntime, SocketRuntime]}`).
+   In-memory buses in two workers can't see each other, so the runner acts as the bus, like `GGEventsServer` does
+   for `@grest-ts/events`. It also lets a test cause a bus gap (`GGTest.live.gap()`) to check that subscribers
+   resync.
+
+**What is unit-tested instead**: the server's state machine (seeding/live/stale, coalescing, queue overflow, slow
+consumer) with fake sockets, and the client's refcount/resync/backoff. Those cases are hard to provoke end to end,
+and this follows the testkit rule: unit tests for logic with many cases.
 
 ```ts
 const t = GGTest.startWorker({app: AppRuntime, socket: [SocketRuntime, SocketRuntime]})
@@ -380,16 +452,13 @@ test("nothing reaches another list", async () => {
 })
 ```
 
-- `ctx.callOn(LiveSocket).subscribe(topic, params?)` opens a real live client with the context's wires and resolves
-  after the snapshot. The feed has `.snapshot`, `.received`, `.expect.<event>` (an `IGGTestWith` for `.waitFor`) and
-  `.settle()`. `settle()` waits until the test bus has delivered everything published so far, then does one round
-  trip on the feed's socket.
-- "Did service X publish?" uses the existing HTTP spies: `NotifyApi.spy.publish`. Snapshot data is mocked through
-  `@mockable` or `LiveBackchannelApi.mock.snapshot`. No live-specific mock API is needed.
-- Under `GGTest`, the memory bus is brokered by the runner (a `GGTestComponent`, like `GGEventsServer`), so a
-  two-instance test needs no Redis. The Redis adapter is tested against a real Valkey (a CI service).
+- The feed has `.snapshot`, `.received` (events in order), `.expect.<event>` (an `IGGTestWith` for `.waitFor`, with
+  `toMatchObject`/`times`) and `.settle()`.
+- The Redis adapter is tested against a real Valkey (a CI service): gap, resubscribe, `whenLive`.
 - Ordering test: a mocked snapshot that publishes a delta before returning. The subscriber must get it after the
   snapshot.
+- kratt's socket comp tests move from `callOn(SocketApi)` plus hand-checked `onOrgTopic` payloads to feed assertions
+  with typed events.
 
 ## 10. Package layout
 
