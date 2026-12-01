@@ -127,11 +127,16 @@ export class GGChannelSubscribeAction<C extends GGChannel<any, any, any, any>> e
         try {
             const feed = await openFeed(this.schema, this.ctx, this.target, this.channel, this.params);
             feed.onClose(release);
-            return feed as tActionRawData;
+            // The test log shows the snapshot; the feed itself rides along unlisted.
+            return Object.defineProperty({snapshot: feed.snapshot}, "feed", {value: feed, enumerable: false}) as tActionRawData;
         } catch (error) {
             await release();
             throw error;
         }
+    }
+
+    protected override async processRawResponse(result: tActionRawData): Promise<GGChannelFeed<C>> {
+        return result.feed;
     }
 }
 
@@ -222,11 +227,6 @@ class Feed {
     public close(): void {
         this.client.close();
         for (const callback of this.closeCallbacks.splice(0)) void callback();
-    }
-
-    /** What the test log shows for a feed. */
-    public toJSON(): unknown {
-        return {snapshot: this.snapshot, received: this.received.length};
     }
 }
 

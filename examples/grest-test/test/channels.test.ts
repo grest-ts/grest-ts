@@ -73,8 +73,9 @@ describe("channels: a separate socket service, two instances", () => {
     test("after a bus gap every subscriber gets a fresh snapshot", async () => {
         const a = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 4})
         await alice.orders.create({listId: 4, title: "x"}).waitFor(a.expect.upserted)
+        // The revoke subject's gap too: the subscription waits for the client's resync, which retries with backoff.
         await GGChannelsTest.gap()
-        await vi.waitFor(() => expect(a.snapshots.length).toBeGreaterThanOrEqual(2))
+        await vi.waitFor(() => expect(a.snapshots.length).toBeGreaterThanOrEqual(2), {timeout: 5_000})
         expect(a.snapshot).toEqual({orders: [expect.objectContaining({title: "x"})]})
     })
 
