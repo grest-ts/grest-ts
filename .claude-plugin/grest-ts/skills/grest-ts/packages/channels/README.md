@@ -119,7 +119,8 @@ Several instances of the service that holds the sockets need a shared bus.
 [`@grest-ts/channels-redis`](../channels-redis/README.md) connects them over Redis/Valkey:
 
 ```ts
-const channels = new GGChannelServer({bus: ChannelsConfig.redis.newBus(), ...})
+// config: channelsRedis: new GGChannelRedisConfig("channels-redis")   // a resource {url, cluster?, sharded?}
+const channels = new GGChannelServer({bus: AppConfig.channelsRedis.newBus(), ...})
 ```
 
 `GGChannelMemoryBus` serves one instance only: a publish never reaches subscribers on another one.
