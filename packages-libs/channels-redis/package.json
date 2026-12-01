@@ -1,0 +1,66 @@
+{
+  "//": "THIS FILE IS GENERATED - DO NOT EDIT",
+  "name": "@grest-ts/channels-redis",
+  "version": "0.0.101",
+  "type": "module",
+  "license": "MIT",
+  "description": "Redis/Valkey bus for @grest-ts/channels: shares what is published between socket-server instances",
+  "exports": {
+    ".": {
+      "types": "./src/index-node.ts",
+      "import": "./src/index-node.ts"
+    }
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p src",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:coverage:html": "vitest run --coverage --reporter=html"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/grest-ts/grest-ts.git",
+    "directory": "packages-libs/channels-redis"
+  },
+  "homepage": "https://grest-ts.com/packages/channels-redis",
+  "bugs": {
+    "url": "https://github.com/grest-ts/grest-ts/issues"
+  },
+  "keywords": [
+    "typescript",
+    "framework",
+    "contract",
+    "api",
+    "microservices",
+    "testing",
+    "redis",
+    "valkey",
+    "pubsub",
+    "channels",
+    "websocket"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "cluster-key-slot": "^1.1.2"
+  },
+  "peerDependencies": {
+    "@grest-ts/channels": "0.0.101",
+    "@grest-ts/common": "0.0.101",
+    "@grest-ts/config": "0.0.101",
+    "@grest-ts/locator": "0.0.101",
+    "@grest-ts/logger": "0.0.101",
+    "@grest-ts/schema": "0.0.101",
+    "iovalkey": "^0.4.0"
+  },
+  "devDependencies": {
+    "iovalkey": "^0.4.0"
+  }
+}

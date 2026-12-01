@@ -17,6 +17,7 @@
     "packages-libs/auth/oauth/src/**/*",
     "packages-libs/auth/oauth/testkit/**/*",
     "packages-libs/auth/service-auth/src/**/*",
+    "packages-libs/channels-redis/src/**/*",
     "packages-libs/channels/src/**/*",
     "packages-libs/channels/testkit/**/*",
     "packages-libs/db/db-dynamodb/src/**/*",
