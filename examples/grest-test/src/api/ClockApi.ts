@@ -1,5 +1,5 @@
 import {GGHttpSchema, GGRpc} from "@grest-ts/http"
-import {GGContractClass, IsArray, IsBoolean, IsLiteral, IsNumber, IsObject, IsString, IsUint, SERVER_ERROR} from "@grest-ts/schema"
+import {GGContractClass, IsArray, IsBoolean, IsLiteral, IsNumber, IsObject, IsString, IsUint} from "@grest-ts/schema"
 
 export const IsClockReading = IsObject({
     now: IsNumber,
@@ -31,30 +31,23 @@ function clockApi(name: string) {
         contract: new GGContractClass(`Clock${name}`, {
             read: {
                 success: IsClockReading,
-                errors: [SERVER_ERROR],
             },
             schedule: {
                 input: IsScheduleTimer,
-                errors: [SERVER_ERROR],
             },
             rawTimer: {
                 input: IsObject({id: IsString, ms: IsUint}),
-                errors: [SERVER_ERROR],
             },
             cancel: {
                 input: IsObject({id: IsString, by: IsLiteral("handle", "id", "close").orUndefined}),
-                errors: [SERVER_ERROR],
             },
             refresh: {
                 input: IsObject({id: IsString}),
-                errors: [SERVER_ERROR],
             },
             fired: {
                 success: IsArray(IsString),
-                errors: [SERVER_ERROR],
             },
             reset: {
-                errors: [SERVER_ERROR],
             },
         }),
         pathPrefix: `api/clock-${name.toLowerCase()}`,

@@ -5,6 +5,11 @@ const MAX_DEPTH = 3;
 
 export class GGPermissionChecker {
 
+    /** A permission someone has to hold: set, and not GG_NO_PERMISSIONS. */
+    public static isNonPublic(permission: GGPermission | undefined): boolean {
+        return permission !== undefined && permission !== GG_NO_PERMISSIONS
+    }
+
     /** A requirement never passes here: it needs an authority. Check `scopesOf(permission)` and run the requirements through the authority. */
     public static satisfies(required: GGPermission, granted: undefined | ReadonlyArray<ReadonlyArray<string>>): boolean {
         if (required === GG_NO_PERMISSIONS || required === undefined) return true

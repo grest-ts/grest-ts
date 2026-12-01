@@ -1,4 +1,4 @@
-import type {ANY_ERROR} from "../ERROR";
+import type {ANY_ERROR, ANY_ERROR_CLS} from "../ERROR";
 import type {GGContractMethod} from "../GGContractClass";
 import {requiredInputField, type GGRequirement} from "./GGRequirement";
 import {GGPermissionChecker} from "./GGPermissionChecker";
@@ -33,26 +33,22 @@ export type GGCheckRequirements<Methods> = {
         : {permission: `requirement reads input.${MethodMissing<Methods[K]> & string}, which the input doesn't have`}
 }
 
-/**
- * Checks a method's requirements against its input and adds their errors to its own. Other methods pass unchanged.
- * Expects an already validated permission.
- */
-export function withRequirements<M extends GGContractMethod>(method: M, at: string): M {
+/** Checks a method's requirements against its input (the fields each reads, then its own check) and returns the errors
+ *  they add. Expects an already validated permission. */
+export function requirementErrors(method: GGContractMethod, at: string): ANY_ERROR_CLS[] {
     const requirements = GGPermissionChecker.requirementsOf(method.permission)
-    if (!requirements.length) return method
+    if (!requirements.length) return []
     const input = method.input?.toSchemaDescription()
-    const errors = [...method.errors ?? []]
-    for (const r of requirements) {
+    return requirements.flatMap(r => {
         for (const path of r.reads) requiredInputField(input, path, at)
         r.check?.(method, at)
-        for (const e of r.errors) if (!errors.includes(e)) errors.push(e)
-    }
-    return {...method, errors}
+        return [...r.errors]
+    })
 }
 
-/** Requirements need an authority, which only the HTTP server runs. */
+/** Requirements are decided per call, so a socket's connect and server-pushed messages can't carry them. */
 export function assertNoRequirements(name: string, methods: Record<string, GGContractMethod | undefined>): void {
     for (const [at, m] of Object.entries(methods)) {
-        if (GGPermissionChecker.requirementsOf(m?.permission).length) throw new Error(`Socket contract ${name}.${at}: requirements are only supported on HTTP methods`)
+        if (GGPermissionChecker.requirementsOf(m?.permission).length) throw new Error(`Socket contract ${name}.${at}: requirements are decided per call, so a socket's connect and serverToClient methods can't declare them`)
     }
 }

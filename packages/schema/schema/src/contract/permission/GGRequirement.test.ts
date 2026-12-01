@@ -3,7 +3,7 @@ import {ERROR, SERVER_ERROR} from "../ERROR";
 import {GGContractClass, type GGContractMethod, type GGContractMethodErrors} from "../GGContractClass";
 import {GGContractFunction} from "../GGContractFunction";
 import {GGDuplexContract} from "../GGDuplexContract";
-import {FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND} from "../standardErrors";
+import {FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND, VALIDATION_ERROR} from "../standardErrors";
 import {IsArray} from "../../schemas/IsArray";
 import {IsDiscriminated} from "../../schemas/IsDiscriminated";
 import {IsLiteral} from "../../schemas/IsLiteral";
@@ -57,9 +57,9 @@ describe("GGRequirement on contracts", () => {
 
     it("adds the requirement's errors to the method's own", () => {
         const Docs = new GGContractClass("Docs", {
-            read: {input: IsObject({docId: IsString}), errors: [NOT_FOUND, SERVER_ERROR], permission: on("docs:Read", "docId")},
+            read: {input: IsObject({docId: IsString}), errors: [NOT_FOUND], permission: on("docs:Read", "docId")},
         })
-        expect(Docs.methods.read.errors).toEqual([NOT_FOUND, SERVER_ERROR, NOT_AUTHORIZED, FORBIDDEN, APPROVAL_REQUIRED])
+        expect(Docs.methods.read.errors).toEqual([NOT_FOUND, SERVER_ERROR, VALIDATION_ERROR, NOT_AUTHORIZED, FORBIDDEN, APPROVAL_REQUIRED])
 
         // The client's error types include them too.
         const approval: GGContractMethodErrors<typeof Docs.methods.read>["type"] = "APPROVAL_REQUIRED"
@@ -73,24 +73,24 @@ describe("GGRequirement on contracts", () => {
     it("refuses a field the input doesn't have, at build time and at compile time", () => {
         expect(() => new GGContractClass("Docs", {
             // @ts-expect-error the input has no docId
-            read: {input: IsObject({id: IsString}), errors: [SERVER_ERROR], permission: on("docs:Read", "docId")},
+            read: {input: IsObject({id: IsString}), permission: on("docs:Read", "docId")},
         })).toThrow("reads input.docId, which the input doesn't have")
     })
 
     it("refuses a field that is optional, or read from an optional input", () => {
         expect(() => new GGContractClass("Docs", {
-            read: {input: IsObject({docId: IsString}).orUndefined, errors: [SERVER_ERROR], permission: on("docs:Read", "docId")},
+            read: {input: IsObject({docId: IsString}).orUndefined, permission: on("docs:Read", "docId")},
         })).toThrow("the input itself is optional")
         expect(() => new GGContractClass("Docs", {
-            save: {input: IsObject({docId: IsString.orUndefined}), errors: [SERVER_ERROR], permission: on("docs:Write", "docId")},
+            save: {input: IsObject({docId: IsString.orUndefined}), permission: on("docs:Write", "docId")},
         })).toThrow("which is optional")
         expect(() => new GGContractClass("Docs", {
-            save: {input: IsObject({docId: IsString.orNull}), errors: [SERVER_ERROR], permission: on("docs:Write", "docId")},
+            save: {input: IsObject({docId: IsString.orNull}), permission: on("docs:Write", "docId")},
         })).toThrow("which is optional")
     })
 
     it("allows a requirement that reads nothing", () => {
-        new GGContractClass("Docs", {list: {errors: [SERVER_ERROR], permission: list("docs:Read")}})
+        new GGContractClass("Docs", {list: {permission: list("docs:Read")}})
     })
 
     it("runs the authority's own check on the method, whose throw refuses the contract", () => {
@@ -102,23 +102,33 @@ describe("GGRequirement on contracts", () => {
                 if (method.success?.toSchemaDescription().node.kind !== "array") throw new Error(`${at}: a listing returns a list`)
             },
         })
-        new GGContractClass("Docs", {list: {success: IsArray(IsString), errors: [SERVER_ERROR], permission: listing("docs:Read")}})
+        new GGContractClass("Docs", {list: {success: IsArray(IsString), permission: listing("docs:Read")}})
         expect(seen).toEqual(["Contract Docs.list"])
-        expect(() => new GGContractClass("Docs", {count: {success: IsString, errors: [SERVER_ERROR], permission: listing("docs:Read")}}))
+        expect(() => new GGContractClass("Docs", {count: {success: IsString, permission: listing("docs:Read")}}))
             .toThrow("Contract Docs.count: a listing returns a list")
     })
 
     it("checks single contract functions the same way", () => {
-        const fn = new GGContractFunction({input: IsObject({docId: IsString}), errors: [SERVER_ERROR], permission: on("docs:Read", "docId")})
-        expect(fn.method.errors).toContain(APPROVAL_REQUIRED)
+        const fn = new GGContractFunction({input: IsObject({docId: IsString}), permission: on("docs:Read", "docId")})
+        const method: GGContractMethod = fn.method
+        expect(method.errors).toContain(APPROVAL_REQUIRED)
     })
 
-    it("is refused on socket contracts, where no authority runs", () => {
+    it("is checked on a socket's clientToServer methods and refused on connect and serverToClient", () => {
+        const watch = {input: IsObject({docId: IsString}), permission: on("docs:Read", "docId")}
+        const live = new GGDuplexContract("Live", {connect: {}, clientToServer: {watch}, serverToClient: {}})
+        const watched: GGContractMethod = live.clientToServer.methods.watch
+        expect(watched.errors).toContain(APPROVAL_REQUIRED)
         expect(() => new GGDuplexContract("Live", {
-            connect: {errors: [SERVER_ERROR]},
-            clientToServer: {watch: {input: IsObject({docId: IsString}), errors: [SERVER_ERROR], permission: on("docs:Read", "docId")}},
+            connect: {},
+            // @ts-expect-error the requirement reads a field the input doesn't have
+            clientToServer: {watch: {...watch, input: IsObject({id: IsString})}},
             serverToClient: {},
-        })).toThrow("requirements are only supported on HTTP methods")
+        })).toThrow("which the input doesn't have")
+        expect(() => new GGDuplexContract("Live", {connect: watch, clientToServer: {}, serverToClient: {}}))
+            .toThrow("requirements are decided per call")
+        expect(() => new GGDuplexContract("Live", {connect: {}, clientToServer: {}, serverToClient: {watch}}))
+            .toThrow("requirements are decided per call")
     })
 })
 
@@ -131,22 +141,22 @@ describe("dotted requirement fields", () => {
 
     it("read nested input fields, checked at build time and at compile time", () => {
         new GGContractClass("Docs", {
-            read: {input: IsObject({doc: IsObject({docId: IsString})}), errors: [SERVER_ERROR], permission: on("docs:Read", "doc.docId")},
+            read: {input: IsObject({doc: IsObject({docId: IsString})}), permission: on("docs:Read", "doc.docId")},
         })
         expect(() => new GGContractClass("Docs", {
             // @ts-expect-error doc has no id
-            read: {input: IsObject({doc: IsObject({docId: IsString})}), errors: [SERVER_ERROR], permission: on("docs:Read", "doc.id")},
+            read: {input: IsObject({doc: IsObject({docId: IsString})}), permission: on("docs:Read", "doc.id")},
         })).toThrow("reads input.doc.id, which the input doesn't have")
         expect(() => new GGContractClass("Docs", {
-            read: {input: IsObject({doc: IsObject({docId: IsString}).orUndefined}), errors: [SERVER_ERROR], permission: on("docs:Read", "doc.docId")},
+            read: {input: IsObject({doc: IsObject({docId: IsString}).orUndefined}), permission: on("docs:Read", "doc.docId")},
         })).toThrow("which is optional")
         expect(() => new GGContractClass("Docs", {
             // @ts-expect-error only the project variant has projectId
-            read: {input: IsObject({shelf: IsShelf}), errors: [SERVER_ERROR], permission: on("org:ReadProject", "shelf.projectId")},
+            read: {input: IsObject({shelf: IsShelf}), permission: on("org:ReadProject", "shelf.projectId")},
         })).toThrow("reads input.shelf.projectId, which the input doesn't have")
         expect(() => new GGContractClass("Docs", {
             // @ts-expect-error a path can't pass through a union, even to a field every variant has
-            read: {input: IsObject({shelf: IsShelf}), errors: [SERVER_ERROR], permission: on("org:Read", "shelf.type")},
+            read: {input: IsObject({shelf: IsShelf}), permission: on("org:Read", "shelf.type")},
         })).toThrow("reads input.shelf.type, which the input doesn't have")
     })
 

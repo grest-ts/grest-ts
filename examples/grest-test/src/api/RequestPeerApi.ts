@@ -1,10 +1,9 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
-import {GGContractClass, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString} from "@grest-ts/schema"
 
 export const RequestPeerContract = new GGContractClass("RequestPeer", {
     whoAmI: {
         success: IsObject({peerAddress: IsString.orUndefined, userAgent: IsString.orUndefined, forwardedFor: IsString.orUndefined}),
-        errors: [SERVER_ERROR],
     },
 })
 

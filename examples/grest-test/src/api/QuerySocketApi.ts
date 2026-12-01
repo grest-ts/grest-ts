@@ -1,5 +1,5 @@
 import {GGWebSocketSchema} from "@grest-ts/websocket"
-import {GGDuplexContract, IsNumber, IsObject, IsString, SERVER_ERROR, GG_NO_PERMISSIONS} from "@grest-ts/schema"
+import {GGDuplexContract, IsNumber, IsObject, IsString, GG_NO_PERMISSIONS} from "@grest-ts/schema"
 
 export const IsQueryArgs = IsObject({
     room: IsString.nonEmpty,
@@ -15,12 +15,10 @@ export type QueryArgs = typeof IsQueryArgs.infer
 export const QuerySocketApiContract = new GGDuplexContract("QuerySocketApi", {
     connect: {
         input: IsQueryArgs,
-        errors: [SERVER_ERROR],
     },
     clientToServer: {
         echoRoom: {
             success: IsString,
-            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS
         },
     },

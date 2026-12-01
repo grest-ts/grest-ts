@@ -1,5 +1,5 @@
 import {GGRawWebSocketSchema} from "@grest-ts/websocket"
-import {GGRawSocketContract, FORBIDDEN, NOT_AUTHORIZED, SERVER_ERROR} from "@grest-ts/schema"
+import {GGRawSocketContract} from "@grest-ts/schema"
 import {WS_SESSION} from "./WsCookieApi"
 import {AppPermission} from "./PermissionsApi"
 
@@ -11,7 +11,6 @@ import {AppPermission} from "./PermissionsApi"
 export const RawAdminApiContract = new GGRawSocketContract("RawAdminApi", {
     connect: {
         permission: AppPermission.Admin,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
     },
 })
 

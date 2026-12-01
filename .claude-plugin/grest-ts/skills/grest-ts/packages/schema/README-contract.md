@@ -81,7 +81,7 @@ const UserContract = new GGContractClass("User", {
     create: {
         input: CreateUserSchema,
         success: UserSchema,
-        errors: [EXISTS, VALIDATION_ERROR]
+        errors: [EXISTS]
     },
     delete: {
         input: IsObject({userId: IsInt}),
@@ -125,14 +125,20 @@ const user = await userService.get({userId: 123});
 
 Built-in error types for common scenarios:
 
+**Implied errors.** The framework adds to every method's `errors`: `SERVER_ERROR`; `VALIDATION_ERROR` for a method
+with `input`; `NOT_AUTHORIZED` and `FORBIDDEN` for a `permission` other than `GG_NO_PERMISSIONS`. List only what your
+handler throws (a `GG_NO_PERMISSIONS` handler that throws `FORBIDDEN` itself lists it): listing an implied error
+throws at construction. `NOT_AUTHORIZED` and `FORBIDDEN` from a wire reach the caller even on a method that doesn't
+list them.
+
 ```typescript
 import {
     NOT_FOUND,        // 404 - Resource not found
-    NOT_AUTHORIZED,   // 401 - Authentication required
-    FORBIDDEN,        // 403 - Permission denied
+    NOT_AUTHORIZED,   // 401 - Authentication required (implied by a permission)
+    FORBIDDEN,        // 403 - Permission denied (implied by a permission)
     EXISTS,           // 409 - Resource already exists
-    VALIDATION_ERROR, // 422 - Input validation failed
-    SERVER_ERROR      // 500 - Internal server error
+    VALIDATION_ERROR, // 422 - Input validation failed (implied by input)
+    SERVER_ERROR      // 500 - Internal server error (implied)
 } from "@grest-ts/schema"
 ```
 
@@ -280,14 +286,15 @@ if (result.success) {
 const GetUser = new GGContractFunction({
     input: UserIdSchema,
     success: UserSchema,
-    errors: [NOT_FOUND, NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR] // VALIDATION_ERROR must be listed explicitly when input is used.
+    errors: [NOT_FOUND],             // what the handler throws
+    permission: "users:read",        // implies NOT_AUTHORIZED and FORBIDDEN
 });
 
-// Avoid - missing error types
+// Avoid - the handler throws NOT_FOUND but the contract doesn't list it: the caller gets SERVER_ERROR
 const GetUser = new GGContractFunction({
     input: UserIdSchema,
     success: UserSchema,
-    errors: []  // Unlisted errors become SERVER_ERROR
+    permission: "users:read",
 });
 ```
 

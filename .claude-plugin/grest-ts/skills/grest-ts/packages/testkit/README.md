@@ -240,7 +240,7 @@ await alice.checklist.list()
 When testing error responses, use `.toBeError()` with an error class. After `.toBeError()`, further `.toMatchObject()` calls check the error data, and `.withContext()` checks its context (`displayMessage`, `ref`, …). Spies (`MyApi.spy.x`, `spyOn(S).x`) take the same chain.
 
 ```typescript
-import {NOT_AUTHORIZED, VALIDATION_ERROR, NOT_FOUND, FORBIDDEN, EXISTS} from "@grest-ts/schema";
+import {NOT_AUTHORIZED, VALIDATION_ERROR, NOT_FOUND, EXISTS} from "@grest-ts/schema";
 
 // Authorization errors
 await john.building.sync({...}).toBeError(NOT_AUTHORIZED);

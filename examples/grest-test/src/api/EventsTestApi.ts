@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
-import {GGContractClass, IsObject, IsString, SERVER_ERROR, VALIDATION_ERROR, GG_NO_PERMISSIONS } from "@grest-ts/schema";
+import {GGContractClass, IsObject, IsString, GG_NO_PERMISSIONS } from "@grest-ts/schema";
 
 // ---------------------------------------------------------
 // Type Schemas
@@ -32,13 +32,11 @@ export const EventsTestApiContract = new GGContractClass("EventsTestApi", {
     publishSomething: {
         input: IsCreateTestRequest,
         success: IsCreateTestResponse,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
     publishSomethingElse: {
         input: IsStartTestRequest,
         success: undefined as undefined,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     }
 })

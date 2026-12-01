@@ -1,4 +1,4 @@
-import {GGContractClass, IsObject, IsString, IsArray, SERVER_ERROR } from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString, IsArray} from "@grest-ts/schema"
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
 import {UNAUTHORIZED, NOT_FOUND, ALREADY_EXISTS} from "./errors"
 import {IsOrgUser, IsOrgUserId, IsUserId} from "./schemas"
@@ -22,25 +22,25 @@ export const OrgUserApiContract = new GGContractClass("OrgUserApi", {
     get: {
         input: IsOrgUserIdRequest,
         success: IsOrgUser,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     list: {
         success: IsArray(IsOrgUser),
-        errors: [UNAUTHORIZED, SERVER_ERROR],
+        errors: [UNAUTHORIZED],
     },
     add: {
         input: IsAddOrgUserRequest,
         success: IsOrgUser,
-        errors: [UNAUTHORIZED, NOT_FOUND, ALREADY_EXISTS, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND, ALREADY_EXISTS],
     },
     update: {
         input: IsUpdateOrgUserRequest,
         success: IsOrgUser,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     remove: {
         input: IsOrgUserIdRequest,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
 })
 

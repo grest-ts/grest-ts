@@ -1,5 +1,6 @@
 import {GGContractApiDefinition, GGContractMethod} from "./GGContractClass";
 import {GGDuplexContract} from "./GGDuplexContract";
+import type {GGCheckRequirements} from "./permission/requirementMethod";
 
 export interface GGDuplexExtendableContractDefinition {
     connect: GGContractMethod
@@ -31,7 +32,7 @@ export class GGDuplexExtendableContract<TBase extends GGDuplexExtendableContract
 
     public extend<TC2S extends GGContractApiDefinition = {}, TS2C extends GGContractApiDefinition = {}>(
         name: string,
-        ext: {clientToServer?: TC2S; serverToClient?: TS2C}
+        ext: {clientToServer?: TC2S & NoInfer<GGCheckRequirements<TC2S>>; serverToClient?: TS2C}
     ): GGDuplexContract<{
         connect: TBase["connect"]
         clientToServer: TC2S

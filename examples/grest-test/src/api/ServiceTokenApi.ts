@@ -1,12 +1,12 @@
 import {GGHeader, GGHttpSchema, GGRpc} from "@grest-ts/http"
-import {GG_NO_PERMISSIONS, GGContractClass, IsString, NOT_AUTHORIZED, SERVER_ERROR} from "@grest-ts/schema"
+import {GG_NO_PERMISSIONS, GGContractClass, IsString, NOT_AUTHORIZED} from "@grest-ts/schema"
 
 export const SERVICE_TOKEN_WIRE = new GGHeader("authorization", {scheme: "bearer", key: "serviceToken"})
 
 export const ServiceTokenApiContract = new GGContractClass("ServiceTokenApi", {
     whoami: {
         success: IsString,
-        errors: [NOT_AUTHORIZED, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED],
         permission: GG_NO_PERMISSIONS,
     },
 })
@@ -23,7 +23,7 @@ export const ServiceTokenApi = new GGHttpSchema({
 export const ServiceTokenCallerApiContract = new GGContractClass("ServiceTokenCallerApi", {
     callTarget: {
         success: IsString,
-        errors: [NOT_AUTHORIZED, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED],
     },
 })
 

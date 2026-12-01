@@ -194,7 +194,7 @@ GGWebSocketSchema.prototype.createClient = function (
             return socket.send(`${schemaName}.${methodName}`, data, hasResponse, timeout)
         }
     }
-    const outgoing = clientToServerContract.implement(outgoingImpl as any, {skipLocatorRegistration: true})
+    const outgoing = clientToServerContract.implement(outgoingImpl as any, {skipLocatorRegistration: true, acceptRefusals: true})
 
     const buildSetupTools = (s: GGSocket): GGWebSocketSetupTools<any, any> => ({
         incoming: {

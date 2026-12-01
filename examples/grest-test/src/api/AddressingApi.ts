@@ -1,5 +1,5 @@
 import {GGConnectionSettingsKey, GGHttpSchema, GGRpc} from "@grest-ts/http"
-import {GGContractClass, IsArray, IsNumber, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema"
+import {GGContractClass, IsArray, IsNumber, IsObject, IsString} from "@grest-ts/schema"
 
 /** Per-call dial target of the relay client, as kratt's hub sets for a workspace's relay. */
 export const ADDRESSING_RELAY_CONN = new GGConnectionSettingsKey("addressingRelayConn")
@@ -8,7 +8,6 @@ export const AddressingRelayContract = new GGContractClass("AddressingRelayApi",
     sync: {
         input: IsObject({branch: IsString}),
         success: IsObject({branch: IsString, by: IsString}),
-        errors: [SERVER_ERROR],
     },
 })
 
@@ -33,7 +32,6 @@ export type RelayTarget = typeof IsRelayTarget.infer
 export const AddressingRelayInfoContract = new GGContractClass("AddressingRelayInfoApi", {
     target: {
         success: IsRelayTarget,
-        errors: [SERVER_ERROR],
     },
 })
 
@@ -49,7 +47,6 @@ export const AddressingThirdPartyContract = new GGContractClass("AddressingThird
     createPull: {
         input: IsObject({head: IsString}),
         success: IsObject({number: IsNumber}),
-        errors: [SERVER_ERROR],
     },
 })
 
@@ -65,22 +62,18 @@ export const AddressingHubContract = new GGContractClass("AddressingHubApi", {
     sync: {
         input: IsObject({targets: IsArray(IsRelayTarget), branch: IsString}),
         success: IsArray(IsString),
-        errors: [SERVER_ERROR],
     },
     syncWithoutTarget: {
         input: IsObject({branch: IsString}),
         success: IsString,
-        errors: [SERVER_ERROR],
     },
     openPull: {
         input: IsObject({head: IsString}),
         success: IsString,
-        errors: [SERVER_ERROR],
     },
     openPullAtRelativeUrl: {
         input: IsObject({head: IsString}),
         success: IsString,
-        errors: [SERVER_ERROR],
     },
 })
 

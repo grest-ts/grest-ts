@@ -5,7 +5,6 @@ import {GGContext, GGContextStore, type GGConnectionSettings} from "@grest-ts/co
 import type {GGWireContextKey} from "../schema/GGWireContextKey";
 import {expandWireAlternatives} from "../schema/GGWireAlternatives";
 
-
 declare module "../schema/GGHttpSchema" {
     interface GGHttpSchema<TContract extends GGContractApiDefinition> {
         createClient(config?: GGHttpClientConfig): GGContractClient<TContract>
@@ -197,7 +196,7 @@ export function createClient<TContract extends GGContractApiDefinition>(
 
                 // ---------------------------------------------
                 // Response handling
-                const schema = GGContractExecutor.getResponseSchema(contractFunction, resData);
+                const schema = GGContractExecutor.isUnlistedRefusal(contractFunction, resData.type) ? undefined : GGContractExecutor.getResponseSchema(contractFunction, resData);
                 if (schema) {
                     resData.data = noValidation ? resData.data : GGContractExecutor.parseOutputData(schema, resData.data);
                 } else if (resData.data !== undefined) {

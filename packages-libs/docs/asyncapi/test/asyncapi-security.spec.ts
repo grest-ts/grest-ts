@@ -1,11 +1,8 @@
 import {describe, expect, it} from "vitest";
 import {
-    FORBIDDEN,
     GG_ANY_PERMISSION,
     GG_NO_PERMISSIONS,
     IsString,
-    NOT_AUTHORIZED,
-    SERVER_ERROR,
 } from "@grest-ts/schema";
 import {GGDuplexContract} from "@grest-ts/schema";
 import {GGWebSocketSchema} from "@grest-ts/websocket";
@@ -14,13 +11,12 @@ import {toAsyncApi} from "../src/toAsyncApi";
 function makeWs(name: string, c2sPermission: any, opts: {connectPermission?: any} = {}) {
     const contract = new GGDuplexContract(name, {
         connect: opts.connectPermission !== undefined
-            ? {permission: opts.connectPermission, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR]}
+            ? {permission: opts.connectPermission}
             : {},
         clientToServer: {
             send: {
                 input: IsString,
                 success: IsString,
-                errors: c2sPermission === GG_NO_PERMISSIONS ? [SERVER_ERROR] : [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
                 permission: c2sPermission,
             },
         },

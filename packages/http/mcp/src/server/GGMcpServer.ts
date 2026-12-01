@@ -2,7 +2,7 @@ import type http from "http";
 import {ERROR, type ERROR_JSON, FORBIDDEN, GGContractExecutor, GGContractImplementation, GGContractMethod, OK, PAYLOAD_TOO_LARGE, SERVER_ERROR} from "@grest-ts/schema";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GGLocator} from "@grest-ts/locator";
-import {abortedOnClose, announcedApi, applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, DEFAULT_MAX_BODY_BYTES, GGAuthority, GGCall, GGContractMethodCall, GGHttpServer, readBody, wireChallengeOf} from "@grest-ts/http";
+import {abortedOnClose, announcedApi, applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, DEFAULT_MAX_BODY_BYTES, errorResponseSchema, GGAuthority, GGCall, GGContractMethodCall, GGHttpServer, readBody, wireChallengeOf} from "@grest-ts/http";
 import {schemaDescriptionToOpenApi} from "@grest-ts/openapi";
 import {GGLog} from "@grest-ts/logger";
 import {GG_METRICS} from "@grest-ts/metrics";
@@ -373,7 +373,7 @@ function failure(def: GGContractMethod, error: ERROR<string, unknown>): JsonObje
     let shown: ERROR<string, unknown> = error;
     let data: unknown;
     try {
-        const dataSchema = GGContractExecutor.getResponseSchema(def, error);
+        const dataSchema = errorResponseSchema(def, error);
         if (dataSchema && error.data !== undefined) {
             GGContractExecutor.assertResponse(dataSchema, error);
             data = JSON.parse(dataSchema.unsafeStringify(error.data) ?? "null");

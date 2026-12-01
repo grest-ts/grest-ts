@@ -3,6 +3,7 @@ import {ANY_ERROR, ERROR, GGContractExecutor, GGContractMethod, GGDebugData, GGE
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {ClientHttpRouteToRpcTransformServerConfig} from "../../schema/GGHttpSchema";
 import {applyResponseMiddleware} from "../../server/applyResponseMiddleware";
+import {errorResponseSchema} from "../../server/refusal";
 
 
 export class GGRpcResponseBuilder {
@@ -26,7 +27,7 @@ export class GGRpcResponseBuilder {
                 this.makeDataStr(this.contract.success, rpcResult) +
                 "}"
         } else {
-            json = this.makeError(GGContractExecutor.getResponseSchema(this.contract, rpcResult), rpcResult);
+            json = this.makeError(errorResponseSchema(this.contract, rpcResult), rpcResult);
             statusCode = rpcResult.statusCode;
         }
         applyResponseMiddleware(res, this.middlewares);

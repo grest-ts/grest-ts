@@ -4,7 +4,7 @@ import {GGLocator, GGLocatorKey, GGLocatorServiceType} from "@grest-ts/locator";
 import {GGRuntime} from "@grest-ts/runtime";
 import {GGMetricsLoader} from "@grest-ts/metrics";
 import {GGHttp, GGHttpSchema, GGHttpServer, GGRpc} from "@grest-ts/http";
-import {GGContractClass, SERVER_ERROR} from "@grest-ts/schema";
+import {GGContractClass} from "@grest-ts/schema";
 
 export class LifecycleService {
     public readonly name: string
@@ -69,7 +69,7 @@ export class FailingLifecycleTestRuntime extends LifecycleTestRuntime {
 
 const ShutdownProbeApi = new GGHttpSchema({
     contract: new GGContractClass("ShutdownProbe", {
-        useAfterHttpTeardownStarts: {errors: [SERVER_ERROR]},
+        useAfterHttpTeardownStarts: {},
     }),
     pathPrefix: "api/shutdown-probe",
     routes: {

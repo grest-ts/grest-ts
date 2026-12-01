@@ -18,7 +18,7 @@
  */
 import {GGRuntime} from "@grest-ts/runtime"
 import {GGHttp, GGHttpServer, GGRpc, GGHttpSchema} from "@grest-ts/http"
-import {GGContractClass, IsObject, SERVER_ERROR, GG_NO_PERMISSIONS } from "@grest-ts/schema"
+import {GGContractClass, IsObject, GG_NO_PERMISSIONS } from "@grest-ts/schema"
 import {callOn, GG_TEST_RUNNER, GGTest} from "@grest-ts/testkit"
 
 // ---------------------------------------------------------
@@ -32,7 +32,6 @@ const CrashTestApiContract = new GGContractClass("CrashTestApi", {
     crashSelf: {
         input: IsCrashRequest,
         success: IsCrashResponse,
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS
     },
 })

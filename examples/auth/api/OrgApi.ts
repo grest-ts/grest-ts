@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
-import {FORBIDDEN, GGContractClass, IsArray, IsNumber, IsObject, IsString, NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR, GG_NO_PERMISSIONS} from "@grest-ts/schema"
+import {FORBIDDEN, GGContractClass, IsArray, IsNumber, IsObject, IsString, NOT_AUTHORIZED, NOT_FOUND, GG_NO_PERMISSIONS} from "@grest-ts/schema"
 import {USER_TOKEN_WIRE} from "./auth/UserAuth"
 import {IsOrg, IsOrgId, ORG_TOKEN_WIRE, OrgPermission} from "./auth/OrgAuth"
 
@@ -25,13 +25,13 @@ export type SelectOrgResponse = typeof IsSelectOrgResponse.infer
 export const OrgApiContract = new GGContractClass("OrgApi", {
     listOrgs: {
         success: IsArray(IsOrg),
-        errors: [NOT_AUTHORIZED, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED],
         permission: GG_NO_PERMISSIONS,
     },
     selectOrg: {
         input: IsSelectOrgRequest,
         success: IsSelectOrgResponse,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN],
         permission: GG_NO_PERMISSIONS,
     },
 })
@@ -51,7 +51,7 @@ export const OrgApi = new GGHttpSchema({
 export const OrgScopedApiContract = new GGContractClass("OrgScopedApi", {
     orgInfo: {
         success: IsOrg,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, NOT_FOUND, SERVER_ERROR],
+        errors: [NOT_FOUND],
         permission: OrgPermission.ORG_MEMBER,
     },
 })

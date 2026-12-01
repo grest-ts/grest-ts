@@ -1,5 +1,5 @@
 import {GGHttpSchema, GGRpc} from "@grest-ts/http"
-import {ERROR, GGContractClass, IsArray, IsNumber, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema"
+import {ERROR, GGContractClass, IsArray, IsNumber, IsObject, IsString} from "@grest-ts/schema"
 
 export const STORE_REFUSED = ERROR.badRequest("STORE_REFUSED", IsObject({reason: IsString}))
 
@@ -9,19 +9,16 @@ export const TargetingStoreContract = new GGContractClass("TargetingStoreApi", {
     save: {
         input: IsObject({text: IsString}),
         success: IsStoredNote,
-        errors: [SERVER_ERROR],
     },
     stamp: {
         success: IsString,
-        errors: [SERVER_ERROR],
     },
     find: {
         input: IsObject({id: IsString, tag: IsString}),
         success: IsString,
-        errors: [SERVER_ERROR],
     },
     refuse: {
-        errors: [STORE_REFUSED, SERVER_ERROR],
+        errors: [STORE_REFUSED],
     },
 })
 
@@ -40,34 +37,27 @@ export const TargetingGatewayContract = new GGContractClass("TargetingGatewayApi
     save: {
         input: IsObject({text: IsString, times: IsNumber}),
         success: IsArray(IsString),
-        errors: [SERVER_ERROR],
     },
     saveAndStamp: {
         input: IsObject({text: IsString}),
         success: IsString,
-        errors: [SERVER_ERROR],
     },
     stamp: {
         input: IsObject({times: IsNumber}),
         success: IsArray(IsString),
-        errors: [SERVER_ERROR],
     },
     find: {
         input: IsObject({id: IsString, tag: IsString}),
         success: IsString,
-        errors: [SERVER_ERROR],
     },
     refuse: {
         success: IsString,
-        errors: [SERVER_ERROR],
     },
     ack: {
         input: IsObject({text: IsString}),
-        errors: [SERVER_ERROR],
     },
     acks: {
         success: IsArray(IsString),
-        errors: [SERVER_ERROR],
     },
 })
 

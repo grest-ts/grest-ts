@@ -1,5 +1,5 @@
 import {GGWebSocketSchema} from "@grest-ts/websocket"
-import {FORBIDDEN, IsNumber, IsObject, IsString, NOT_AUTHORIZED, SERVER_ERROR, GG_NO_PERMISSIONS, GGDuplexContract} from "@grest-ts/schema"
+import {IsNumber, IsObject, IsString, NOT_AUTHORIZED, GG_NO_PERMISSIONS, GGDuplexContract} from "@grest-ts/schema"
 import {USER_TOKEN_WIRE, UserPermission} from "./auth/UserAuth"
 
 export const IsLivePongEvent = IsObject({
@@ -22,7 +22,7 @@ export type BannerPongEvent = typeof IsBannerPongEvent.infer
 
 export const LiveApiContract = new GGDuplexContract("LiveApi", {
     connect: {
-        errors: [NOT_AUTHORIZED, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED],
     },
     clientToServer: {
         // Anyone authenticated can ping.
@@ -32,7 +32,6 @@ export const LiveApiContract = new GGDuplexContract("LiveApi", {
         // Only users with CAN_SEE_RED_BANNER can send bannerPing.
         bannerPing: {
             permission: UserPermission.CAN_UPDATE_RED_BANNER_COUNTER,
-            errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
         },
     },
     serverToClient: {
@@ -42,7 +41,6 @@ export const LiveApiContract = new GGDuplexContract("LiveApi", {
         },
         profileUpdated: {
             input: IsProfileUpdatedEvent,
-            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS,
         },
         // Pushed to all connected clients when a banner click happens.

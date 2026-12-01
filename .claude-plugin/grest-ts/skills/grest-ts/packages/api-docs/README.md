@@ -18,7 +18,7 @@ A typical grest-ts service has both HTTP and WebSocket APIs, with rich types lik
 - **Static mode (`buildApiDocs`)** writes the same UI + JSON to a directory — drop on S3 / GitHub Pages / Cloudflare Pages, no rewriting needed.
 - **Brand types as `string & BrandName`** intersections — no information lost, the underlying primitive stays visible.
 - **HTTP + WebSocket in one page** — `GET /api/users/:id` and `[CLIENT][SENDS TO][SERVER] ws/chat` rendered with the same vocabulary, color-coded distinctions for direction (`IN` indigo / `OUT` orange) and pattern (`req` / `event`).
-- **Typed error responses** — every `errors: [VALIDATION_ERROR, ...]` declaration becomes its own response card, with the error data shape rendered alongside.
+- **Typed error responses** — every `errors: [NOT_FOUND, ...]` declaration (and the implied `VALIDATION_ERROR` of a method with input) becomes its own response card, with the error data shape rendered alongside.
 - **Reuse detection** — when the same `const X = IsObject({...})` (or any branded type) is referenced from multiple methods, an `↔ N` chip surfaces in the schema view. Click → popover lists every other method using it. cmd/ctrl-click opens new tab. Highlight follows you across navigation.
 - **Three navigation lenses** — sidebar tabs: **Groups** (your APIs as you composed them), **Brands** (alphabetical brand index), and inline reuse chips (per-schema cross-references).
 - **Stable JSON contract document** — the underlying `ApiDocsDocument` format is exported; drives the UI but is also useful for SDK pipelines, AI tooling, or anything that wants a richer view of your contracts than OpenAPI provides.

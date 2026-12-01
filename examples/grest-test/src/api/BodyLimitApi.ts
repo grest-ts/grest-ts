@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
-import {GGContractClass, IsNumber, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema"
+import {GGContractClass, IsNumber, IsObject, IsString} from "@grest-ts/schema"
 
 // Fixture for the request body-size-limit transport feature:
 // - echoDefault uses the transport default cap (DEFAULT_MAX_BODY_BYTES)
@@ -9,18 +9,15 @@ export const BodyLimitContract = new GGContractClass("BodyLimit", {
     echoDefault: {
         input: IsObject({data: IsString}),
         success: IsNumber,
-        errors: [SERVER_ERROR],
     },
     echoSmall: {
         input: IsObject({data: IsString}),
         success: IsNumber,
-        errors: [SERVER_ERROR],
         maxBodyBytes: 1024,
     },
     echoBig: {
         input: IsObject({data: IsString}),
         success: IsNumber,
-        errors: [SERVER_ERROR],
         maxBodyBytes: 4 * 1024 * 1024,
     },
 })

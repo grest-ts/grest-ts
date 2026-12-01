@@ -1,4 +1,4 @@
-import {GGContractClass, IsObject, IsString, IsArray, IsBoolean, IsNumber, SERVER_ERROR } from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString, IsArray, IsBoolean, IsNumber} from "@grest-ts/schema"
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
 import {UNAUTHORIZED, NOT_FOUND, NAME_TAKEN} from "./errors"
 import {IsProject, IsProjectRepo, IsLayoutProfile, IsProjectId, IsProjectImageId} from "./schemas"
@@ -71,52 +71,52 @@ export const ProjectApiContract = new GGContractClass("ProjectApi", {
     create: {
         input: IsCreateProjectRequest,
         success: IsProject,
-        errors: [UNAUTHORIZED, NOT_FOUND, NAME_TAKEN, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND, NAME_TAKEN],
     },
     get: {
         input: IsProjectIdRequest,
         success: IsProject,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     list: {
         success: IsArray(IsProject),
-        errors: [UNAUTHORIZED, SERVER_ERROR],
+        errors: [UNAUTHORIZED],
     },
     update: {
         input: IsUpdateProjectRequest,
         success: IsProject,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     delete: {
         input: IsProjectIdRequest,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     addRepo: {
         input: IsAddRepoRequest,
         success: IsProject,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     removeRepo: {
         input: IsRemoveRepoRequest,
         success: IsProject,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     testRepoConnection: {
         input: IsTestRepoConnectionRequest,
         success: IsTestConnectionResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     generateKeyPair: {
         success: IsKeyPairResponse,
-        errors: [UNAUTHORIZED, SERVER_ERROR],
+        errors: [UNAUTHORIZED],
     },
     githubInstallUrl: {
         success: IsGitHubInstallUrlResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     githubListRepos: {
         success: IsGitHubListReposResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
 })
 

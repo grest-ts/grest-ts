@@ -1,13 +1,13 @@
 import {GGHeader, GGRpc, GGHttpSchema} from "@grest-ts/http"
 import {GGWebSocketSchema} from "@grest-ts/websocket"
-import {FORBIDDEN, GGContractClass, GGDuplexContract, IsString, NOT_AUTHORIZED, SERVER_ERROR} from "@grest-ts/schema"
+import {GGContractClass, GGDuplexContract, IsString} from "@grest-ts/schema"
 
 // --- #2 duplicate route: two schemas resolve to the same method + path -------------------------
 const DupRouteContractA = new GGContractClass("DupRouteA", {
-    thing: {success: IsString, errors: [SERVER_ERROR]},
+    thing: {success: IsString},
 })
 const DupRouteContractB = new GGContractClass("DupRouteB", {
-    other: {success: IsString, errors: [SERVER_ERROR]},
+    other: {success: IsString},
 })
 export const DupRouteApiA = new GGHttpSchema({
     contract: DupRouteContractA,
@@ -24,7 +24,6 @@ export const DupRouteApiB = new GGHttpSchema({
 const UnsatisfiableContract = new GGContractClass("Unsatisfiable", {
     needsScope: {
         success: IsString,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
         permission: "needs:scope",
     },
 })
@@ -36,7 +35,7 @@ export const UnsatisfiableApi = new GGHttpSchema({
 
 // --- #3/#4 wire conflict: two wires on one schema read the same header ------------------------
 const WireConflictContract = new GGContractClass("WireConflict", {
-    hello: {success: IsString, errors: [SERVER_ERROR]},
+    hello: {success: IsString},
 })
 export const WireConflictApi = new GGHttpSchema({
     contract: WireConflictContract,
@@ -47,12 +46,12 @@ export const WireConflictApi = new GGHttpSchema({
 
 // --- #5 dead serverToClient permission: gate can't enforce server-pushed messages -------------
 const WsDeadPushContract = new GGDuplexContract("WsDeadPush", {
-    connect: {errors: [SERVER_ERROR]},
+    connect: {},
     clientToServer: {
-        ping: {success: IsString, errors: [SERVER_ERROR]},
+        ping: {success: IsString},
     },
     serverToClient: {
-        push: {input: IsString, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR], permission: "push:scope"},
+        push: {input: IsString, permission: "push:scope"},
     },
 })
 export const WsDeadPushApi = new GGWebSocketSchema({

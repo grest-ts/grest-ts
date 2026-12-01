@@ -1,10 +1,10 @@
 import {describe, expect, test} from "vitest";
-import {GG_NO_PERMISSIONS, GGContractClass, IsString, NOT_AUTHORIZED, SERVER_ERROR} from "@grest-ts/schema";
+import {GG_NO_PERMISSIONS, GGContractClass, IsString, NOT_AUTHORIZED} from "@grest-ts/schema";
 import {GGCookie, GGHeader, GGRpc, GGHttpSchema} from "@grest-ts/http";
 import {toOpenApi} from "@grest-ts/openapi";
 
 const Contract = new GGContractClass("WhoAmI", {
-    whoami: {success: IsString, errors: [NOT_AUTHORIZED, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+    whoami: {success: IsString, errors: [NOT_AUTHORIZED], permission: GG_NO_PERMISSIONS},
 });
 
 const CookieApi = new GGHttpSchema({

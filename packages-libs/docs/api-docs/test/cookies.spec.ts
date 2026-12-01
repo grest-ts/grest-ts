@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {GG_NO_PERMISSIONS, GGContractClass, GGDuplexContract, IsString, NOT_AUTHORIZED, SERVER_ERROR} from "@grest-ts/schema";
+import {GG_NO_PERMISSIONS, GGContractClass, GGDuplexContract, IsString, NOT_AUTHORIZED} from "@grest-ts/schema";
 import {GGCookie, GGHeader, GGRpc, GGHttpSchema} from "@grest-ts/http";
 import {GGWebSocketSchema} from "@grest-ts/websocket";
 import {buildContractDoc} from "../src/buildContractDoc";
@@ -17,7 +17,7 @@ describe("buildContractDoc — cookie surfacing", () => {
 
     it("HTTP cookie() binding is documented under cookies, not headers", () => {
         const C = new GGContractClass("CookieHttp", {
-            me: {success: IsString, errors: [NOT_AUTHORIZED, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+            me: {success: IsString, errors: [NOT_AUTHORIZED], permission: GG_NO_PERMISSIONS},
         });
         const Api = new GGHttpSchema({contract: C as any, pathPrefix: "acct", use: [ACCESS], routes: {me: GGRpc.GET("me")}});
         const doc = buildContractDoc({title: "T", groups: {default: {http: [Api]}}});
@@ -28,7 +28,7 @@ describe("buildContractDoc — cookie surfacing", () => {
 
     it("a custom cookie name is surfaced", () => {
         const C = new GGContractClass("CookieNamed", {
-            me: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+            me: {success: IsString, permission: GG_NO_PERMISSIONS},
         });
         const Api = new GGHttpSchema({contract: C as any, pathPrefix: "acct2", use: [new GGCookie("sid")], routes: {me: GGRpc.GET("me")}});
         const doc = buildContractDoc({title: "T", groups: {default: {http: [Api]}}});
@@ -37,7 +37,7 @@ describe("buildContractDoc — cookie surfacing", () => {
 
     it("a header() binding does NOT populate cookies", () => {
         const C = new GGContractClass("HeaderOnly", {
-            me: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+            me: {success: IsString, permission: GG_NO_PERMISSIONS},
         });
         const Api = new GGHttpSchema({contract: C as any, pathPrefix: "h", use: [new GGHeader("x-access")], routes: {me: GGRpc.GET("me")}});
         const doc = buildContractDoc({title: "T", groups: {default: {http: [Api]}}});
@@ -49,7 +49,7 @@ describe("buildContractDoc — cookie surfacing", () => {
     it("WS cookie() binding is surfaced on the connection contract", () => {
         const C = new GGDuplexContract("CookieWs", {
             connect: {},
-            clientToServer: {whoami: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS}},
+            clientToServer: {whoami: {success: IsString, permission: GG_NO_PERMISSIONS}},
             serverToClient: {},
         });
         const Api = new GGWebSocketSchema({contract: C, path: "ws/acct", use: [ACCESS]});

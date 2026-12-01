@@ -18,10 +18,10 @@ export interface ToAsyncApiOptions {
  * Convert a list of GGWebSocketSchema instances to an AsyncAPI 3.0 document.
  *
  * Message patterns:
- *   - clientToServer with success/errors: request/response (action:send + reply)
- *   - clientToServer without success/errors: fire-and-forget (action:send, no reply)
- *   - serverToClient with input: server push (action:receive, no reply)
- *   - serverToClient with success/errors: server-initiated request (action:receive + reply)
+ *   - clientToServer with success: request/response (action:send + reply)
+ *   - clientToServer without success: fire-and-forget (action:send, no reply), as the socket sends it
+ *   - serverToClient without success: server push (action:receive, no reply)
+ *   - serverToClient with success: server-initiated request (action:receive + reply)
  *
  * All patterns are symmetric: reply.messages lists ALL possible response messages
  * (success + each error type), correctly modelling that both parties can receive
@@ -100,8 +100,7 @@ export function toAsyncApi(
         for (const methodName of Object.keys(c2s.methods)) {
             const method = c2s.methods[methodName];
             const msgId = `${channelId}_${methodName}`;
-            const hasReply = ('success' in method && method.success != null)
-                || (method.errors && method.errors.length > 0);
+            const hasReply = method.success != null;
             const requestMsgId = hasReply ? `${msgId}_request` : msgId;
 
             // Request (or fire-and-forget) message
@@ -109,14 +108,14 @@ export function toAsyncApi(
                 hasReply ? `${methodName} request` : methodName,
                 method.input ?? undefined,
                 registry,
-                !hasReply ? buildFireAndForgetDescription(method) : undefined
+                !hasReply && !method.input ? 'Keep-alive / no payload' : undefined
             );
 
             // Response + error messages
             const replyMsgRefs: ReferenceObject[] = [];
-            if (hasReply) {
+            if (method.success) {
                 const successMsgId = `${msgId}_response`;
-                messages[successMsgId] = buildResponseMessage(methodName, method, registry);
+                messages[successMsgId] = buildResponseMessage(methodName, method.success, registry);
                 replyMsgRefs.push({$ref: `#/channels/${channelId}/messages/${successMsgId}`});
 
                 for (const errCls of (method.errors ?? []) as ANY_ERROR_CLS[]) {
@@ -144,7 +143,7 @@ export function toAsyncApi(
                 : null;
             const opSecurity = methodSecurity ?? effectiveChannelSecurity;
             if (opSecurity.length) operation.security = opSecurity;
-            if (hasReply && replyMsgRefs.length) {
+            if (hasReply) {
                 operation.reply = {channel: channelRef, messages: replyMsgRefs};
             }
             operations[operationId] = operation;
@@ -157,10 +156,7 @@ export function toAsyncApi(
             const msgId = `${channelId}_${methodName}`;
 
             // Server-initiated request (has success — server sends, client responds)
-            const hasReply = ('success' in method && method.success != null)
-                || (method.errors && method.errors.length > 0);
-
-            if (hasReply) {
+            if (method.success) {
                 // Server sends the trigger message
                 const triggerMsgId = `${msgId}_trigger`;
                 messages[triggerMsgId] = buildMessage(
@@ -172,7 +168,7 @@ export function toAsyncApi(
 
                 // Client sends back the response
                 const responseMsgId = `${msgId}_response`;
-                messages[responseMsgId] = buildResponseMessage(methodName, method, registry);
+                messages[responseMsgId] = buildResponseMessage(methodName, method.success, registry);
 
                 const replyMsgRefs: ReferenceObject[] = [
                     {$ref: `#/channels/${channelId}/messages/${responseMsgId}`}
@@ -273,26 +269,22 @@ function buildMessage(
 
 function buildResponseMessage(
     methodName: string,
-    method: {success?: GGSchema<any>},
+    success: GGSchema<any>,
     registry: SchemaRegistry
 ): MessageObject {
-    const msg: MessageObject = {
+    return {
         name: `${methodName} response`,
         title: `${camelToTitle(methodName)} response`,
-    };
-    if (method.success) {
-        const dataSchema = registry.descOrRef(method.success.toSchemaDescription());
-        msg.payload = fixSchemaForAsyncApi({
+        payload: fixSchemaForAsyncApi({
             type: 'object',
             properties: {
                 success: {type: 'boolean', enum: [true]},
                 type: {type: 'string', enum: ['OK']},
-                data: dataSchema as SchemaObject
+                data: registry.descOrRef(success.toSchemaDescription()) as SchemaObject
             },
             required: ['success', 'type', 'data']
-        }) as SchemaObject;
-    }
-    return msg;
+        }) as SchemaObject,
+    };
 }
 
 function buildErrorMessage(
@@ -320,12 +312,6 @@ function buildErrorMessage(
             required: ['success', 'type', ...(dataSchema ? ['data'] : [])]
         }) as SchemaObject,
     };
-}
-
-/** When a method has no input and no reply, describe what it means. */
-function buildFireAndForgetDescription(method: {input?: unknown; success?: unknown}): string | undefined {
-    if (!method.input && !method.success) return 'Keep-alive / no payload';
-    return undefined;
 }
 
 // ---------------------------------------------------------------------------

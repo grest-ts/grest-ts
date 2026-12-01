@@ -5,7 +5,7 @@
  * Returns properly typed GGHttpCall for each contract method.
  */
 
-import {GGContractApiDefinition, GGContractMethod, GGContractMethodErrors, GGSchema, Raw, SERVER_ERROR, VALIDATION_ERROR} from "@grest-ts/schema";
+import {GGContractApiDefinition, GGContractMethod, GGContractMethodErrors, GGSchema, Raw} from "@grest-ts/schema";
 import {GGHttpCall} from "./GGHttpCall";
 import {GGContext} from "@grest-ts/context";
 import {GGHttpSchema} from "../../src/schema/GGHttpSchema";
@@ -17,7 +17,7 @@ import {createClient} from "../../src/client/GGHttpSchema.createClient";
  */
 type HttpCallWithInput<TContract extends Record<string, GGContractMethod>> = {
     [K in keyof TContract as TContract[K] extends { input: GGSchema<any> } ? K : never]:
-    (data: Raw<NonNullable<TContract[K]['input']>['infer']>) => GGHttpCall<NonNullable<TContract[K]['input']>['infer'], NonNullable<TContract[K]['success']>['infer'], GGContractMethodErrors<TContract[K]> | typeof SERVER_ERROR.infer | typeof VALIDATION_ERROR.infer>
+    (data: Raw<NonNullable<TContract[K]['input']>['infer']>) => GGHttpCall<NonNullable<TContract[K]['input']>['infer'], NonNullable<TContract[K]['success']>['infer'], GGContractMethodErrors<TContract[K]>>
 }
 
 /**
@@ -25,7 +25,7 @@ type HttpCallWithInput<TContract extends Record<string, GGContractMethod>> = {
  */
 type HttpCallWithoutInput<TContract extends Record<string, GGContractMethod>> = {
     [K in keyof TContract as TContract[K] extends { input: GGSchema<any> } ? never : K]:
-    () => GGHttpCall<void, NonNullable<TContract[K]['success']>['infer'], GGContractMethodErrors<TContract[K]> | typeof SERVER_ERROR.infer>
+    () => GGHttpCall<void, NonNullable<TContract[K]['success']>['infer'], GGContractMethodErrors<TContract[K]>>
 }
 
 /**

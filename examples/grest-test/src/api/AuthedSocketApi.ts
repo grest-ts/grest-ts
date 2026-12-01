@@ -3,7 +3,7 @@ import {
     IsObject,
     IsString,
     NOT_AUTHORIZED,
-    SERVER_ERROR, GG_NO_PERMISSIONS, GGDuplexContract
+    GG_NO_PERMISSIONS, GGDuplexContract
 } from "@grest-ts/schema"
 import {GGContextKey, GGInbound, GGOutbound, GGTransportMiddleware} from "@grest-ts/context"
 
@@ -61,12 +61,11 @@ export const AuthedSocketMiddleware: GGTransportMiddleware = {
 
 export const AuthedSocketApiContract = new GGDuplexContract("AuthedSocketApi", {
     connect: {
-        errors: [NOT_AUTHORIZED, SERVER_ERROR]
+        errors: [NOT_AUTHORIZED]
     },
     clientToServer: {
         whoAmI: {
             success: IsAuthedUser,
-            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS
         },
     },
