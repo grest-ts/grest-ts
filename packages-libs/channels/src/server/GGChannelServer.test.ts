@@ -225,7 +225,7 @@ describe("GGChannelServer", () => {
         expect(b.types()).toEqual(["s", "e"]);
     });
 
-    test("a revoke that arrives while resolve runs refuses the subscribe", async () => {
+    test("a revoke that arrives while resolve runs makes the subscribe retry", async () => {
         const bus = new TestBus();
         const resolving = deferred<void>();
         const {server: s} = server(bus, {
@@ -238,8 +238,77 @@ describe("GGChannelServer", () => {
         await tick();
         await s.publish([Items.frame({list: "a"}).revoke({user: "u1"})]);
         resolving.resolve();
-        expect(await pending).toBeInstanceOf(FORBIDDEN);
+        expect(await pending).toBeInstanceOf(SERVER_ERROR);
         expect([...bus.subs.keys()].filter(k => !k.endsWith("~revoke"))).toEqual([]);
+    });
+
+    test("after revokes may have been lost, only a client resync, which re-runs resolve, makes a subscription live again", async () => {
+        const bus = new TestBus();
+        const {server: s, resolve} = server(bus);
+        const c = connect(s);
+        await c.subscribe(1);
+        await tick();
+        bus.gap("gg-channels:v1:~revoke");
+        bus.subs.get("gg-channels:v1:~revoke")?.live.resolve();
+        expect(c.frames.at(-1)).toMatchObject({type: "x", data: {i: 1, permanent: false}});
+        await s.publish([Items.frame({list: "a"}).resync(), added(1)]);
+        await tick();
+        expect(c.types()).toEqual(["s", "x"]);
+        await c.resync(1);
+        await tick();
+        await s.publish([added(2)]);
+        expect(c.types()).toEqual(["s", "x", "s", "e"]);
+        expect(resolve).toHaveBeenCalledTimes(2);
+    });
+
+    test("one sync runs at a time: a resync asked for meanwhile makes it read again", async () => {
+        const bus = new TestBus();
+        const reads: Deferred<GGChannelSnapshot>[] = [];
+        const {server: s} = server(bus, {
+            snapshot: () => {
+                reads.push(deferred<GGChannelSnapshot>());
+                return reads[reads.length - 1].promise;
+            },
+        });
+        const c = connect(s);
+        await c.subscribe(1);
+        await tick();
+        await c.resync(1);
+        await s.publish([added(1)]);
+        reads[0].resolve(Items.snapshotOf({ids: 0}));
+        await tick();
+        await s.publish([added(2)]);
+        await vi.waitFor(() => expect(reads).toHaveLength(2));
+        reads[1].resolve(Items.snapshotOf({ids: 1}));
+        await tick();
+        // The second read started after both events, so they are in it.
+        expect(c.frames).toEqual([{type: "s", data: {i: 1, k: KEY, d: {ids: 1}}}]);
+    });
+
+    test("an event the connection already got for another of its subscriptions is queued marked as such", async () => {
+        const bus = new TestBus();
+        let gate: Deferred<void> | undefined;
+        const {server: s} = server(bus, {
+            snapshot: async () => {
+                await gate?.promise;
+                return Items.snapshotOf({ids: 0});
+            },
+        });
+        const c = connect(s);
+        await c.subscribe(1);
+        await c.subscribe(2);
+        await tick();
+        gate = deferred<void>();
+        const resyncing = c.resync(2);
+        await tick();
+        await s.publish([added(7)]);
+        gate.resolve();
+        await resyncing;
+        expect(c.frames.slice(2)).toEqual([
+            {type: "e", data: {t: "items", k: KEY, m: {e: "added", d: {id: 7}}}},
+            {type: "s", data: {i: 2, k: KEY, d: {ids: 0}}},
+            {type: "q", data: {i: 2, r: 1, m: {e: "added", d: {id: 7}}}},
+        ]);
     });
 
     test("a snapshot read refused as busy doesn't stick to the key", async () => {

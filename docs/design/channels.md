@@ -740,3 +740,32 @@ user's first app, the guarantees above, the tests). Owner's decisions and what c
 | Strict permission mode | The channel protocol is framework-owned: its socket methods need no `permission` and don't switch strict mode on. |
 | Testkit | `GGChannelsTest.publish`, `feed.reconnect()`, feeds closed after each test, a runtime that stopped no longer blocks the test bus. |
 | Not done | An `@grest-ts/events` outbox example; a per-instance cap on subjects; extendable event contracts per plugin (kratt keeps one channel per plugin, or an `IsUnknown` escape hatch); a snapshot throttle for expensive snapshots. |
+
+## 16. Revision 7: review round 3
+
+A bug review of revision 6, an adversarial review of `channels-redis` against a real Valkey cluster, and a trial
+migration of kratt's push paths. What changed:
+
+| Topic | Change |
+|---|---|
+| One sync per subscription | A sync in flight is never joined by a second: a request meanwhile makes it read again. Two syncs on one subscription could clear each other's queue. |
+| Lost revokes | After a gap on the revoke subject a subscription stays stopped until the client's resync re-runs `resolve`; a publisher's resync, a bus gap or a drained slow connection no longer revive it. A client resync is checked against the revoke log like a subscribe. |
+| A revoke during `resolve` | The subscribe (or resync) retries instead of failing with `FORBIDDEN`, so a revoke followed by a re-grant can't refuse it for good. |
+| Two subscriptions of one connection on one key | An event queued for one that the connection already got as an event for the other is marked (`r`) in `q`; the client gives it only to the listeners the snapshot set. |
+| Versions | Never reset by a snapshot. `snapshotVersions` on the channel reads the versions a snapshot holds, so a late event older than the snapshot is dropped. At most 10,000 ids per subscription, least recently changed forgotten first. |
+| Params | Params `resolve` can't parse are `VALIDATION_ERROR` (permanent), not a retried `SERVER_ERROR`. |
+| Client after the socket gave up | `onError` gets the handshake's own error (e.g. `NOT_AUTHORIZED`); the next `subscribe` opens a new socket. |
+| Unknown event names | Ignored by the client (a newer server), not a validation failure. |
+| Testkit | Feeds opened outside a test (`beforeAll`) live until the suite ends; only a test's own feeds close after it. |
+
+Owner's decisions on the gaps the kratt migration found, built in this revision:
+
+| Gap | Change |
+|---|---|
+| Mocks around a subscribe in tests | `callOn(schema).subscribe(...)` is a test action: `.with(mockOf(...))` answers its `resolve` and `snapshot`, and stays until the feed closes, so later resyncs and resubscribes see it too. |
+| Plugins adding events to a channel | `Channel.extend(name, {events})`: a typed sibling sharing the channel's key, params, `resolve` and wire subscription; its events travel as `{name}:{event}`; its `snapshot` handler fires without data on every (re)sync. |
+| Bounding staleness | `sub.resync()`, and `resyncEveryMs` on subscribe (jittered). |
+| Publish, or resync on an unknown outcome | `publishOrResync(publish, frames)`: never fails the operation that committed; refuses revokes. |
+
+Still not done: an `@grest-ts/events` outbox example; a per-instance cap on subjects; a snapshot throttle for
+expensive snapshots; revoking one user on every key; a React hook (react-kit).

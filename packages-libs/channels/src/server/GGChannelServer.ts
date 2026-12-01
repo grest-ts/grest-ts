@@ -131,6 +131,10 @@ class Member {
     public invalidated = 0;
     /** The next snapshot replaces every listener's state, not only a newly added listener's: events may have been lost. */
     public forAll = false;
+    /** A sync is in flight: one runs at a time, and a request meanwhile makes it read again. */
+    public running = false;
+    /** Revokes may have been lost: only a client resync, which re-runs resolve, may make it live again. */
+    public recheck = false;
 
     constructor(conn: Connection, id: number, subject: Subject, params: unknown, tags: Record<string, string> | undefined) {
         this.conn = conn;
@@ -343,11 +347,11 @@ export class GGChannelServer<TPrincipal = unknown> {
         } finally {
             conn.pending.delete(id);
         }
-        // A revoke that arrived while resolve ran may have been decided on the access resolve read before it.
-        const revoked = this.revokedSince(revokesBefore, this.subjectName(channel, resolved.key), resolved.tags);
-        if (revoked) {
-            if (GG_METRICS.has()) GGChannelMetrics.subscribes.inc(1, {channel, result: revoked.type});
-            throw revoked;
+        // A revoke that arrived while resolve ran may have been decided on the access resolve read before it: retry,
+        // and resolve decides again.
+        if (this.accessChangedSince(revokesBefore, this.subjectName(channel, resolved.key), resolved.tags)) {
+            if (GG_METRICS.has()) GGChannelMetrics.subscribes.inc(1, {channel, result: "SERVER_ERROR"});
+            throw accessChanged();
         }
         if (GG_METRICS.has()) GGChannelMetrics.subscribes.inc(1, {channel, result: "OK"});
         if (token.cancelled || conn.closed) return {key: resolved.key};
@@ -381,7 +385,10 @@ export class GGChannelServer<TPrincipal = unknown> {
             return;
         }
         let resolved: GGChannelResolved;
+        let revokesBefore: number;
         try {
+            await withDeadline(this.revokeSub.whenLive(), this.limits.liveTimeoutMs, "The channel bus is not live");
+            revokesBefore = this.revokeSeq;
             resolved = await this.resolve(member.subject.channel, member.params);
         } catch (error) {
             if (conn.members.get(id) === member) this.fail(member, asError(error));
@@ -392,7 +399,12 @@ export class GGChannelServer<TPrincipal = unknown> {
             this.fail(member, new NOT_FOUND({displayMessage: "The subscription's key changed; subscribe again"}));
             return;
         }
+        if (this.accessChangedSince(revokesBefore, member.subject.name, resolved.tags)) {
+            this.fail(member, accessChanged());
+            return;
+        }
         member.tags = resolved.tags;
+        member.recheck = false;
         await this.sync(member, "client");
     }
 
@@ -447,22 +459,26 @@ export class GGChannelServer<TPrincipal = unknown> {
         let eventFrame: string | undefined;
         const seq = ++this.messageSeq;
         for (const member of subject.members) {
-            if (member.state === "live") {
-                if (member.conn.lastMessage === seq) continue;
-                member.conn.lastMessage = seq;
-                eventFrame ??= Message.createEncoded("GGChannels.e", "{" + subject.eventHead + "," + part + "}");
-                this.send(member.conn, eventFrame);
-            } else if (member.state === "syncing") {
+            if (member.state !== "live" || member.conn.lastMessage === seq) continue;
+            member.conn.lastMessage = seq;
+            eventFrame ??= Message.createEncoded("GGChannels.e", "{" + subject.eventHead + "," + part + "}");
+            this.send(member.conn, eventFrame);
+        }
+        for (const member of subject.members) {
+            if (member.state === "syncing") {
                 if (member.overflow) continue;
-                member.queueBytes += part.length;
+                // The connection got it as an event already (another of its subscriptions has the key): the client
+                // gives it only to listeners whose state the coming snapshot sets.
+                const queued = member.conn.lastMessage === seq ? '"r":1,' + part : part;
+                member.queueBytes += queued.length;
                 if (member.queueBytes > this.limits.maxQueuedBytes) {
                     member.overflow = true;
                     member.invalidated++;
                     member.queue = [];
                 } else {
-                    member.queue.push(part);
+                    member.queue.push(queued);
                 }
-            } else if (GG_METRICS.has()) {
+            } else if (member.state === "stale" && GG_METRICS.has()) {
                 GGChannelMetrics.framesDropped.inc(1, {reason: "stale"});
             }
         }
@@ -496,21 +512,19 @@ export class GGChannelServer<TPrincipal = unknown> {
         if (this.revokeLog.length > REVOKE_LOG_SIZE) this.revokeLog.shift();
         for (const subject of this.subjects.values()) {
             for (const member of subject.members) {
+                member.recheck = true;
+                member.invalidated++;
                 member.state = "stale";
                 this.sendError(member.conn, member.id, new SERVER_ERROR({displayMessage: "Access must be checked again; resync"}), false);
             }
         }
     }
 
-    /** The error for a subscribe a revoke since `seq` applies to; transient when the log no longer reaches back. */
-    private revokedSince(seq: number, subject: string, tags: Record<string, string> | undefined): ERROR<any, any> | undefined {
-        if (this.revokeSeq === seq) return undefined;
-        const lost = new SERVER_ERROR({displayMessage: "Access changed while subscribing; retry"});
-        if (this.revokeLog.length === 0 || this.revokeLog[0].seq > seq + 1) return lost;
-        const since = this.revokeLog.filter(r => r.seq > seq);
-        if (since.some(r => r.subject === LOST_REVOKES)) return lost;
-        const hit = since.some(r => r.subject === subject && matches(r.filter, tags));
-        return hit ? new FORBIDDEN({displayMessage: "Access to this channel was revoked"}) : undefined;
+    /** Whether a revoke since `seq` may apply to this subscription; true when the log no longer reaches back. */
+    private accessChangedSince(seq: number, subject: string, tags: Record<string, string> | undefined): boolean {
+        if (this.revokeSeq === seq) return false;
+        if (this.revokeLog.length === 0 || this.revokeLog[0].seq > seq + 1) return true;
+        return this.revokeLog.some(r => r.seq > seq && (r.subject === LOST_REVOKES || (r.subject === subject && matches(r.filter, tags))));
     }
 
     private onBusGap(subject: Subject): void {
@@ -539,24 +553,36 @@ export class GGChannelServer<TPrincipal = unknown> {
      */
     private requestSync(member: Member, reason: string): void {
         member.forAll = true;
-        if (member.state === "syncing") {
-            member.invalidated++;
-            return;
-        }
         void this.sync(member, reason);
     }
 
     private async sync(member: Member, reason: string): Promise<void> {
-        if (member.state === "syncing") return;
+        if (member.running) {
+            member.invalidated++;
+            return;
+        }
+        member.running = true;
+        try {
+            await this.runSync(member, reason);
+        } finally {
+            member.running = false;
+        }
+    }
+
+    private async runSync(member: Member, reason: string): Promise<void> {
         const {conn, subject} = member;
-        member.state = "syncing";
         const alive = () => !conn.closed && conn.members.get(member.id) === member;
         if (GG_METRICS.has()) GGChannelMetrics.resyncs.inc(1, {reason});
 
         for (let attempt = 0; attempt < this.limits.syncAttempts; attempt++) {
             if (attempt > 0) await sleep(100 * 2 ** attempt);
             if (!alive()) return;
+            if (member.recheck) {
+                member.state = "stale";
+                return;
+            }
             // Everything delivered from here on is queued; the subscription goes live below before the snapshot is read.
+            member.state = "syncing";
             member.queue = [];
             member.queueBytes = 0;
             member.overflow = false;
@@ -593,8 +619,13 @@ export class GGChannelServer<TPrincipal = unknown> {
     /** A permanent error ends the subscription; a transient one leaves it stale for the client to resync. */
     private fail(member: Member, error: ERROR<any, any>): void {
         const permanent = PERMANENT_CHANNEL_ERRORS.has(error.type);
-        if (permanent) this.removeMember(member);
-        else member.state = "stale";
+        if (permanent) {
+            this.removeMember(member);
+        } else {
+            member.state = "stale";
+            // A sync in flight lost events meanwhile.
+            member.invalidated++;
+        }
         this.sendError(member.conn, member.id, error, permanent);
     }
 
@@ -718,6 +749,10 @@ class HookLimiter {
     }
 }
 
+function accessChanged(): ERROR<any, any> {
+    return new SERVER_ERROR({displayMessage: "Access changed while subscribing; retry"});
+}
+
 function asError(error: unknown): ERROR<any, any> {
     if (error instanceof ERROR) return error;
     GGLog.error("GGChannelServer", "Channel hook failed", error instanceof Error ? error : new Error(String(error)));
@@ -738,7 +773,6 @@ function matches(filter: Record<string, string>, tags: Record<string, string> | 
     return Object.entries(filter).every(([k, v]) => tags?.[k] === v);
 }
 
-/** What IsChannelFrame can't say: an event is a JSON object (it is spliced into frames as is), headers aren't ours. */
 /**
  * What IsChannelFrame can't say. The event is spliced into frames as is, so it must be one JSON object whose fields
  * can't override the frame's own (one parse per publish, not per subscriber). Headers and revoke tags aren't ours.

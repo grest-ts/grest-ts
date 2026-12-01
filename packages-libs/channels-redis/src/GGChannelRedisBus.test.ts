@@ -268,6 +268,43 @@ describe("GGChannelRedisBus", () => {
         await vi.waitFor(() => expect(onB.messages).toEqual([{data: "last"}]));
     });
 
+    test("a bus started again after close still reports a killed subscriber as a gap", async () => {
+        const b = await bus();
+        await b.close();
+        await b.start();
+        const name = subject();
+        const onB = recorder();
+        const sub = b.subscribe(name, onB.handlers);
+        await sub.whenLive();
+
+        await killSubscriber(b);
+
+        await vi.waitFor(() => expect(onB.state.gaps).toBe(1));
+        await sub.whenLive();
+    });
+
+    test("a subscribe Redis refuses (NOPERM) rejects whenLive with Redis's error, and goes live once allowed", async () => {
+        const user = `gg-test-${randomUUID()}`;
+        const allowed = subject("allowed");
+        const denied = subject("denied");
+        await admin.call("ACL", "SETUSER", user, "reset", "on", ">secret", "~*", "+@all", "resetchannels", `&${allowed}`);
+        try {
+            const url = new URL(REDIS_URL);
+            url.username = user;
+            url.password = "secret";
+            const b = await bus({url: url.toString()});
+            await b.subscribe(allowed, recorder().handlers).whenLive();
+            const sub = b.subscribe(denied, recorder().handlers);
+            await expect(sub.whenLive()).rejects.toThrow(/NOPERM/);
+            await expect(sub.whenLive()).rejects.toThrow(/NOPERM/);
+
+            await admin.call("ACL", "SETUSER", user, `&${denied}`);
+            await vi.waitFor(() => sub.whenLive(), {timeout: 5000, interval: 200});
+        } finally {
+            await admin.call("ACL", "DELUSER", user);
+        }
+    });
+
     test("sharded mode (SPUBLISH/SSUBSCRIBE) delivers and resubscribes after a gap", async () => {
         const a = await bus({sharded: true}), b = await bus({sharded: true});
         const name = subject();

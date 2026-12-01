@@ -66,9 +66,14 @@ It meets the `GGChannelBus` contract:
   every subject that was live on it gets `gap()`. The bus reconnects and resubscribes by itself, and `whenLive()`
   then waits for the new `SUBSCRIBE` reply.
 - **`whenLive()`** resolves once the `SUBSCRIBE`/`SSUBSCRIBE` reply for the subject arrived on the current
-  connection. It rejects after `liveTimeoutMs`; the channel server retries.
+  connection. It rejects after `liveTimeoutMs`; the channel server retries. When Redis refuses the subscribe for a
+  reason other than the cluster's topology (e.g. `NOPERM` from an ACL), it is logged once and `whenLive()` rejects
+  with Redis's error while the bus keeps retrying with backoff, up to 30 s apart.
 - **`publish()`** resolves when Redis accepted the message. It rejects at once when the publisher isn't connected
-  (there's no offline queue), and after `commandTimeoutMs` when Redis doesn't answer.
+  (there's no offline queue), and after `commandTimeoutMs` when Redis doesn't answer. A rejection doesn't prove the
+  message wasn't delivered: one that timed out may still have reached Redis, and in a cluster iovalkey resends a
+  publish whose connection closed during a failover. So a message can, rarely, arrive twice; the channels tolerate
+  it through versions and resync.
 
 How:
 - One publisher connection and one subscriber connection per instance. Sharded in a cluster: one subscriber
@@ -89,6 +94,9 @@ uses sharded pub/sub by default:
 - when a slot moves, the old primary drops the subscription. The bus takes that as a gap, reloads the slot map and
   resubscribes on the new owner. (iovalkey can't match a dropped subscription to a command it sent, so the bus
   reconnects that subscriber connection: a gap for every subject on that primary, not only the moved slot's.)
+- when a subscriber connection drops, each reconnect attempt reloads the slot map too: after a failover the
+  subjects move to the promoted replica instead of waiting for the old primary. The slot map is also reloaded every
+  30 s.
 
 `sharded: false` with `cluster: true` keeps classic pub/sub but publishes and subscribes through the one node the
 URL points at. Order holds because every publish of an instance goes through that node.

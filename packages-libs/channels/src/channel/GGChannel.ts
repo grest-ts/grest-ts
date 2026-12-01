@@ -11,6 +11,7 @@ import {
 } from "./frames";
 
 const RESERVED_EVENTS = ["snapshot", "resync", "revoke"];
+const EXTENSION_NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/;
 
 export interface GGChannelDef<TEvents extends GGContractApiDefinition, TKey, TParams, TSnapshot> {
     /** The events published to a key: an ordinary contract whose methods have `input` only. */
@@ -21,6 +22,11 @@ export interface GGChannelDef<TEvents extends GGContractApiDefinition, TKey, TPa
     params?: GGSchema<TParams>
     /** The state a subscriber gets first. Omit for a channel whose subscribers refetch over HTTP. */
     snapshot?: GGSchema<TSnapshot>
+    /**
+     * The entity versions a snapshot holds, as events carry them in `frame(key, {version})`: a subscriber then drops a
+     * late event older than its snapshot, not only one older than an event it already applied.
+     */
+    snapshotVersions?: (snapshot: TSnapshot) => Iterable<{id: string | number, v: number}>
 }
 
 export interface GGChannelFrameOptions {
@@ -96,8 +102,14 @@ export class GGChannel<
     public readonly key?: GGSchema<TKey>
     public readonly params?: GGSchema<TParams>
     public readonly snapshot?: GGSchema<TSnapshot>
+    public readonly snapshotVersions?: (snapshot: TSnapshot) => Iterable<{id: string | number, v: number}>
+    /** The channel whose key, access check and subscription this one shares: itself unless made by `extend()`. */
+    public readonly base: GGChannel<any, any, any, any>
+    /** The name `extend()` gave this channel; its events travel as `{extension}:{event}`. */
+    public readonly extension?: string
 
-    constructor(name: string, def: GGChannelDef<TEvents, TKey, TParams, TSnapshot>) {
+    /** @param extensionOf internal: `extend()` passes the base channel and the extension's name. */
+    constructor(name: string, def: GGChannelDef<TEvents, TKey, TParams, TSnapshot>, extensionOf?: {base: GGChannel<any, any, any, any>, name: string}) {
         if (!CHANNEL_NAME_PATTERN.test(name)) {
             throw new Error(`Channel name "${name}" must match ${CHANNEL_NAME_PATTERN}`);
         }
@@ -113,7 +125,27 @@ export class GGChannel<
         this.key = def.key;
         this.params = def.params ?? (def.key as GGSchema<unknown> | undefined as GGSchema<TParams> | undefined);
         this.snapshot = def.snapshot;
+        this.snapshotVersions = def.snapshotVersions;
+        this.base = extensionOf?.base ?? this;
+        this.extension = extensionOf?.name;
         Object.freeze(this);
+    }
+
+    /**
+     * More events on this channel's keys, defined elsewhere (e.g. by a plugin): subscribers share this channel's
+     * access check and wire subscription, and their `snapshot` handler fires without data whenever the subscription
+     * (re)synced. Names must be unique per channel.
+     */
+    public extend<E extends GGContractApiDefinition>(name: string, def: {events: GGContractClass<E>}): GGChannel<E, TKey, TParams, void> {
+        if (this.extension !== undefined) throw new Error(`Channel ${this.name}: an extension can't be extended`);
+        if (!EXTENSION_NAME_PATTERN.test(name)) throw new Error(`Channel ${this.name}: extension name "${name}" must match ${EXTENSION_NAME_PATTERN}`);
+        return new GGChannel<E, TKey, TParams, void>(this.name, {events: def.events, key: this.key, params: this.params}, {base: this, name});
+    }
+
+    /** The event's name in this channel when `e` (an encoded event's name) is one of its events. */
+    public eventOf(e: string): string | undefined {
+        const name = this.extension === undefined ? e : e.startsWith(this.extension + ":") ? e.slice(this.extension.length + 1) : undefined;
+        return name !== undefined && Object.hasOwn(this.events.methods, name) ? name : undefined;
     }
 
     /** The canonical key publishers and resolvers agree on. Extra fields are stripped by the key schema first. */
@@ -145,7 +177,7 @@ export class GGChannel<
         for (const event of Object.keys(this.events.methods)) {
             builder[event] = (data?: unknown) => {
                 const input = this.events.methods[event].input;
-                const message: ChannelMessage = {e: event};
+                const message: ChannelMessage = {e: this.extension === undefined ? event : this.extension + ":" + event};
                 if (input) message.d = GGContractExecutor.parseInput(input, data);
                 if (options.version !== undefined) message.ver = options.version;
                 const m = JSON.stringify(message);
@@ -171,10 +203,11 @@ export class GGChannel<
     /** Validate an encoded event (a frame's `m`, or what a client received). Throws VALIDATION_ERROR. */
     public decode(message: string | ChannelMessage): GGChannelDecoded {
         const m: ChannelMessage = typeof message === "string" ? JSON.parse(message) : message;
-        const method = this.events.methods[m.e];
-        if (!method) throw new Error(`Channel ${this.name}: unknown event "${m.e}"`);
-        const data = method.input ? GGContractExecutor.parseInput(method.input, m.d) : undefined;
-        return {event: m.e, data, version: m.ver};
+        const event = this.eventOf(m.e);
+        if (event === undefined) throw new Error(`Channel ${this.name}: unknown event "${m.e}"`);
+        const input = this.events.methods[event].input;
+        const data = input ? GGContractExecutor.parseInput(input, m.d) : undefined;
+        return {event, data, version: m.ver};
     }
 
     public parseSnapshot(d: unknown): TSnapshot {
@@ -186,11 +219,12 @@ export class GGChannel<
      * the process that owns the data, or to a `GGChannelRouter` behind your own backchannel when it doesn't.
      */
     public handle<TPrincipal>(handler: GGChannelHandler<TKey, TParams, TSnapshot, TPrincipal>): GGChannelHandled<TPrincipal> {
+        if (this.extension !== undefined) throw new Error(`Channel ${this.name}: extension "${this.extension}" is served by its channel's handler`);
         if (this.snapshot && !handler.snapshot) throw new Error(`Channel ${this.name} has a snapshot schema: its handler needs snapshot()`);
         return {
             name: this.name,
             resolve: async (params, principal) => {
-                const parsed = (this.params ? this.params.parse(params) : undefined) as TParams;
+                const parsed = (this.params ? GGContractExecutor.parseInput(this.params, params) : undefined) as TParams;
                 const grant = await handler.resolve(parsed, principal);
                 return {key: this.canonicalKey(grant.key), tags: grant.tags};
             },

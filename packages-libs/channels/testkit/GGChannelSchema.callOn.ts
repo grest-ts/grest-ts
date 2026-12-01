@@ -1,3 +1,4 @@
+import {GGLog} from "@grest-ts/logger";
 import type {GGContext} from "@grest-ts/context";
 import type {ERROR} from "@grest-ts/schema";
 import {
@@ -7,9 +8,13 @@ import {
     GGCallInterceptorConfig,
     GGCallOnFactory,
     GGMockWith,
+    GGTestAction,
     GGTestRunner,
     GGTestRuntime,
     singleRuntime,
+    type IGGTestInterceptor,
+    type IGGTestWith,
+    type tActionRawData,
 } from "@grest-ts/testkit";
 import type {GGChannel, GGChannelEventData} from "../src/channel/GGChannel";
 import {withTimeout} from "@grest-ts/common";
@@ -52,8 +57,11 @@ export interface GGChannelFeed<C extends GGChannel<any, any, any, any>> {
 }
 
 export interface GGChannelCallOn {
-    /** Subscribe like a browser, with this test context's wires. Resolves after the snapshot; rejects with a refusal. */
-    subscribe<C extends GGChannel<any, any, any, any>>(channel: C, ...params: GGChannelParams<C> extends undefined ? [] : [GGChannelParams<C>]): Promise<GGChannelFeed<C>>
+    /**
+     * Subscribe like a browser, with this test context's wires. Resolves after the snapshot; rejects with a refusal.
+     * Mocks attached with `.with()` stay until the feed closes, so they also answer its later resyncs.
+     */
+    subscribe<C extends GGChannel<any, any, any, any>>(channel: C, ...params: GGChannelParams<C> extends undefined ? [] : [GGChannelParams<C>]): GGChannelSubscribeAction<C>
     /** Connect to this socket-server instance instead of the one discovery picks. */
     on(runtime: {readonly runtimes: GGTestRuntime[]}): GGChannelCallOn
 }
@@ -70,12 +78,64 @@ GGChannelSchema.prototype[CALL_ON_FACTORY] = function (this: GGChannelSchema, ct
 
 function callOn(schema: GGChannelSchema, ctx: GGContext, target: GGTestRuntime | undefined): GGChannelCallOn {
     return {
-        subscribe: (channel: GGChannel<any, any, any, any>, ...rest: unknown[]) => openFeed(schema, ctx, target, channel, rest[0]) as any,
+        subscribe: (channel: GGChannel<any, any, any, any>, ...rest: unknown[]) => new GGChannelSubscribeAction(schema, ctx, target, channel, rest[0]) as any,
         on: (runtime) => callOn(schema, ctx, singleRuntime(runtime)),
     };
 }
 
-async function openFeed(schema: GGChannelSchema, ctx: GGContext, target: GGTestRuntime | undefined, channel: GGChannel<any, any, any, any>, params: unknown): Promise<GGChannelFeed<any>> {
+export class GGChannelSubscribeAction<C extends GGChannel<any, any, any, any>> extends GGTestAction<GGChannelFeed<C>> {
+    private readonly schema: GGChannelSchema;
+    private readonly target: GGTestRuntime | undefined;
+    private readonly channel: C;
+    private readonly params: unknown;
+    /** `.with()` mocks: released when the feed closes, not when the subscribe returns. */
+    private readonly held: IGGTestInterceptor[] = [];
+
+    constructor(schema: GGChannelSchema, ctx: GGContext, target: GGTestRuntime | undefined, channel: C, params: unknown) {
+        super(ctx, {noResponse: false, logData: {message: `[subscribe ${channel.name}]`, request: params}});
+        this.schema = schema;
+        this.target = target;
+        this.channel = channel;
+        this.params = params;
+    }
+
+    public override with(...expectations: IGGTestWith[]): this {
+        for (const expectation of expectations) {
+            const interceptor = expectation.createInterceptor();
+            this.held.push(interceptor);
+            this.interceptors.push({
+                register: () => interceptor.register(),
+                unregister: () => undefined,
+                validate: () => interceptor.validate(),
+                getMockValidationError: () => interceptor.getMockValidationError(),
+                isCalled: () => interceptor.isCalled(),
+            });
+        }
+        return this;
+    }
+
+    protected async executeAction(): Promise<tActionRawData> {
+        const release = async () => {
+            for (const interceptor of this.held.splice(0)) {
+                try {
+                    await interceptor.unregister();
+                } catch (error) {
+                    GGLog.warn(this, "A feed's mock could not be released", error instanceof Error ? error : new Error(String(error)));
+                }
+            }
+        };
+        try {
+            const feed = await openFeed(this.schema, this.ctx, this.target, this.channel, this.params);
+            feed.onClose(release);
+            return feed as tActionRawData;
+        } catch (error) {
+            await release();
+            throw error;
+        }
+    }
+}
+
+async function openFeed(schema: GGChannelSchema, ctx: GGContext, target: GGTestRuntime | undefined, channel: GGChannel<any, any, any, any>, params: unknown): Promise<Feed> {
     const runner = GG_TEST_RUNNER.get();
     let url: string;
     if (target) {
@@ -87,7 +147,7 @@ async function openFeed(schema: GGChannelSchema, ctx: GGContext, target: GGTestR
     }
     const client = new GGChannelClient(schema, {url, logMode: GGWsLogMode.OFF});
     const feed = new Feed(runner, client, channel);
-    runner.getExtensionInstance(GGChannelsTestBus).feeds.add(feed);
+    runner.getExtensionInstance(GGChannelsTestBus).track(feed);
     const subscribed = ctx.run(() => new Promise<void>((resolve, reject) => {
         const handlers: Record<string, (data: unknown) => void> = {
             snapshot: (data) => {
@@ -120,6 +180,7 @@ class Feed {
     public readonly interceptors = new Set<FeedEventInterceptor>();
     private readonly runner: GGTestRunner;
     private readonly client: GGChannelClient;
+    private readonly closeCallbacks: Array<() => Promise<void>> = [];
 
     public get snapshot(): unknown {
         return this.snapshots[this.snapshots.length - 1];
@@ -154,8 +215,18 @@ class Feed {
         await this.client.flush();
     }
 
+    public onClose(callback: () => Promise<void>): void {
+        this.closeCallbacks.push(callback);
+    }
+
     public close(): void {
         this.client.close();
+        for (const callback of this.closeCallbacks.splice(0)) void callback();
+    }
+
+    /** What the test log shows for a feed. */
+    public toJSON(): unknown {
+        return {snapshot: this.snapshot, received: this.received.length};
     }
 }
 

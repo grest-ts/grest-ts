@@ -28,6 +28,11 @@ export interface GGChannelRedisBusConfig {
 // ElastiCache Serverless caps a command at 3999 arguments.
 const SUBSCRIBE_BATCH = 1000;
 const RETRY_SUBSCRIBE_MS = 1000;
+const MAX_RETRY_SUBSCRIBE_MS = 30_000;
+const SLOTS_REFRESH_MS = 30_000;
+/** Refusals that mean our slot map is stale. Any other (NOPERM, ...) is passed on to `whenLive()`. */
+const TOPOLOGY_ERRORS = new Set(["MOVED", "ASK", "TRYAGAIN", "CLUSTERDOWN", "LOADING"]);
+const PING_TOKEN = "gg-channels";
 
 interface Deferred {
     promise: Promise<void>
@@ -47,6 +52,12 @@ class Subject {
     public readonly handlers = new Set<{handlers: GGChannelBusHandlers}>();
     public conn: SubscriberConnection | undefined = undefined;
     public confirmed = false;
+    /** Bumped on every unsubscribe: a SUBSCRIBE reply for a request sent before it confirms nothing. */
+    public generation = 0;
+    /** Refused subscribes in a row; a confirm or an unsubscribe resets it. */
+    public refusals = 0;
+    private refusal: Error | undefined = undefined;
+    private readonly refusalWaiters = new Set<(error: Error) => void>();
     private live = deferred();
 
     constructor(name: string) {
@@ -55,9 +66,24 @@ class Subject {
     }
 
     public confirm(): void {
+        this.refusals = 0;
+        this.refusal = undefined;
         if (this.confirmed) return;
         this.confirmed = true;
         this.live.resolve();
+    }
+
+    public refuse(error: Error): void {
+        this.refusals++;
+        this.refusal = error;
+        for (const reject of this.refusalWaiters) reject(error);
+    }
+
+    public unsubscribed(): void {
+        this.generation++;
+        this.refusals = 0;
+        this.refusal = undefined;
+        this.lose();
     }
 
     /** The subscription is gone; if it had been confirmed, messages may have been lost. */
@@ -76,7 +102,13 @@ class Subject {
 
     public whenLive(timeoutMs: number): Promise<void> {
         if (this.confirmed) return Promise.resolve();
-        return withTimeout(this.live.promise, timeoutMs, `Redis subscription of "${this.name}" not confirmed within ${timeoutMs} ms`);
+        if (this.refusal) return Promise.reject(this.refusal);
+        let reject: (error: Error) => void = () => undefined;
+        const refused = new Promise<never>((_, r) => { reject = r; });
+        this.refusalWaiters.add(reject);
+        const message = `Redis subscription of "${this.name}" not confirmed within ${timeoutMs} ms`;
+        return withTimeout(Promise.race([this.live.promise, refused]), timeoutMs, message)
+            .finally(() => this.refusalWaiters.delete(reject));
     }
 }
 
@@ -92,6 +124,7 @@ class SubscriberConnection {
     private flushQueued = false;
     /** Bumped on every close: a reply sent on an earlier connection confirms nothing. */
     private epoch = 0;
+    private restartedEpoch = -1;
     private pinging = false;
     private closed = false;
     private readonly pingTimer: NodeJS.Timeout;
@@ -114,6 +147,8 @@ class SubscriberConnection {
             GGLog.warn(this, "Redis channel subscriber disconnected", {node: key, subjects: this.subjects.size});
             for (const subject of this.subjects) subject.lose();
         });
+        // After a failover the node may never come back: its slots now belong to a promoted replica.
+        redis.on("reconnecting", () => bus.refreshSlots());
         // iovalkey reports a server-pushed SUNSUBSCRIBE (the slot moved) only as a reply it can't match to a command.
         // After that its command queue is out of step with the server, so start over on a fresh connection.
         redis.on("error", (error: Error) => {
@@ -136,7 +171,7 @@ class SubscriberConnection {
     public remove(subject: Subject): void {
         this.subjects.delete(subject);
         this.toSubscribe.delete(subject);
-        subject.lose();
+        subject.unsubscribed();
         this.toUnsubscribe.add(subject.name);
         this.scheduleFlush();
     }
@@ -148,6 +183,9 @@ class SubscriberConnection {
     }
 
     public restart(reason: string): void {
+        // Until the old socket closes (up to iovalkey's disconnectTimeout) status stays "ready" and every command fails.
+        if (this.restartedEpoch === this.epoch) return;
+        this.restartedEpoch = this.epoch;
         GGLog.warn(this, "Reconnecting the Redis channel subscriber", {node: this.key, reason});
         this.redis.disconnect(true);
     }
@@ -171,33 +209,38 @@ class SubscriberConnection {
         // Not ready: nothing is subscribed on the server, and `ready` subscribes every subject of the connection.
         if (this.closed || this.redis.status !== "ready") return;
         const sharded = this.bus.settings.sharded;
+        // In a cluster one SSUBSCRIBE or SUNSUBSCRIBE may only name channels of one slot.
+        const bySlot = sharded && this.bus.settings.cluster;
         const unsubscribe = [...this.toUnsubscribe];
         this.toUnsubscribe.clear();
-        for (const batch of chunks(unsubscribe)) {
-            const sent = sharded ? this.redis.sunsubscribe(...batch) : this.redis.unsubscribe(...batch);
-            sent.catch(error => GGLog.warn(this, "Redis channel unsubscribe failed; its messages are dropped on arrival", asError(error), {count: batch.length}));
+        for (const group of bySlot ? groupBySlot(unsubscribe, name => calculateSlot(name)) : [unsubscribe]) {
+            for (const batch of chunks(group)) {
+                const sent = sharded ? this.redis.sunsubscribe(...batch) : this.redis.unsubscribe(...batch);
+                sent.catch(error => GGLog.warn(this, "Redis channel unsubscribe failed; its messages are dropped on arrival", asError(error), {count: batch.length}));
+            }
         }
         const subscribe = [...this.toSubscribe];
         this.toSubscribe.clear();
-        // In a cluster one SSUBSCRIBE may only name channels of one slot.
-        const groups = sharded && this.bus.settings.cluster ? groupBySlot(subscribe) : [subscribe];
-        for (const group of groups) for (const batch of chunks(group)) this.subscribe(batch);
+        for (const group of bySlot ? groupBySlot(subscribe, s => s.slot) : [subscribe]) {
+            for (const batch of chunks(group)) this.subscribe(batch);
+        }
     }
 
     private subscribe(batch: Subject[]): void {
         const epoch = this.epoch;
+        const requested = batch.map(subject => ({subject, generation: subject.generation}));
+        const current = () => requested.filter(r => r.subject.generation === r.generation).map(r => r.subject);
         const names = batch.map(s => s.name);
         const sent = this.bus.settings.sharded ? this.redis.ssubscribe(...names) : this.redis.subscribe(...names);
         sent.then(
             () => {
                 if (epoch !== this.epoch) return;
-                for (const subject of batch) if (this.subjects.has(subject)) subject.confirm();
+                for (const subject of current()) subject.confirm();
             },
             error => {
                 if (epoch !== this.epoch) return;
                 if (error instanceof ReplyError) {
-                    GGLog.warn(this, "Redis refused a channel subscribe; retrying", asError(error), {node: this.key, count: batch.length});
-                    this.bus.subscribeRefused(this, batch);
+                    this.bus.subscribeRefused(this, current(), error);
                 } else {
                     this.restart(`subscribe failed: ${asError(error).message}`);
                 }
@@ -210,7 +253,9 @@ class SubscriberConnection {
         this.pinging = true;
         const epoch = this.epoch;
         const timeoutMs = this.bus.settings.pingTimeoutMs;
-        withTimeout(this.redis.ping(), timeoutMs, `no PONG within ${timeoutMs} ms`).then(
+        // iovalkey hands a server-pushed SUNSUBSCRIBE to the oldest pending command. An argument-less PING would absorb
+        // it silently; with an argument the PING resolves with the push's count instead, and isPong sends us to restart.
+        withTimeout(this.redis.ping(PING_TOKEN), timeoutMs, `no PONG within ${timeoutMs} ms`).then(
             reply => {
                 if (epoch !== this.epoch) return;
                 this.pinging = false;
@@ -262,6 +307,7 @@ export class GGChannelRedisBus implements GGChannelBus {
 
     public async start(): Promise<void> {
         if (this.connection) return;
+        this.closing = false;
         const config = typeof this.config === "function" ? this.config() : this.config;
         this.settings = settingsOf(config);
         const {cluster, sharded} = this.settings;
@@ -283,6 +329,7 @@ export class GGChannelRedisBus implements GGChannelBus {
         if (cluster && sharded) {
             publisher = new Cluster([{host: url.hostname, port: Number(url.port || 6379)}], {
                 enableOfflineQueue: false,
+                slotsRefreshInterval: SLOTS_REFRESH_MS,
                 // ElastiCache's TLS certificate names the configuration endpoint, not the node IPs it resolves to.
                 dnsLookup: (address, callback) => callback(null, address),
                 redisOptions: {...options, connectionName: `${name}:pub`, commandTimeout: this.settings.commandTimeoutMs},
@@ -377,21 +424,43 @@ export class GGChannelRedisBus implements GGChannelBus {
         }
     }
 
-    /** @internal A refused SUBSCRIBE (in a cluster usually MOVED: our slot map is stale) is retried after a pause. */
-    public subscribeRefused(conn: SubscriberConnection, batch: Subject[]): void {
-        const publisher = this.connection?.publisher;
+    /** @internal A refused SUBSCRIBE is retried after a pause: MOVED and the like after reloading the slot map. */
+    public subscribeRefused(conn: SubscriberConnection, batch: Subject[], error: Error): void {
+        if (batch.length === 0) return;
+        if (TOPOLOGY_ERRORS.has(redisErrorCode(error))) {
+            GGLog.warn(this, "Redis refused a channel subscribe; reloading the slot map and retrying", error, {node: conn.key, count: batch.length});
+            setTimeout(() => {
+                if (this.closing) return;
+                // A successful refresh reassigns through the `refresh` event first.
+                this.refreshSlots(() => conn.retry(batch));
+            }, RETRY_SUBSCRIBE_MS).unref();
+            return;
+        }
+        if (batch.some(s => s.refusals === 0)) {
+            GGLog.error(this, "Redis refused a channel subscribe; retrying with backoff", error, {
+                node: conn.key,
+                count: batch.length,
+                subject: batch[0].name,
+            });
+        }
+        for (const subject of batch) subject.refuse(error);
+        const refusals = Math.max(...batch.map(s => s.refusals));
         setTimeout(() => {
-            if (this.closing) return;
-            if (publisher instanceof Cluster) {
-                publisher.refreshSlotsCache(error => {
-                    if (error) GGLog.warn(this, "Redis cluster slot refresh failed", asError(error));
-                    // A successful refresh reassigns through the `refresh` event first.
-                    conn.retry(batch);
-                });
-            } else {
-                conn.retry(batch);
-            }
-        }, RETRY_SUBSCRIBE_MS).unref();
+            if (!this.closing) conn.retry(batch);
+        }, Math.min(RETRY_SUBSCRIBE_MS * 2 ** (refusals - 1), MAX_RETRY_SUBSCRIBE_MS)).unref();
+    }
+
+    /** @internal Reload the cluster's slot map; `done` runs either way, after `refresh` reassigned on success. */
+    public refreshSlots(done?: () => void): void {
+        const publisher = this.connection?.publisher;
+        if (this.closing || !(publisher instanceof Cluster)) {
+            done?.();
+            return;
+        }
+        publisher.refreshSlotsCache(error => {
+            if (error) GGLog.warn(this, "Redis cluster slot refresh failed", asError(error));
+            done?.();
+        });
     }
 
     private assign(subject: Subject): void {
@@ -477,8 +546,14 @@ function decode(raw: string): GGChannelBusMessage | undefined {
 }
 
 function isPong(reply: unknown): boolean {
-    // Outside subscriber mode PING replies "PONG"; inside it (RESP2), ["pong", ""].
-    return reply === "PONG" || (Array.isArray(reply) && String(reply[0]).toLowerCase() === "pong");
+    // Outside subscriber mode PING <token> replies the token; inside it (RESP2), ["pong", token].
+    if (reply === PING_TOKEN) return true;
+    return Array.isArray(reply) && String(reply[0]).toLowerCase() === "pong" && String(reply[1]) === PING_TOKEN;
+}
+
+/** The code Redis starts an error reply with, e.g. "MOVED" or "NOPERM": the protocol's error type. */
+function redisErrorCode(error: Error): string {
+    return error.message.split(" ", 1)[0];
 }
 
 function whenReady(client: Redis | Cluster): Promise<void> {
@@ -505,12 +580,13 @@ function chunks<T>(items: T[]): T[][] {
     return out;
 }
 
-function groupBySlot(subjects: Subject[]): Subject[][] {
-    const bySlot = new Map<number, Subject[]>();
-    for (const subject of subjects) {
-        const group = bySlot.get(subject.slot);
-        if (group) group.push(subject);
-        else bySlot.set(subject.slot, [subject]);
+function groupBySlot<T>(items: T[], slotOf: (item: T) => number): T[][] {
+    const bySlot = new Map<number, T[]>();
+    for (const item of items) {
+        const slot = slotOf(item);
+        const group = bySlot.get(slot);
+        if (group) group.push(item);
+        else bySlot.set(slot, [item]);
     }
     return [...bySlot.values()];
 }

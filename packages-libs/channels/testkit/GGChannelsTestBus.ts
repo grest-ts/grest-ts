@@ -13,8 +13,10 @@ export class GGChannelsTestBus implements GGTestComponent {
     private readonly subscribers = new Map<string, Set<string>>();
     private inFlight = 0;
     private readonly idle: Array<() => void> = [];
-    /** Feeds a test opened: closed after each test, so a failed one leaves no socket behind. */
-    public readonly feeds = new Set<{close(): void}>();
+    /** Feeds a test opened, closed after it so a failed one leaves no socket behind; those opened outside a test live until teardown. */
+    private readonly testFeeds = new Set<{close(): void}>();
+    private readonly suiteFeeds = new Set<{close(): void}>();
+    private inTest = false;
 
     constructor(runner: GGTestRunner) {
         this.runner = runner;
@@ -74,15 +76,29 @@ export class GGChannelsTestBus implements GGTestComponent {
         throw new Error("GGChannelsTest.publish: no runtime of this test serves channels");
     }
 
+    public track(feed: {close(): void}): void {
+        (this.inTest ? this.testFeeds : this.suiteFeeds).add(feed);
+    }
+
+    public async beforeEach(): Promise<void> {
+        this.inTest = true;
+    }
+
     public async afterEach(): Promise<void> {
-        for (const feed of this.feeds) feed.close();
-        this.feeds.clear();
+        this.inTest = false;
+        closeAll(this.testFeeds);
     }
 
     public async teardown(): Promise<void> {
-        await this.afterEach();
+        closeAll(this.testFeeds);
+        closeAll(this.suiteFeeds);
         this.subscribers.clear();
     }
+}
+
+function closeAll(feeds: Set<{close(): void}>): void {
+    for (const feed of feeds) feed.close();
+    feeds.clear();
 }
 
 GGTestRunner.registerExtension(GGChannelsTestBus);

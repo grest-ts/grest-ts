@@ -1,10 +1,10 @@
-import {GGChannelsTest} from "@grest-ts/channels/testkit"
+import {GGChannelFeed, GGChannelsTest} from "@grest-ts/channels/testkit"
 import {GG_TEST_RUNNER, GGTest, GGTestContext} from "@grest-ts/testkit"
 import {FORBIDDEN, NOT_FOUND} from "@grest-ts/schema"
 import {ChannelsAppRuntime} from "../src/channels/ChannelsAppRuntime"
 import {ChannelsSocketRuntime} from "../src/channels/ChannelsSocketRuntime"
 import {ChannelsSingleRuntime} from "../src/channels/ChannelsSingleRuntime"
-import {CHANNEL_CLIENT_TOKEN, ChannelSocket, MyNoticesChannel, Order, OrderListChannel, OrdersApi} from "../src/api/ChannelsExampleApi"
+import {CHANNEL_CLIENT_TOKEN, ChannelBackchannelApi, ChannelSocket, MyNoticesChannel, Order, OrderListChannel, OrderNotesChannel, OrdersApi} from "../src/api/ChannelsExampleApi"
 
 function user(name: string) {
     const ctx = new GGTestContext(name).apis({orders: OrdersApi})
@@ -48,6 +48,7 @@ describe("channels: a separate socket service, two instances", () => {
         const a0 = await alice.callOn(ChannelSocket).on(t.socket[0]).subscribe(OrderListChannel, {listId: 3})
         const a1 = await alice.callOn(ChannelSocket).on(t.socket[1]).subscribe(OrderListChannel, {listId: 3})
         const other = await anna.callOn(ChannelSocket).on(t.socket[0]).subscribe(OrderListChannel, {listId: 3})
+        await anna.orders.revokeAccess({listId: 3, user: "alice"}).toBeError(FORBIDDEN)
         await alice.orders.revokeAccess({listId: 3, user: "alice"})
         await vi.waitFor(() => {
             expect(a0.error).toBeInstanceOf(FORBIDDEN)
@@ -57,6 +58,16 @@ describe("channels: a separate socket service, two instances", () => {
             .waitFor(other.expect.upserted.toMatchObject({title: "after"}))
         expect(other.error).toBeUndefined()
         await expect(alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 3})).rejects.toBeInstanceOf(NOT_FOUND)
+    })
+
+    test("a subscribe takes mocks, and they answer its later resyncs too", async () => {
+        const key = OrderListChannel.keyOf({tenant: "t1", listId: 99})
+        const a = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 99})
+            .with(ChannelBackchannelApi.mock.resolve.andReturn({key, tags: {user: "alice"}}).atLeastOnce())
+        expect(a.snapshot).toEqual({orders: []})
+        a.reconnect()
+        await vi.waitFor(() => expect(a.snapshots.length).toBe(2))
+        expect(a.error).toBeUndefined()
     })
 
     test("after a bus gap every subscriber gets a fresh snapshot", async () => {
@@ -124,6 +135,17 @@ describe("channels: one runtime does everything", () => {
         expect([...seen].sort()).toEqual(["c1", "c2", "c3", "c4", "c5"])
     })
 
+    test("an extension's events reach its subscribers through the list's access check, not the list's subscribers", async () => {
+        const list = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 9})
+        const notes = await alice.callOn(ChannelSocket).subscribe(OrderNotesChannel, {listId: 9})
+        await GGChannelsTest.publish([OrderNotesChannel.frame({tenant: "t1", listId: 9}).noted({text: "hi"})])
+        await notes.settle()
+        await list.settle()
+        expect(notes.received).toEqual([{event: "noted", data: {text: "hi"}}])
+        expect(list.received).toEqual([])
+        await expect(alice.callOn(ChannelSocket).subscribe(OrderNotesChannel, {listId: 99})).rejects.toBeInstanceOf(NOT_FOUND)
+    })
+
     test("one wire subscription, many listeners: a later listener gets its own snapshot, closing one keeps the other", async () => {
         const client = ChannelSocket.createClient({url: GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl(ChannelSocket.ws.name)})
         const first: string[] = []
@@ -151,5 +173,23 @@ describe("channels: one runtime does everything", () => {
             expect(first).toEqual(["snapshot:0", "one"])
         })
         client.close()
+    })
+})
+
+describe("channels: a feed opened before the tests", () => {
+    GGTest.startWorker(ChannelsSingleRuntime)
+    const alice = user("alice")
+    let feed: GGChannelFeed<typeof OrderListChannel>
+
+    beforeAll(async () => {
+        feed = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 8})
+    })
+
+    test("gets events in the first test", async () => {
+        await alice.orders.create({listId: 8, title: "first"}).waitFor(feed.expect.upserted.toMatchObject({title: "first"}))
+    })
+
+    test("and still in the next", async () => {
+        await alice.orders.create({listId: 8, title: "second"}).waitFor(feed.expect.upserted.toMatchObject({title: "second"}))
     })
 })

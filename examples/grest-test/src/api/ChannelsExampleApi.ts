@@ -3,8 +3,10 @@ import {GGHeader, GGHttpSchema, GGRpc} from "@grest-ts/http"
 import {GGInternalOnly} from "@grest-ts/service-auth"
 import {GGChannel, GGChannelSchema, IsChannelFrame, IsChannelKey, IsChannelSnapshot} from "@grest-ts/channels"
 import {
+    FORBIDDEN,
     GGContractClass,
     IsArray,
+    IsBoolean,
     IsNumber,
     IsObject,
     IsRecord,
@@ -16,7 +18,7 @@ import {
 
 // --- The session: a demo token names a user and their tenant ---
 
-export const IsChannelUser = IsObject({user: IsString, tenant: IsString})
+export const IsChannelUser = IsObject({user: IsString, tenant: IsString, admin: IsBoolean})
 export type ChannelUser = typeof IsChannelUser.infer
 
 /** Client side: the token to send on the handshake. */
@@ -25,9 +27,9 @@ export const CHANNEL_CLIENT_TOKEN = new GGContextKey<string>("channelClientToken
 export const CHANNEL_USER = new GGContextKey<ChannelUser>("channelUser", IsChannelUser)
 
 const USERS: Record<string, ChannelUser> = {
-    alice: {user: "alice", tenant: "t1"},
-    anna: {user: "anna", tenant: "t1"},
-    bob: {user: "bob", tenant: "t2"},
+    alice: {user: "alice", tenant: "t1", admin: true},
+    anna: {user: "anna", tenant: "t1", admin: false},
+    bob: {user: "bob", tenant: "t2", admin: false},
 }
 
 export const ChannelUserMiddleware: GGTransportMiddleware = {
@@ -59,6 +61,12 @@ export const OrderListChannel = new GGChannel("orders.list", {
     params: IsOrderListParams,
     key: IsObject({tenant: IsString, listId: IsNumber}),
     snapshot: IsObject({orders: IsArray(IsOrder)}),
+    snapshotVersions: ({orders}) => orders.map(o => ({id: o.id, v: o.version})),
+})
+
+/** Another module's events on the order lists: the same keys, access check and wire subscription. */
+export const OrderNotesChannel = OrderListChannel.extend("notes", {
+    events: new GGContractClass("OrderNoteEvents", {noted: {input: IsObject({text: IsString})}}),
 })
 
 /** A ping channel: no snapshot; subscribers refetch over HTTP when it says "changed". */
@@ -85,10 +93,10 @@ export const OrdersApi = new GGHttpSchema({
             errors: [NOT_FOUND, NOT_AUTHORIZED],
         },
         notice: {input: IsObject({user: IsString}), errors: [NOT_AUTHORIZED]},
-        /** Takes `user`'s access to a list of the caller's tenant away, and ends their subscriptions to it on every socket instance. */
+        /** A tenant admin takes `user`'s access to a list away, and ends their subscriptions to it on every socket instance. */
         revokeAccess: {
             input: IsObject({listId: IsNumber, user: IsString}),
-            errors: [NOT_AUTHORIZED],
+            errors: [NOT_AUTHORIZED, FORBIDDEN],
         },
     }),
     pathPrefix: "api/orders",

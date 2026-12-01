@@ -30,6 +30,7 @@ export const OrderListChannel = new GGChannel("orders.list", {
     params: IsObject({listId: IsNumber}),                     // what the browser names
     key: IsObject({tenant: IsString, listId: IsNumber}),      // what publishers address
     snapshot: IsObject({orders: IsArray(IsOrder)}),           // the state a subscriber gets first (optional)
+    snapshotVersions: ({orders}) => orders.map(o => ({id: o.id, v: o.version})),  // see Versions below (optional)
 })
 
 export const ChannelSocket = new GGChannelSchema({path: "/channels", use: [USER_TOKEN_WIRE]})
@@ -54,9 +55,9 @@ new GGHttp(server)
     .channels(ChannelSocket, channels)
     .http(OrdersApi, new OrdersApiImpl(orders, frames => channels.publish(frames)))
 
-// publishing, in OrdersApiImpl: commit first, then publish
+// publishing, in OrdersApiImpl: commit first, then publish (a failed publish asks the key to resync, see § 4)
 await orders.put(order)
-await publish([OrderListChannel.frame({tenant, listId}, {version: {id: order.id, v: order.version}}).upserted(order)])
+await publishOrResync(publish, [OrderListChannel.frame({tenant, listId}, {version: {id: order.id, v: order.version}}).upserted(order)])
 ```
 
 ```ts
@@ -90,7 +91,9 @@ How each piece behaves:
 ```ts
 sub.state                                             // "subscribing" | "live" | "stale" | "closed"
 sub.onState(s => showStaleBanner(s === "stale"))
+sub.resync()                                          // a fresh snapshot now, for every listener of the subscription
 sub.close()
+client.subscribe(OrderListChannel, {listId}, handlers, {resyncEveryMs: 5 * 60_000})  // bound staleness: resync on a timer
 
 client.onConnection(state => ...)                     // "connected" | "disconnected" | "closed"
 client.reconnect()                                    // e.g. after switching account: every subscription resubscribes
@@ -102,11 +105,15 @@ client.close()
 - **A listener added later** gets its own snapshot; the others carry on with no gap.
 - **Reconnects** (with jittered backoff) resubscribe everything, and each subscription gets a fresh snapshot before
   any event.
-- **`onError` gets permanent failures:** `NOT_FOUND`, `FORBIDDEN`, a revoke, `CHANNEL_INCOMPATIBLE` (the page is older
-  or newer than the server), or the socket giving up for good. They end the subscription.
-- **Versions:** with `{version: {id, v}}` on a frame, the client drops an event for `id` older than the last one it
-  applied for that `id`. Two writers then can't regress an entity.
-- **An event that fails validation** is dropped, and the subscription resyncs (at most every 10 s).
+- **`onError` gets permanent failures:** `NOT_FOUND`, `FORBIDDEN`, `VALIDATION_ERROR` (params the server no longer
+  accepts), a revoke, `CHANNEL_INCOMPATIBLE` (the page is older or newer than the server), or the socket giving up for
+  good (with the handshake's error, e.g. `NOT_AUTHORIZED`). They end the subscription. After the socket gave up, the
+  next `subscribe` opens a new one.
+- **Versions:** with `{version: {id, v}}` on a frame, the client drops an event for `id` older than the newest version
+  it has seen for that `id`. With `snapshotVersions` on the channel, the snapshot's versions count too, so an event
+  older than the snapshot is dropped as well. Two writers then can't regress an entity.
+- **An event that fails validation** is dropped, and the subscription resyncs (at most every 10 s). An event name the
+  page doesn't know (a newer server) is ignored.
 
 **Handlers must be idempotent:**
 - An event published between the subscription going live and the snapshot read arrives even though the snapshot
@@ -158,14 +165,18 @@ it is published and in the browser.
 
 - **Unknown outcome.** A publish that failed or timed out may or may not have happened. Don't retry it blindly: two
   copies can arrive out of order. Send `Channel.frame(key).resync()` instead, and every subscriber of the key gets a
-  fresh snapshot.
+  fresh snapshot. `publishOrResync(publish, frames)` does that, and never fails the operation that committed the
+  change.
 - **One key in order.** Send a key's frames one after another (each after the previous was accepted) or in one
   `publish` call.
 - **Failed batches.** `publish` checks every frame before sending any. It stops at the first bus failure, and its
   `SERVER_ERROR` says how many frames were accepted.
 - **Revoking.** `Channel.frame(key).revoke({user})` ends that key's subscriptions whose `resolve` tags match, on every
-  instance, ordered after the events published before it. Subscribers get `FORBIDDEN`. A subscribe whose `resolve`
-  is still running when the revoke arrives is refused too.
+  instance, ordered after the events published before it. Subscribers get `FORBIDDEN`. A subscribe or resync whose
+  `resolve` is still running when the revoke arrives retries, so `resolve` decides again.
+- **Errors from your hooks.** `NOT_FOUND`, `FORBIDDEN`, `NOT_AUTHORIZED` and `VALIDATION_ERROR` from `resolve` or
+  `snapshot` end the subscription; anything else is retried. A check that failed (a third party down) is not a "no":
+  throw `SERVER_ERROR` for it.
 - **When access is checked.** `resolve` runs at subscribe, after every reconnect, and on every resync the client asks
   for. To bound a connection's life, close it when the token expires:
   `onConnection: conn => conn.closeAt(token.exp * 1000)`.
@@ -175,6 +186,24 @@ it is published and in the browser.
 - **Strongly consistent snapshots.** Read the snapshot strongly consistent with what publishers commit: no replica,
   cache, or eventually consistent read. Otherwise a change can fall between the snapshot and the first event. State
   that can only be read eventually consistent (a secondary index) belongs in a ping channel.
+
+## Events from another module: `extend()`
+
+A module (a plugin) adds its own typed events to a channel it doesn't own:
+
+```ts
+export const OrderNotesChannel = OrderListChannel.extend("notes", {
+    events: new GGContractClass("OrderNoteEvents", {noted: {input: IsObject({text: IsString})}}),
+})
+
+await publishOrResync(publish, [OrderNotesChannel.frame({tenant, listId}).noted({text})])
+client.subscribe(OrderNotesChannel, {listId}, {snapshot: () => refetchNotes(), noted: n => addNote(n)})
+```
+
+- It shares the channel's key, params, `resolve` and wire subscription: no handler of its own, and no extra
+  subscription per key.
+- Its `snapshot` handler fires without data whenever the subscription (re)synced: refetch there what may be stale.
+- The channel's listeners never see its events, nor it theirs. Extension names must be unique per channel.
 
 ## Ordering: why nothing is lost
 
@@ -195,6 +224,7 @@ subscription was live, so it is queued or delivered.
 | The bus subscription doesn't go live in `liveTimeoutMs` (10 s) | the subscription is told to retry; the client retries with backoff |
 | A resolve/snapshot hook doesn't answer in `hookTimeoutMs` (30 s) | same: a transient failure the client retries |
 | A bus gap (lost messages) | every subscriber of the key resyncs, spread over `resyncSpreadMs` (5 s) |
+| A gap on the revoke subject (revokes may be lost) | every subscription stops and is told to resync; only the client's resync, which re-runs `resolve`, makes it live again |
 | Send buffer above `highWaterBytes` (4 MiB) | stop sending events to that connection. Below `lowWaterBytes` (1 MiB), resync its subscriptions one by one. Still slow after `slowCloseMs` (30 s): close it |
 | Queue during a snapshot above `maxQueuedBytes` (1 MiB) | read again (3 tries), then tell the client to retry |
 | More than `maxSubscriptionsPerConnection` (256) / `maxPendingPerConnection` (32) | refuse with `SERVER_ERROR` |
@@ -255,6 +285,9 @@ test("nothing reaches another tenant", async () => {
 
 - **Subscribing like a browser:** `ctx.callOn(schema).subscribe(channel, params)` opens a real client with the
   context's wires. It resolves after the snapshot and rejects with a refusal; `.on(t.socket[i])` picks an instance.
+- **Mocks around a subscribe:** it is a test action, so `.with(mockOf(GitHubApi).canRead.andReturn(true))` or
+  `.with(BackchannelApi.mock.resolve.andReturn(...))` answers its `resolve` and `snapshot`. Those mocks stay until the
+  feed closes, so they answer its later resyncs and resubscribes too.
 - **A feed has:**
   - `snapshot`, `snapshots`, `received`, `error`;
   - `expect.<event>`, for `.with()` / `.waitFor()`;
@@ -262,7 +295,7 @@ test("nothing reaches another tenant", async () => {
   - `settle()`: it waits until everything published (and awaited) has been delivered, then does a round trip on the
     feed's socket. Use it before asserting that nothing arrived.
 
-  Feeds are closed after each test.
+  A test's feeds are closed after it; feeds opened in `beforeAll` live until the suite ends.
 - **`GGChannelsTest.publish(frames)`** publishes from the test through a channel server of the test;
   **`GGChannelsTest.gap()`** simulates lost messages.
 - **The shared memory bus:** under GGTest, every runtime's `GGChannelMemoryBus` is one bus brokered by the runner, so

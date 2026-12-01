@@ -100,7 +100,8 @@ describe("frames", () => {
             snapshot: ({listId}) => ({items: [{id: listId, title: "x"}]}),
         });
         expect(await handled.resolve({listId: 7}, {tenant: "t1"})).toEqual({key: '{"listId":7,"tenant":"t1"}', tags: {tenant: "t1"}});
-        await expect(handled.resolve({listId: "x"}, {tenant: "t1"})).rejects.toThrow();
+        // A VALIDATION_ERROR is permanent: a page with outdated params is refused, not retried.
+        await expect(handled.resolve({listId: "x"}, {tenant: "t1"})).rejects.toBeInstanceOf(VALIDATION_ERROR);
         expect(await handled.snapshot(ListChannel.keyOf({tenant: "t1", listId: 7}))).toEqual({d: '{"items":[{"id":7,"title":"x"}]}'});
         expect(() => ListChannel.handle({resolve: () => ({key: {tenant: "t", listId: 1}})})).toThrow(/needs snapshot/);
     });
@@ -112,6 +113,19 @@ describe("frames", () => {
         })]);
         expect((await router.resolve("orders.list", {listId: 1}, {tenant: "t"})).key).toBe('{"listId":1,"tenant":"t"}');
         await expect(router.resolve("nope", {}, {tenant: "t"})).rejects.toBeInstanceOf(NOT_FOUND);
+    });
+
+    test("extend(): events of another contract on the same channel, key and params", () => {
+        const Notes = ListChannel.extend("notes", {events: new GGContractClass("NoteEvents", {noted: {input: IsObject({text: IsString})}})});
+        const frame = Notes.frame({tenant: "t1", listId: 7}).noted({text: "hi"});
+        expect(frame).toMatchObject({t: "orders.list", k: ListChannel.keyOf({tenant: "t1", listId: 7}), m: '{"e":"notes:noted","d":{"text":"hi"}}'});
+        expect(Notes.base).toBe(ListChannel);
+        expect(Notes.decode(frame.m ?? "")).toEqual({event: "noted", data: {text: "hi"}, version: undefined});
+        expect(Notes.eventOf("upserted")).toBeUndefined();
+        expect(ListChannel.eventOf("notes:noted")).toBeUndefined();
+        expect(() => Notes.handle({resolve: () => ({key: {tenant: "t", listId: 1}})})).toThrow(/served by its channel/);
+        expect(() => Notes.extend("more", {events: new GGContractClass("More", {})})).toThrow();
+        expect(() => ListChannel.extend("bad:name", {events: new GGContractClass("Bad", {})})).toThrow();
     });
 
     test("reserved event names and non-event methods are refused", () => {

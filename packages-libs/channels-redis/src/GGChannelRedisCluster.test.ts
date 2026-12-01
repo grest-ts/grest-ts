@@ -94,4 +94,29 @@ describe("GGChannelRedisBus in a sharded cluster", () => {
             dst.disconnect();
         }
     }, 30_000);
+
+    clusterTest("closing subjects of several slots on one primary unsubscribes them all", async () => {
+        const b = await bus();
+        const [owner] = await primaries();
+        const owns = (name: string) => owner.slots.some(([from, to]) => calculateSlot(name) >= from && calculateSlot(name) <= to);
+        const names: string[] = [];
+        while (names.length < 3) {
+            const name = `gg-test:channels-redis:${randomUUID()}`;
+            if (owns(name) && !names.some(n => calculateSlot(n) === calculateSlot(name))) names.push(name);
+        }
+        const subs = names.map(n => b.subscribe(n, recorder().handlers));
+        await Promise.all(subs.map(s => s.whenLive()));
+        // Closed in one tick: one flush, so one SUNSUBSCRIBE would name all three slots.
+        for (const sub of subs) sub.close();
+
+        const node = new Redis({host: owner.host, port: owner.port});
+        try {
+            await vi.waitFor(async () => {
+                const reply = await node.call("PUBSUB", "SHARDNUMSUB", ...names) as (string | number)[];
+                expect(reply.filter((_, i) => i % 2 === 1).map(Number)).toEqual(names.map(() => 0));
+            });
+        } finally {
+            node.disconnect();
+        }
+    });
 });

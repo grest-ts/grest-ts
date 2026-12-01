@@ -1,4 +1,4 @@
-import {GGContractClass, IsNumber, IsObject, IsString} from "@grest-ts/schema";
+import {GGContractClass, IsArray, IsNumber, IsObject, IsString, NOT_AUTHORIZED} from "@grest-ts/schema";
 import {GGChannel} from "../channel/GGChannel";
 import type {GGChannelSchema} from "../schema/GGChannelSchema";
 import {GGChannelClient} from "./GGChannelClient";
@@ -42,7 +42,8 @@ function fakeSocket() {
         },
         close: () => close("manual"),
     };
-    const schema = {ws: {createClient: () => socket}} as unknown as GGChannelSchema;
+    let sockets = 0;
+    const schema = {ws: {createClient: () => { sockets++; return socket; }}} as unknown as GGChannelSchema;
     return {
         client: new GGChannelClient(schema),
         sent,
@@ -51,6 +52,7 @@ function fakeSocket() {
         lastId: () => [...sent].reverse().find(s => s.method === "subscribe")?.data.id,
         giveUp: (error: Error) => close("retries-exhausted", error),
         drop: () => socket.forceReconnect(),
+        sockets: () => sockets,
     };
 }
 
@@ -182,6 +184,98 @@ describe("GGChannelClient", () => {
         await flush();
         f.giveUp(new Error("refused"));
         expect(onError).toHaveBeenCalledWith(expect.objectContaining({type: "SERVER_ERROR"}));
+    });
+
+    test("a snapshot's versions drop a late older event", async () => {
+        const Rows = new GGChannel("rows", {
+            events: new GGContractClass("RowEvents", {set: {input: IsObject({id: IsNumber, v: IsNumber})}}),
+            snapshot: IsObject({rows: IsArray(IsObject({id: IsNumber, v: IsNumber}))}),
+            snapshotVersions: ({rows}) => rows.map(r => ({id: r.id, v: r.v})),
+        });
+        const f = fakeSocket();
+        const seen: number[] = [];
+        f.client.subscribe(Rows, {set: r => seen.push(r.v)});
+        await flush();
+        await f.frame("s", {i: f.lastId(), k: "", d: {rows: [{id: 1, v: 6}]}});
+        const set = (v: number) => ({e: "set", d: {id: 1, v}, ver: {id: 1, v}});
+        await f.frame("e", {t: "rows", k: "", m: set(5)});
+        await f.frame("e", {t: "rows", k: "", m: set(7)});
+        expect(seen).toEqual([7]);
+    });
+
+    test("a queued event the connection already got goes only to the listeners the snapshot set", async () => {
+        const f = fakeSocket();
+        const first: string[] = [];
+        const second: string[] = [];
+        f.client.subscribe(Items, {list: "a"}, {added: e => first.push(e.title)});
+        await flush();
+        await f.frame("s", {i: f.lastId(), k: KEY, d: {count: 0}});
+        f.client.subscribe(Items, {list: "a"}, {added: e => second.push(e.title)});
+        await f.frame("e", {t: "items", k: KEY, m: added(1, "one")});
+        await f.frame("s", {i: f.lastId(), k: KEY, d: {count: 0}});
+        await f.frame("q", {i: f.lastId(), r: 1, m: added(1, "one")});
+        await f.frame("q", {i: f.lastId(), m: added(2, "two")});
+        expect(first).toEqual(["one", "two"]);
+        expect(second).toEqual(["one", "two"]);
+    });
+
+    test("after the socket gave up, its error reaches onError and a new subscribe opens a new socket", async () => {
+        const f = fakeSocket();
+        const onError = vi.fn();
+        f.client.subscribe(Items, {list: "a"}, {}, {onError});
+        await flush();
+        f.giveUp(new NOT_AUTHORIZED());
+        expect(onError).toHaveBeenCalledWith(expect.any(NOT_AUTHORIZED));
+        const sub = f.client.subscribe(Items, {list: "a"}, {});
+        await flush();
+        expect(f.sockets()).toBe(2);
+        await f.frame("s", {i: f.lastId(), k: KEY, d: {count: 0}});
+        expect(sub.state).toBe("live");
+    });
+
+    test("an event this page doesn't know is ignored without a resync", async () => {
+        const f = fakeSocket();
+        f.client.subscribe(Items, {list: "a"}, {});
+        await flush();
+        await f.frame("s", {i: f.lastId(), k: KEY, d: {count: 0}});
+        await f.frame("e", {t: "items", k: KEY, m: {e: "renamed", d: {}}});
+        expect(f.sent.map(s => s.method)).toEqual(["subscribe"]);
+    });
+
+    test("an extension's listeners share the channel's subscription and get only their own events", async () => {
+        const Notes = Items.extend("notes", {events: new GGContractClass("NoteEvents", {noted: {input: IsObject({text: IsString})}})});
+        const f = fakeSocket();
+        const items: unknown[] = [];
+        const notes: unknown[] = [];
+        f.client.subscribe(Items, {list: "a"}, {snapshot: s => items.push(s), added: e => items.push(e.title)});
+        f.client.subscribe(Notes, {list: "a"}, {snapshot: s => notes.push(s ?? "synced"), noted: e => notes.push(e.text)});
+        await flush();
+        expect(f.sent.filter(s => s.method === "subscribe")).toHaveLength(1);
+        await f.frame("s", {i: f.lastId(), k: KEY, d: {count: 0}});
+        await f.frame("e", {t: "items", k: KEY, m: added(1, "one")});
+        await f.frame("e", {t: "items", k: KEY, m: {e: "notes:noted", d: {text: "hi"}}});
+        expect(items).toEqual([{count: 0}, "one"]);
+        expect(notes).toEqual(["synced", "hi"]);
+    });
+
+    test("resync() asks for a fresh snapshot; resyncEveryMs does so on a timer", async () => {
+        vi.useFakeTimers();
+        try {
+            const f = fakeSocket();
+            const sub = f.client.subscribe(Items, {list: "a"}, {}, {resyncEveryMs: 60_000});
+            await vi.advanceTimersByTimeAsync(0);
+            await f.frame("s", {i: f.lastId(), k: KEY, d: {count: 0}});
+            sub.resync();
+            expect(f.sent.at(-1)).toEqual({method: "resync", data: {id: f.lastId()}});
+            await f.frame("s", {i: f.lastId(), k: KEY, d: {count: 0}});
+            await vi.advanceTimersByTimeAsync(66_000);
+            expect(f.sent.filter(s => s.method === "resync")).toHaveLength(2);
+            sub.close();
+            await vi.advanceTimersByTimeAsync(200_000);
+            expect(f.sent.filter(s => s.method === "resync")).toHaveLength(2);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     test("an event that fails validation is dropped and asks for a resync", async () => {

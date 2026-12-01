@@ -27,11 +27,18 @@ export type GGChannelSubscriptionState = "subscribing" | "live" | "stale" | "clo
 export interface GGChannelSubscribeOptions {
     /** A permanent refusal (NOT_FOUND, FORBIDDEN, NOT_AUTHORIZED, a revoke) or an incompatible snapshot. Ends the subscription. */
     onError?: (error: ERROR<any, any>) => void
+    /**
+     * Ask for a fresh snapshot this often while live, e.g. to bound how stale the state can get when a publisher
+     * crashed between its commit and its publish. Each one re-runs the server's `resolve` and `snapshot`.
+     */
+    resyncEveryMs?: number
 }
 
 export interface GGChannelSubscription {
     readonly state: GGChannelSubscriptionState
     onState(callback: (state: GGChannelSubscriptionState) => void): () => void
+    /** Ask for a fresh snapshot now; every listener of the subscription gets it. */
+    resync(): void
     close(): void
 }
 
@@ -40,15 +47,20 @@ export type GGChannelClientConfig = Omit<GGWebSocketClientConfig<any>, "query">;
 const RETRY_MIN_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
 const VALIDATION_RESYNC_EVERY_MS = 10_000;
+/** Entity versions a wire remembers; the least recently changed are forgotten first. */
+const MAX_VERSIONS = 10_000;
 
 class Listener {
     public awaitingSnapshot = true;
     public state: GGChannelSubscriptionState = "subscribing";
     public readonly stateCallbacks = new Set<(state: GGChannelSubscriptionState) => void>();
+    public readonly channel: GGChannel<any, any, any, any>;
     public readonly handlers: Record<string, ((data: any) => void) | undefined>;
     public readonly onError?: (error: ERROR<any, any>) => void;
+    public resyncTimer?: ReturnType<typeof setTimeout>;
 
-    constructor(handlers: Record<string, ((data: any) => void) | undefined>, onError: ((error: ERROR<any, any>) => void) | undefined) {
+    constructor(channel: GGChannel<any, any, any, any>, handlers: Record<string, ((data: any) => void) | undefined>, onError: ((error: ERROR<any, any>) => void) | undefined) {
+        this.channel = channel;
         this.handlers = handlers;
         this.onError = onError;
     }
@@ -56,19 +68,22 @@ class Listener {
     public setState(state: GGChannelSubscriptionState): void {
         if (this.state === state || this.state === "closed") return;
         this.state = state;
+        if (state === "closed") clearTimeout(this.resyncTimer);
         for (const callback of this.stateCallbacks) callback(state);
     }
 }
 
-/** One subscription on the wire, shared by every listener of the same channel and params. */
+/** One subscription on the wire, shared by every listener of the same channel (its extensions included) and params. */
 class Wire {
     public id = 0;
     /** The connection the current id was subscribed on: an id from an older connection needs no unsubscribe. */
     public idConnection = 0;
     public key?: string;
     public synced = false;
-    /** The last version applied per entity id, reset by every snapshot that replaces all listeners' state. */
+    /** The newest version seen per entity id, from events and snapshots. */
     public readonly versions = new Map<string | number, number>();
+    /** The listeners the last snapshot set: a queued event the connection already got as an event goes only to them. */
+    public fresh = new Set<Listener>();
     public retryAttempt = 0;
     public retryTimer?: ReturnType<typeof setTimeout>;
     public lastValidationResync = 0;
@@ -92,13 +107,15 @@ class Wire {
  */
 export class GGChannelClient {
 
-    private readonly socket: GGWebSocketClient<any, any>;
+    private readonly createSocket: () => GGWebSocketClient<any, any>;
+    /** Undefined until the first subscribe, and again once a socket gave up for good: the next subscribe opens a new one. */
+    private socket?: GGWebSocketClient<any, any>;
     private readonly wires = new Map<string, Wire>();
     private readonly byId = new Map<number, Wire>();
     /** Synced wires by channel and key: every wire an event frame of that key goes to. */
     private readonly byKey = new Map<string, Set<Wire>>();
+    private readonly retries: boolean;
     private outgoing?: any;
-    private connectStarted = false;
     private connection = 0;
     private nextId = 0;
     private readonly connectionCallbacks = new Set<(state: GGChannelConnectionState) => void>();
@@ -112,24 +129,8 @@ export class GGChannelClient {
         const source = beforeConnect
             ? {beforeConnect: async () => ({...await beforeConnect(), query})}
             : {...config, query};
-        this.socket = schema.ws.createClient({...source, timeout: config.timeout, logMode: config.logMode, reconnect} as GGWebSocketClientConfig<any>);
-        this.socket.onDisconnect(() => {
-            this.outgoing = undefined;
-            for (const wire of this.wires.values()) {
-                wire.synced = false;
-                for (const listener of wire.listeners) listener.setState("stale");
-            }
-            this.emitConnection("disconnected");
-        });
-        // The socket gave up (retries exhausted, refused for good): no subscription will be served again.
-        this.socket.onClose((reason, error) => {
-            this.outgoing = undefined;
-            if (reason !== "manual") {
-                const ended = new SERVER_ERROR({displayMessage: "The channel connection closed for good", originalError: error});
-                for (const wire of [...this.wires.values()]) this.failWire(wire, ended);
-            }
-            this.emitConnection("closed");
-        });
+        this.retries = reconnect !== false;
+        this.createSocket = () => schema.ws.createClient({...source, timeout: config.timeout, logMode: config.logMode, reconnect} as GGWebSocketClientConfig<any>);
     }
 
     /**
@@ -146,10 +147,10 @@ export class GGChannelClient {
         const options = ((hasParams ? args[2] : args[1]) ?? {}) as GGChannelSubscribeOptions;
         const wireKey = channel.name + "\u0000" + canonicalJson(params ?? null);
         let wire = this.wires.get(wireKey);
-        const listener = new Listener(handlers as Record<string, any>, options.onError);
+        const listener = new Listener(channel, handlers as Record<string, any>, options.onError);
         if (!wire) {
             if (channel.params && params !== undefined) channel.params.parse(params);
-            wire = new Wire(wireKey, channel, params);
+            wire = new Wire(wireKey, channel.base, params);
             this.wires.set(wireKey, wire);
             wire.listeners.add(listener);
             if (this.outgoing) this.sendSubscribe(wire);
@@ -164,11 +165,15 @@ export class GGChannelClient {
             }
         }
         const target = wire;
+        if (options.resyncEveryMs !== undefined) this.scheduleResync(target, listener, options.resyncEveryMs);
         return {
             get state() { return listener.state; },
             onState: (callback) => {
                 listener.stateCallbacks.add(callback);
                 return () => listener.stateCallbacks.delete(callback);
+            },
+            resync: () => {
+                if (listener.state !== "closed" && target.synced) this.resync(target);
             },
             close: () => this.closeListener(target, listener),
         };
@@ -180,9 +185,12 @@ export class GGChannelClient {
         await this.outgoing.flush();
     }
 
-    /** Drop the socket and connect again now, e.g. after the session changed: every subscription resubscribes. */
+    /**
+     * Drop the socket and connect again, e.g. after the session changed: every subscription resubscribes. After the
+     * socket gave up for good, subscribe again instead: those subscriptions ended with `onError`.
+     */
     public reconnect(): void {
-        this.socket.forceReconnect();
+        this.socket?.forceReconnect();
     }
 
     public onConnection(callback: (state: GGChannelConnectionState) => void): () => void {
@@ -196,19 +204,37 @@ export class GGChannelClient {
             for (const listener of wire.listeners) listener.setState("closed");
             this.dropWire(wire);
         }
-        this.socket.close();
+        const socket = this.socket;
+        this.socket = undefined;
+        this.outgoing = undefined;
+        socket?.close();
+        this.emitConnection("closed");
     }
 
     private ensureConnected(): void {
-        if (this.connectStarted) return;
-        this.connectStarted = true;
-        this.socket.connect(({incoming, outgoing}) => {
+        if (this.socket) return;
+        const socket = this.createSocket();
+        this.socket = socket;
+        socket.onDisconnect(() => {
+            if (this.socket !== socket) return;
+            this.outgoing = undefined;
+            for (const wire of this.wires.values()) {
+                wire.synced = false;
+                for (const listener of wire.listeners) listener.setState("stale");
+            }
+            this.emitConnection("disconnected");
+        });
+        // The socket gave up (retries exhausted, refused for good): its subscriptions end; a later subscribe opens a new one.
+        socket.onClose((reason, error) => {
+            if (this.socket === socket) this.gaveUp(error);
+        });
+        socket.connect(({incoming, outgoing}) => {
             incoming.on({
                 e: async (frame: {t: string, k: string, m: ChannelMessage}) => this.onEvent(frame),
                 s: async (frame: {i: number, k: string, a?: number, d?: unknown}) => this.onSnapshot(frame),
-                q: async (frame: {i: number, m: ChannelMessage}) => {
+                q: async (frame: {i: number, r?: number, m: ChannelMessage}) => {
                     const wire = this.byId.get(frame.i);
-                    if (wire) this.dispatch(wire, frame.m);
+                    if (wire) this.dispatch(wire, frame.m, frame.r === undefined ? undefined : wire.fresh);
                 },
                 x: async (frame: {i: number, error: any, permanent: boolean}) => this.onFailure(frame),
             });
@@ -221,8 +247,19 @@ export class GGChannelClient {
             this.emitConnection("connected");
         }).catch(error => {
             // retryInitialConnect keeps trying; the setup above subscribes everything once it lands.
-            console.warn("[GGChannelClient] connect failed, retrying", error);
+            if (this.retries) console.warn("[GGChannelClient] connect failed, retrying", error);
+            else if (this.socket === socket) this.gaveUp(error);
         });
+    }
+
+    private gaveUp(error: unknown): void {
+        this.socket = undefined;
+        this.outgoing = undefined;
+        const ended = error instanceof ERROR
+            ? error
+            : new SERVER_ERROR({displayMessage: "The channel connection closed for good", originalError: error});
+        for (const wire of [...this.wires.values()]) this.failWire(wire, ended);
+        this.emitConnection("closed");
     }
 
     private sendSubscribe(wire: Wire): void {
@@ -278,12 +315,13 @@ export class GGChannelClient {
         wire.listenerResyncPending = false;
         wire.retryAttempt = 0;
         const forAll = frame.a !== undefined || [...wire.listeners].every(listener => listener.awaitingSnapshot);
-        // Versions applied before a snapshot only stand for listeners that keep their state.
-        if (forAll) wire.versions.clear();
+        for (const version of wire.channel.snapshotVersions?.(data) ?? []) noteVersion(wire, version.id, version.v);
+        wire.fresh = new Set();
         for (const listener of [...wire.listeners]) {
             if (!listener.awaitingSnapshot && !forAll) continue;
             listener.awaitingSnapshot = false;
-            call(wire, listener, "snapshot", data);
+            wire.fresh.add(listener);
+            call(wire, listener, "snapshot", listener.channel === wire.channel ? data : undefined);
             listener.setState("live");
         }
     }
@@ -291,20 +329,26 @@ export class GGChannelClient {
     private onEvent(frame: {t: string, k: string, m: ChannelMessage}): void {
         const wires = this.byKey.get(frame.t + "\u0000" + frame.k);
         if (!wires) return;
-        const synced = [...wires].filter(wire => wire.synced);
-        if (synced.length === 0) return;
-        // Decoded once for every wire of the key.
-        const decoded = decode(synced[0], frame.m);
-        for (const wire of synced) {
-            if (decoded) this.deliver(wire, decoded);
-            else this.invalidEvent(wire);
-        }
+        // Decoded once per channel for every wire of the key.
+        const decoded: Decoded = new Map();
+        for (const wire of wires) if (wire.synced) this.dispatch(wire, frame.m, undefined, decoded);
     }
 
-    private dispatch(wire: Wire, message: ChannelMessage): void {
-        const decoded = decode(wire, message);
-        if (decoded) this.deliver(wire, decoded);
-        else this.invalidEvent(wire);
+    private dispatch(wire: Wire, message: ChannelMessage, only?: Set<Listener>, decoded: Decoded = new Map()): void {
+        const targets: Array<[Listener, GGChannelDecoded]> = [];
+        let invalid = false;
+        for (const listener of wire.listeners) {
+            if (listener.awaitingSnapshot || (only && !only.has(listener))) continue;
+            if (!decoded.has(listener.channel)) decoded.set(listener.channel, decode(listener.channel, message));
+            const result = decoded.get(listener.channel);
+            if (result === undefined) invalid = true;
+            else if (result !== null) targets.push([listener, result]);
+        }
+        if (invalid) this.invalidEvent(wire);
+        if (targets.length === 0) return;
+        const version = targets[0][1].version;
+        if (version !== undefined && !noteVersion(wire, version.id, version.v)) return;
+        for (const [listener, result] of targets) call(wire, listener, result.event, result.data);
     }
 
     /** A dropped event leaves the state wrong: a fresh snapshot repairs it, at most this often. */
@@ -313,18 +357,6 @@ export class GGChannelClient {
         if (this.outgoing && now - wire.lastValidationResync > VALIDATION_RESYNC_EVERY_MS) {
             wire.lastValidationResync = now;
             this.resync(wire);
-        }
-    }
-
-    private deliver(wire: Wire, decoded: GGChannelDecoded): void {
-        const version = decoded.version;
-        if (version !== undefined) {
-            const last = wire.versions.get(version.id);
-            if (last !== undefined && version.v < last) return;
-            wire.versions.set(version.id, version.v);
-        }
-        for (const listener of wire.listeners) {
-            if (!listener.awaitingSnapshot) call(wire, listener, decoded.event, decoded.data);
         }
     }
 
@@ -345,6 +377,15 @@ export class GGChannelClient {
         wire.synced = false;
         for (const listener of wire.listeners) listener.awaitingSnapshot = true;
         void this.outgoing.resync({id: wire.id});
+    }
+
+    /** Jittered, so subscriptions opened together don't resync together. */
+    private scheduleResync(wire: Wire, listener: Listener, everyMs: number): void {
+        listener.resyncTimer = setTimeout(() => {
+            if (listener.state === "closed") return;
+            if (wire.synced && this.wires.get(wire.wireKey) === wire) this.resync(wire);
+            this.scheduleResync(wire, listener, everyMs);
+        }, everyMs * (0.9 + Math.random() * 0.2));
     }
 
     private retry(wire: Wire, action: () => void): void {
@@ -395,12 +436,28 @@ export class GGChannelClient {
     }
 }
 
-/** Undefined for an event that fails validation. */
-function decode(wire: Wire, message: ChannelMessage): GGChannelDecoded | undefined {
+/** Records `v` for `id`; false when it is older than one already seen. */
+function noteVersion(wire: Wire, id: string | number, v: number): boolean {
+    const last = wire.versions.get(id);
+    if (last !== undefined && v < last) return false;
+    wire.versions.delete(id);
+    wire.versions.set(id, Math.max(v, last ?? v));
+    if (wire.versions.size > MAX_VERSIONS) {
+        const oldest = wire.versions.keys().next();
+        if (!oldest.done) wire.versions.delete(oldest.value);
+    }
+    return true;
+}
+
+/** A message decoded per listener channel: null when not that channel's event (another extension's, or a newer server's), undefined when invalid. */
+type Decoded = Map<GGChannel<any, any, any, any>, GGChannelDecoded | null | undefined>;
+
+function decode(channel: GGChannel<any, any, any, any>, message: ChannelMessage): GGChannelDecoded | null | undefined {
+    if (typeof message?.e !== "string" || channel.eventOf(message.e) === undefined) return null;
     try {
-        return wire.channel.decode(message);
+        return channel.decode(message);
     } catch (error) {
-        console.error(`[GGChannelClient] ${wire.channel.name}: dropped an event that doesn't match the channel's schema`, error);
+        console.error(`[GGChannelClient] ${channel.name}: dropped an event that doesn't match the channel's schema`, error);
         return undefined;
     }
 }
