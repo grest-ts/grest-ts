@@ -467,7 +467,8 @@ export class GGChannelServer {
     private readSnapshot(subject: Subject): Promise<GGChannelSnapshot> {
         if (subject.read && !subject.read.started) return subject.read.promise;
         const read = {started: false, promise: undefined as unknown as Promise<GGChannelSnapshot>};
-        read.promise = this.hooks.run("snapshot", async () => {
+        // Started a moment later, so the members that start syncing in the same tick share it.
+        read.promise = delay(0).then(() => this.hooks.run("snapshot", async () => {
             read.started = true;
             const start = performance.now();
             try {
@@ -475,7 +476,7 @@ export class GGChannelServer {
             } finally {
                 if (GG_METRICS.has()) GGChannelMetrics.snapshotDuration.observe(performance.now() - start);
             }
-        });
+        }));
         subject.read = read;
         return read.promise;
     }
