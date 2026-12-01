@@ -341,9 +341,8 @@ exports[`toAsyncApi > matches snapshot 1`] = `
             "type": "object",
           },
           "path": {
-            "description": "Dot-separated field path within the request body",
+            "description": "Dot-separated field path within the request body; empty when the input itself is invalid",
             "example": "user.address.zip",
-            "minLength": 1,
             "type": "string",
           },
           "usedLanguage": {
@@ -443,10 +442,10 @@ exports[`toAsyncApi > matches snapshot 1`] = `
             "$ref": "#/channels/ChatApi/messages/ChatApi_sendMessage_response",
           },
           {
-            "$ref": "#/channels/ChatApi/messages/ChatApi_sendMessage_error_VALIDATION_ERROR",
+            "$ref": "#/channels/ChatApi/messages/ChatApi_sendMessage_error_SERVER_ERROR",
           },
           {
-            "$ref": "#/channels/ChatApi/messages/ChatApi_sendMessage_error_SERVER_ERROR",
+            "$ref": "#/channels/ChatApi/messages/ChatApi_sendMessage_error_VALIDATION_ERROR",
           },
         ],
       },

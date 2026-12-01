@@ -1,4 +1,4 @@
-import {GGContractClass, IsObject, IsString, IsArray, SERVER_ERROR } from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString, IsArray} from "@grest-ts/schema"
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
 import {INVALID_CREDENTIALS, UNAUTHORIZED, NOT_FOUND} from "./errors"
 import {IsUser, IsOrganization, IsOrgId} from "./schemas"
@@ -40,28 +40,28 @@ export const AuthApiContract = new GGContractClass("AuthApi", {
     login: {
         input: IsLoginRequest,
         success: IsLoginResponse,
-        errors: [INVALID_CREDENTIALS, SERVER_ERROR],
+        errors: [INVALID_CREDENTIALS],
     },
     listOrgs: {
         success: IsArray(IsOrganization),
-        errors: [UNAUTHORIZED, SERVER_ERROR],
+        errors: [UNAUTHORIZED],
     },
     selectOrg: {
         input: IsSelectOrgRequest,
         success: IsSelectOrgResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
     refreshUserToken: {
         success: IsRefreshTokenResponse,
-        errors: [UNAUTHORIZED, SERVER_ERROR],
+        errors: [UNAUTHORIZED],
     },
     refreshOrgToken: {
         success: IsRefreshOrgTokenResponse,
-        errors: [UNAUTHORIZED, SERVER_ERROR],
+        errors: [UNAUTHORIZED],
     },
     me: {
         success: IsMeResponse,
-        errors: [UNAUTHORIZED, SERVER_ERROR],
+        errors: [UNAUTHORIZED],
     },
 })
 

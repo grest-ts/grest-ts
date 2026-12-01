@@ -16,8 +16,6 @@ import {
     NOT_AUTHORIZED,
     NOT_FOUND,
     requirementField,
-    SERVER_ERROR,
-    VALIDATION_ERROR,
 } from "@grest-ts/schema"
 import {GGMcp, GGMcpEndpoint, GGMcpSchema} from "../src/index-node"
 
@@ -41,31 +39,28 @@ export type Note = typeof IsNote.infer
 export const NotesApiContract = new GGContractClass("NotesApi", {
     list: {
         success: IsArray(IsNote),
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "Every note.",
     },
     get: {
         input: IsObject({id: IsString.docs({description: "The note's id"})}),
         success: IsNote,
-        errors: [NOT_FOUND, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_FOUND],
         permission: GG_NO_PERMISSIONS,
         description: "One note.",
     },
     create: {
         input: IsObject({text: IsString.nonEmpty}),
         success: IsNote,
-        errors: [TOO_LONG, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [TOO_LONG],
         permission: GG_NO_PERMISSIONS,
     },
     remove: {
         input: IsObject({id: IsString}),
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
         permission: may("notes:Delete"),
         description: "Deletes a note.",
     },
     reset: {
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
     },
 })
@@ -107,47 +102,40 @@ export const NotesMcp = new GGMcpSchema({...NOTES_MCP, endpoint: MCP_ENDPOINT})
 export const ClockApiContract = new GGContractClass("ClockApi", {
     now: {
         success: IsString,
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "The server's clock.",
     },
     broken: {
         success: IsObject({at: IsString}),
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "Answers what its contract doesn't allow.",
     },
     count: {
         input: IsObject({to: IsNumber}),
         success: IsNumber,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "Counts to `to`, reporting progress.",
     },
     wait: {
         success: IsString,
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "Waits until the caller goes away, or the test releases it.",
     },
     echo: {
         input: IsObject({text: IsString}).orUndefined,
         success: IsString,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "Its text, or `nothing` without input; takes up to 2 MB.",
         maxBodyBytes: 2 * 1024 * 1024,
     },
     maybe: {
         success: IsString.orUndefined,
-        errors: [SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "Nothing: an optional success left out.",
     },
     length: {
         input: IsObject({text: IsString}),
         success: IsNumber,
-        errors: [VALIDATION_ERROR, SERVER_ERROR],
         permission: GG_NO_PERMISSIONS,
         description: "Its text's length; takes up to 256 bytes.",
         maxBodyBytes: 256,

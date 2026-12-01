@@ -21,7 +21,7 @@ A `GGDuplexContract` declares a typed two-way channel. Three method maps:
 import {GGWebSocketSchema} from "@grest-ts/websocket"
 import {
     GGDuplexContract, IsObject, IsString, IsBoolean, IsUint,
-    SERVER_ERROR, VALIDATION_ERROR, GG_NO_PERMISSIONS,
+    SERVER_ERROR, GG_NO_PERMISSIONS,
 } from "@grest-ts/schema"
 
 export const IsUserId = IsString.brand("UserId")
@@ -41,13 +41,12 @@ export const IsTypingEvent = IsObject({userId: IsUserId, channelId: IsString})
 
 export const ChatContract = new GGDuplexContract("Chat", {
     // Public socket → connect can only fail with SERVER_ERROR.
-    connect: {errors: [SERVER_ERROR]},
+    connect: {},
     clientToServer: {
         // Request-response: client sends a request, server returns a typed reply.
         sendMessage: {
             input: IsSendMessageRequest,
             success: IsSendMessageResponse,
-            errors: [VALIDATION_ERROR, SERVER_ERROR],
             permission: GG_NO_PERMISSIONS,
         },
         // Fire-and-forget: no response expected.
@@ -59,7 +58,7 @@ export const ChatContract = new GGDuplexContract("Chat", {
         newMessage: {input: IsMessage, permission: GG_NO_PERMISSIONS},
         typing: {input: IsTypingEvent, permission: GG_NO_PERMISSIONS},
         // Server-requests-client RPC (has `success`).
-        areYouThere: {success: IsBoolean, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+        areYouThere: {success: IsBoolean, permission: GG_NO_PERMISSIONS},
     },
 })
 
@@ -79,10 +78,10 @@ Both modes work in either direction (`clientToServer` and `serverToClient`).
 
 ```typescript
 const MyContract = new GGDuplexContract("My", {
-    connect: {errors: [SERVER_ERROR]},
+    connect: {},
     clientToServer: {
         // Request-response: input + success + errors
-        update: {input: IsUpdateRequest, success: IsUpdateResponse, errors: [VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+        update: {input: IsUpdateRequest, success: IsUpdateResponse, permission: GG_NO_PERMISSIONS},
         // Fire-and-forget with data: input only
         notify: {input: IsNotifyRequest, permission: GG_NO_PERMISSIONS},
         // Fire-and-forget without data
@@ -102,14 +101,11 @@ export const MyApi = new GGWebSocketSchema({contract: MyContract, path: "ws/my"}
 connect: {
     input: IsObject({room: IsString}),   // handshake query schema — validated both ends
     permission: ChatPermission.USE,      // connection-level gate (resolved once at handshake)
-    errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
 }
 ```
 
-**Important — `connect.errors` convention:**
-- Public socket (no auth) → `[SERVER_ERROR]`.
-- Authenticated (a `use:[wire]` whose `process()` can reject) → `[NOT_AUTHORIZED, SERVER_ERROR]`.
-- Has a `connect.permission` → also include `FORBIDDEN`.
+**`connect.errors`:** usually none. `SERVER_ERROR` is implied, a `connect.permission` implies `NOT_AUTHORIZED` and
+`FORBIDDEN`, and a wire refusing the handshake (`NOT_AUTHORIZED`) reaches the client without being listed.
 
 `connect.input` is the typed handshake query: the connection handler receives the validated query as its 3rd argument, and `createClient({query})` is typed from it. `connect.permission` gates the whole connection — failure closes the socket before any message.
 
@@ -131,12 +127,12 @@ When several feature modules should share a single connection but stay decoupled
 
 ```typescript
 // chat.ts — the connection, declared once
-export const ChatContract = new GGDuplexExtendableContract("Chat", {connect: {input: IsChatQuery, errors: [SERVER_ERROR]}})
+export const ChatContract = new GGDuplexExtendableContract("Chat", {connect: {input: IsChatQuery}})
 export const ChatSocket = new GGWebSocketExtendableSchema({contract: ChatContract, path: "ws/chat", use: [USER_TOKEN_WIRE]})
 
 // messaging.ts — a module; path/use/connect are inherited
 export const Messaging = ChatContract.extend("Messaging", {
-    clientToServer: {send: {input: IsMsg, success: IsAck, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS}},
+    clientToServer: {send: {input: IsMsg, success: IsAck, permission: GG_NO_PERMISSIONS}},
     serverToClient: {message: {input: IsMsg}},
 })
 export const MessagingSocket = ChatSocket.extend(Messaging)
@@ -153,6 +149,8 @@ Two gating levels combine:
 - **`connect.permission`** (optional) is checked at handshake. Use it where lacking permission means there's no point opening the connection at all. Failure closes the socket immediately.
 - **Per-c2s-method `permission`** is checked on every incoming message, against scopes resolved **once** at handshake and cached on the connection. No per-message token re-parsing.
 
+A `clientToServer` method runs the same pipeline as an HTTP route, on every message: the scopes cached at handshake → input validation → the schema's authority with the method's **requirements** and the validated input → the handler. Errors reach the caller as the message's error response.
+
 Scopes come from the **wires** the schema `use`s — exactly as on HTTP. The wire's `process()` verifies the credential at handshake and its `permissions()` resolver returns the caller's grants; the schema's wires are the only source of scopes:
 
 ```typescript
@@ -163,9 +161,23 @@ export const ChatApi = new GGWebSocketSchema({
 })
 ```
 
-The refuse-to-start guarantee from HTTP applies: a `use`d wire must be implemented (`.define(...).create(deps)` in `compose()`) or the server fails to start; a permissioned route on a wire-less schema fails closed. The strict-mode trigger is shared with HTTP across the same `GGHttpServer`.
+### Requirements
 
-**Revocation, accepted limitation.** Scopes are resolved at handshake and cached for the connection's life. Mid-session revocation does not take effect until the socket closes — the same constraint that applies to bearer tokens generally. Apps needing strong revocation should avoid long-lived sockets on that surface or close affected connections externally.
+A `clientToServer` method may declare resource requirements (`GGRequirement`, see `@grest-ts/http` → "Resource requirements and authorities"), decided per message with that message's input. List the authority in the schema's `use` next to its wires:
+
+```typescript
+export const DocsLive = new GGWebSocketSchema({
+    contract: DocsLiveContract,      // clientToServer.watch declares permission: Docs.Read.on("docId")
+    path: "ws/docs",
+    use: [USER_TOKEN_WIRE, DOCS_AUTHORITY],
+})
+```
+
+The authority runs in the message's context, a child of the connection's, so it reads the principal the wire minted at handshake. `connect` and `serverToClient` methods can't declare requirements (there is no per-call input to decide on), and neither can a raw socket's `connect`; the contract refuses them.
+
+The refuse-to-start guarantee from HTTP applies: a `use`d wire must be implemented (`.define(...).create(deps)` in `compose()`) or the server fails to start; a permissioned route on a wire-less schema fails closed; a method with requirements needs exactly one authority in its schema's `use`, created in `compose()`. The strict-mode trigger is shared with HTTP across the same `GGHttpServer`.
+
+**Revocation, accepted limitation.** Scopes are resolved at handshake and cached for the connection's life. Mid-session revocation of a scope does not take effect until the socket closes (requirements are asked of the authority on every message) — the same constraint that applies to bearer tokens generally. Apps needing strong revocation should avoid long-lived sockets on that surface or close affected connections externally.
 
 ## Wires & Middleware
 
@@ -323,7 +335,7 @@ scopes — the same smart-wire model as a token wire, just over a cookie:
 import {GGCookie} from "@grest-ts/http"
 import {GGWebSocketSchema} from "@grest-ts/websocket"
 import {GGContextKey} from "@grest-ts/context"
-import {GGDuplexContract, NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR, IsString, GG_NO_PERMISSIONS} from "@grest-ts/schema"
+import {GGDuplexContract, NOT_AUTHORIZED, IsString, GG_NO_PERMISSIONS} from "@grest-ts/schema"
 
 // A GGCookie wire over the "session" cookie, required-or-throw.
 export const SESSION = new GGCookie("session")
@@ -340,8 +352,8 @@ export const SESSION_HANDLER = SESSION.define(() => ({
 
 export const ChatApi = new GGWebSocketSchema({
     contract: new GGDuplexContract("Chat", {
-        // process() can 401, connect.permission can 403 → both errors listed.
-        connect: {permission: CHAT_USE, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR]},
+        // process() can 401, connect.permission can 403: neither needs listing.
+        connect: {permission: CHAT_USE},
         clientToServer: {/* ... */},
         serverToClient: {},
     }),
@@ -584,12 +596,11 @@ there's no message contract — you own the wire as opaque frames. Two client mo
 
 ```typescript
 import {GGRawWebSocketSchema} from "@grest-ts/websocket"
-import {GGRawSocketContract, IsObject, IsString, NOT_AUTHORIZED, SERVER_ERROR} from "@grest-ts/schema"
+import {GGRawSocketContract, IsObject, IsString} from "@grest-ts/schema"
 
 export const PtyContract = new GGRawSocketContract("Pty", {
     connect: {
         input: IsObject({vmId: IsString}),   // same connect.input as a typed socket
-        errors: [NOT_AUTHORIZED, SERVER_ERROR],
     },
 })
 
@@ -643,7 +654,7 @@ A `customClient` contract has **no grest-ts client** — the foreign client conn
 
 ```typescript
 export const DesktopContract = new GGRawSocketContract("Desktop", {
-    connect: {errors: [NOT_AUTHORIZED, SERVER_ERROR]},
+    connect: {},
     customClient: true,
     protocols: ["binary"],          // optional
 })
@@ -663,7 +674,7 @@ The handler's third argument is the `GGWsUpgrade` — `{path, url, headers, remo
 
 ```typescript
 export const CodeServerContract = new GGRawSocketContract("CodeServer", {
-    connect: {errors: [SERVER_ERROR]},
+    connect: {},
     customClient: true,
     protocols: ["binary"],
 })
@@ -705,18 +716,18 @@ Messages are serialized as: `type:path:id:jsonData`
 Declare expected errors in the contract — they're type-checked on both sides:
 
 ```typescript
-import {ERROR, NOT_FOUND, SERVER_ERROR, GGDuplexContract, IsObject, IsString, IsBoolean, GG_NO_PERMISSIONS} from "@grest-ts/schema"
+import {ERROR, NOT_FOUND, GGDuplexContract, IsObject, IsString, IsBoolean, GG_NO_PERMISSIONS} from "@grest-ts/schema"
 import {GGWebSocketSchema} from "@grest-ts/websocket"
 
 const ROOM_FULL = ERROR.define("ROOM_FULL", 400)
 
 export const RoomContract = new GGDuplexContract("Room", {
-    connect: {errors: [SERVER_ERROR]},
+    connect: {},
     clientToServer: {
         joinRoom: {
             input: IsObject({roomId: IsString}),
             success: IsObject({joined: IsBoolean}),
-            errors: [ROOM_FULL, NOT_FOUND, SERVER_ERROR],
+            errors: [ROOM_FULL, NOT_FOUND],
             permission: GG_NO_PERMISSIONS,
         },
     },

@@ -1,10 +1,10 @@
 import {GGWebSocketSchema} from "@grest-ts/websocket"
 import {assertValidSocketPath} from "@grest-ts/websocket/internal"
-import {GGDuplexContract, IsString, SERVER_ERROR} from "@grest-ts/schema"
+import {GGDuplexContract, IsString} from "@grest-ts/schema"
 
 const Contract = new GGDuplexContract("WsPathProbe", {
     connect: {},
-    clientToServer: {ping: {success: IsString, errors: [SERVER_ERROR]}},
+    clientToServer: {ping: {success: IsString}},
     serverToClient: {},
 })
 

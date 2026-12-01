@@ -1,6 +1,6 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http";
 import {GGFileDownload} from "@grest-ts/http-file";
-import {FORBIDDEN, GGContractClass, IsArray, IsBit, IsBoolean, IsEnum, IsLiteral, IsNumber, IsObject, IsString, IsTuple, NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR, VALIDATION_ERROR } from "@grest-ts/schema";
+import {FORBIDDEN, GGContractClass, IsArray, IsBit, IsBoolean, IsEnum, IsLiteral, IsNumber, IsObject, IsString, IsTuple, NOT_AUTHORIZED, NOT_FOUND} from "@grest-ts/schema";
 import {IsFile} from "@grest-ts/schema-file";
 import {FORBIDDEN_BOOKKEEPING_LOCKED} from "../ApiError";
 import {IsBuildingId, tInvoiceNo} from "../Brands";
@@ -568,62 +568,62 @@ export const InvoicesApiContract = new GGContractClass("InvoicesApi", {
     list: {
         input: IsInvoicesQuery,
         success: IsInvoicesResult,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN],
     },
     get: {
         input: IsGetInvoiceRequest,
         success: IsSyncInvoiceData,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     },
     delete: {
         input: IsDeleteInvoiceRequest,
         success: undefined as undefined,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, FORBIDDEN_BOOKKEEPING_LOCKED, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, FORBIDDEN_BOOKKEEPING_LOCKED],
     },
     create: {
         input: IsCreateInvoiceData,
         success: IsCreateInvoiceResult,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, FORBIDDEN_BOOKKEEPING_LOCKED, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN, FORBIDDEN_BOOKKEEPING_LOCKED],
     },
     createCredit: {
         input: IsCreateCreditInvoiceData,
         success: IsCreateInvoiceResult,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN],
     },
     sync: {
         input: IsSyncInvoiceData,
         success: undefined as undefined,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, FORBIDDEN_BOOKKEEPING_LOCKED, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN, FORBIDDEN_BOOKKEEPING_LOCKED],
     },
     downloadPdf: {
         input: IsDownloadInvoicePdfRequest,
         success: IsFile,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     },
     downloadHtml: {
         input: IsDownloadInvoicePdfRequest,
         success: IsFile,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     },
     downloadEInvoice: {
         input: IsDownloadEInvoiceRequest,
         success: IsFile,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     },
     downloadEInvoices: {
         input: IsDownloadEInvoicesRequest,
         success: IsFile,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND, FORBIDDEN],
     },
     prepareCreate: {
         input: IsPrepareInvoicesQuery,
         success: IsPrepareInvoicesResult,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN],
     },
     finalizeCreate: {
         input: IsCreateInvoicesQuery,
         success: IsCreateInvoicesResult,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, FORBIDDEN_BOOKKEEPING_LOCKED, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, FORBIDDEN, FORBIDDEN_BOOKKEEPING_LOCKED],
     }
 })
 

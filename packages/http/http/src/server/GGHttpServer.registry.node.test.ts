@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {GGLocatorScope} from "@grest-ts/locator";
-import {GGContractClass, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema";
+import {GGContractClass, IsObject, IsString} from "@grest-ts/schema";
 import {GGHttpSchema} from "../schema/GGHttpSchema";
 import {GGRpc} from "../rpc/GGHttpRouteRPC";
 import {GGHttpServer} from "./GGHttpServer";
@@ -9,7 +9,7 @@ import "../index-node";
 
 const EchoApi = new GGHttpSchema({
     contract: new GGContractClass("EchoApi", {
-        echo: {input: IsObject({text: IsString}), success: IsString, errors: [SERVER_ERROR], description: "Says it back."},
+        echo: {input: IsObject({text: IsString}), success: IsString, description: "Says it back."},
     }),
     pathPrefix: "api/echo",
     routes: {echo: GGRpc.POST("echo")},

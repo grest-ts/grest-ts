@@ -2,12 +2,10 @@ import {GGWebSocketSchema} from "@grest-ts/websocket"
 import {GGContextKey} from "@grest-ts/context"
 import {GGCookie} from "@grest-ts/http"
 import {
-    FORBIDDEN,
-    GG_NO_PERMISSIONS,
+        GG_NO_PERMISSIONS,
     GGDuplexContract,
     IsString,
     NOT_AUTHORIZED,
-    SERVER_ERROR,
 } from "@grest-ts/schema"
 import {AppPermission} from "./PermissionsApi"
 
@@ -33,19 +31,16 @@ export const WS_SESSION_HANDLER = WS_SESSION.define(() => ({
 export const WsCookieApiContract = new GGDuplexContract("WsCookieApi", {
     connect: {
         permission: AppPermission.Read,
-        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
     },
     clientToServer: {
         // Echoes the session value the upgrade cookie populated — proves the read path.
         whoami: {
             success: IsString.orUndefined,
-            errors: [SERVER_ERROR],
             permission: GG_NO_PERMISSIONS,
         },
         // Per-message gate on a scope derived from the cookie session.
         adminOnly: {
             success: IsString,
-            errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
             permission: AppPermission.Admin,
         },
     },

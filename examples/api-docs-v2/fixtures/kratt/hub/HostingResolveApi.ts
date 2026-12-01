@@ -1,5 +1,5 @@
 import {GGContextKey, type GGInbound, type GGOutbound} from "@grest-ts/context"
-import {GGContractClass, IsObject, IsString, IsNumber, SERVER_ERROR, type GGSchema } from "@grest-ts/schema"
+import {GGContractClass, IsObject, IsString, IsNumber, type GGSchema } from "@grest-ts/schema"
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
 import {NOT_FOUND, UNAUTHORIZED} from "./errors"
 import {IsTaskId} from "./schemas"
@@ -66,7 +66,7 @@ export const HostingResolveApiContract = new GGContractClass("HostingResolveApi"
     resolve: {
         input: IsResolveRequest,
         success: IsResolveResponse,
-        errors: [UNAUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [UNAUTHORIZED, NOT_FOUND],
     },
 })
 

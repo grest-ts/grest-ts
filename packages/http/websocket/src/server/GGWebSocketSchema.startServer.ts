@@ -6,7 +6,9 @@ import type {GGSocket} from "../socket/GGSocket"
 import {GGWebSocketSchema} from "../schema/GGWebSocketSchema";
 import {GGSocketServer} from "./GGSocketServer";
 import {WebSocketIncoming, WebSocketOutgoing} from "../socket/WebSocketTypes";
-import {GGConnectQuery, GGContractClient, GGContractImplementation, GGDuplexContractDefinition} from "@grest-ts/schema";
+import {GGConnectQuery, GGContractClient, GGContractExecutor, GGContractImplementation, GGDuplexContractDefinition, GGPromise} from "@grest-ts/schema";
+import {contractMethodCall, isUnlistedRefusal} from "@grest-ts/http";
+import {GGLog} from "@grest-ts/logger";
 import {SocketServerConfig, prepareSocketServer} from "./prepareSocketServer";
 
 export type GGWebSocketHandler<TDef extends GGDuplexContractDefinition> = (
@@ -41,6 +43,7 @@ export function startWebSocketServer(
     config: SocketServerConfig
 ): GGSocketServer<any> {
     const contract = schema.contract
+    const logAs = {name: schema.name}
     const {schemaName, normalizedPath, middlewares, permissionsChecker, connectPermission, queryValidator} = prepareSocketServer(schema, config)
     for (const reserved of ["close", "onClose"]) {
         if (reserved in contract.serverToClient.methods) {
@@ -62,23 +65,38 @@ export function startWebSocketServer(
         const scopesOnConnection = await permissionsChecker.assert(schemaName, "", connectPermission)
         const incoming: any = {
             on(handlers: any) {
-                const impl: Record<string, any> = {};
-                for (const methodName of Object.keys(clientToServerContract.methods)) {
-                    impl[methodName] = (data: any) => handlers[methodName](data);
+                // Built before any is registered: a missing handler closes the socket instead of leaving it half-served.
+                let calls
+                try {
+                    calls = Object.keys(clientToServerContract.methods).map(methodName => ({
+                        methodName,
+                        method: clientToServerContract.methods[methodName],
+                        call: contractMethodCall({
+                            api: schemaName,
+                            method: methodName,
+                            transport: "ws",
+                            contract: clientToServerContract.methods[methodName],
+                            implementation: handlers,
+                            use: schema.middlewares,
+                            grantedScopes: scopesOnConnection,
+                        }),
+                    }))
+                } catch (error: unknown) {
+                    socket.close()
+                    throw error
                 }
-
-                const incomingInstance = clientToServerContract.implement(impl, {skipLocatorRegistration: true});
-
-                for (const methodName of Object.keys(clientToServerContract.methods)) {
-                    const methodDef = clientToServerContract.methods[methodName] as any
-                    const required = methodDef.permission
-                    const inner = (incomingInstance as any)[methodName]
+                for (const {methodName, method, call} of calls) {
                     socket.registerHandler({
                         path: `${schemaName}.${methodName}`,
-                        handler: (data: any) => {
-                            permissionsChecker.assertGrants(schemaName, methodName, scopesOnConnection, required)
-                            return inner(data)
-                        }
+                        handler: (data: any) => new GGPromise(call(data).then(result => {
+                            // An unlisted refusal goes out as itself, without data, as on HTTP.
+                            const answer = !result.success && isUnlistedRefusal(method, result)
+                                ? GGContractExecutor.createErrorObj({...result.toJSON(), data: undefined})
+                                : GGContractExecutor.toContractResult(method, result)
+                            // contractMethodCall already logged an error with debug context; a SERVER_ERROR keeps its type.
+                            if (!answer.success && answer.type !== result.type && (result.success || !result.hasDebugContext())) GGLog.error(logAs, answer)
+                            return answer
+                        })),
                     });
                 }
             }
@@ -87,7 +105,7 @@ export function startWebSocketServer(
         const impl: Record<string, any> = {};
         for (const methodName of Object.keys(serverToClientContract.methods)) {
             const method = serverToClientContract.methods[methodName];
-            const expectsResponse = 'success' in method;
+            const expectsResponse = method.success !== undefined;
             impl[methodName] = (data: any) => {
                 return socket.send(`${schemaName}.${methodName}`, data, expectsResponse);
             };

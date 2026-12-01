@@ -1,7 +1,7 @@
 import {GG_TEST_RUNNER, GGTest} from "@grest-ts/testkit"
 import {GGRpcMetrics} from "@grest-ts/http"
 import "@grest-ts/metrics/testkit"
-import {GG_NO_PERMISSIONS, GGContractClass, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema"
+import {GG_NO_PERMISSIONS, GGContractClass, IsObject, IsString} from "@grest-ts/schema"
 import {IsFile} from "@grest-ts/schema-file"
 import {GGLocator} from "@grest-ts/locator"
 import {GGMcp, GGMcpEndpoint, GGMcpMetrics, GGMcpSchema, type GGMcpToolMethods, MCP_PROTOCOL_VERSION} from "../src/index-node"
@@ -368,7 +368,7 @@ describe("mounting", () => {
 })
 
 describe("GGMcpSchema", () => {
-    const method = {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS, description: "x"}
+    const method = {success: IsString, permission: GG_NO_PERMISSIONS, description: "x"}
     const schema = <T extends Record<string, typeof method>>(methods: T, namespace = "a") => {
         const contract = new GGContractClass("A", methods)
         return new GGMcpSchema({
@@ -392,7 +392,7 @@ describe("GGMcpSchema", () => {
 
     test("a tool without a description, in the contract or its options, throws", () => {
         expect(() => schema({m: {...method, description: undefined} as unknown as typeof method})).toThrow(/A\.m: a tool needs a description/)
-        const contract = new GGContractClass("B", {m: {success: IsString, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS}})
+        const contract = new GGContractClass("B", {m: {success: IsString, permission: GG_NO_PERMISSIONS}})
         const b = {contract, endpoint: MCP_ENDPOINT, namespace: "b"}
         expect(new GGMcpSchema({...b, tools: {m: GGMcp.tool({description: "y"})}}).tools[0]?.description).toBe("y")
         expect(new GGMcpSchema({...b, tools: {m: false}}).tools).toEqual([])

@@ -5,7 +5,7 @@ import {GGPromise} from "./GGPromise";
 import {FORBIDDEN, NOT_AUTHORIZED, VALIDATION_ERROR} from "./standardErrors";
 import {GG_NO_PERMISSIONS, GGPermission} from "./permission/GGPermission";
 import {GGPermissionChecker} from "./permission/GGPermissionChecker";
-import {GGCheckRequirements, GGRequirementErrors, withRequirements} from "./permission/requirementMethod";
+import {GGCheckRequirements, GGRequirementErrors, requirementErrors} from "./permission/requirementMethod";
 
 /**
  * Per-method metadata the framework carries but never interprets — e.g. for generating tool
@@ -47,12 +47,12 @@ export type GGContractClient<ContractMethods extends GGContractApiDefinition> = 
 }
 
 export type GGContractClientMethod<Method> = Method extends { input: { infer: infer I }, success: { infer: infer O } }
-    ? (data: I) => GGPromise<O, GGContractMethodErrors<Method> | typeof SERVER_ERROR.infer | typeof VALIDATION_ERROR.infer>
+    ? (data: I) => GGPromise<O, GGContractMethodErrors<Method>>
     : Method extends { success: { infer: infer O } }
-        ? () => GGPromise<O, GGContractMethodErrors<Method> | typeof SERVER_ERROR.infer>
+        ? () => GGPromise<O, GGContractMethodErrors<Method>>
         : Method extends { input: { infer: infer I } }
-            ? (data: I) => GGPromise<void, GGContractMethodErrors<Method> | typeof SERVER_ERROR.infer>
-            : () => GGPromise<void, typeof SERVER_ERROR.infer>
+            ? (data: I) => GGPromise<void, GGContractMethodErrors<Method>>
+            : () => GGPromise<void, GGContractMethodErrors<Method>>
 
 export type GGContractMethodErrors<Method> = (Method extends { errors: infer E }
     ? E extends { infer: infer F }[]
@@ -60,7 +60,43 @@ export type GGContractMethodErrors<Method> = (Method extends { errors: infer E }
             ? F
             : never
         : never
-    : never) | GGRequirementErrors<Method>;
+    : never) | GGFrameworkErrors<Method> | GGRequirementErrors<Method>;
+
+/** The errors the framework raises for a method itself: SERVER_ERROR, VALIDATION_ERROR for an input, NOT_AUTHORIZED and
+ *  FORBIDDEN for a permission other than GG_NO_PERMISSIONS. A contract lists only what its handler throws. A public
+ *  method can still be refused before it runs (a wire, the authority, GGInternalOnly) with NOT_AUTHORIZED or FORBIDDEN:
+ *  the refusal arrives as itself, though this type doesn't name it. */
+export type GGFrameworkErrors<Method> = typeof SERVER_ERROR.infer
+    | (Method extends {input: {infer: any}} ? typeof VALIDATION_ERROR.infer : never)
+    | (Method extends {permission: infer P} ? [P] extends [GG_NO_PERMISSIONS | undefined] ? never : typeof NOT_AUTHORIZED.infer | typeof FORBIDDEN.infer : never);
+
+/** The runtime half of GGFrameworkErrors. */
+export function frameworkErrors(method: GGContractMethod): ANY_ERROR_CLS[] {
+    return [
+        SERVER_ERROR,
+        ...method.input ? [VALIDATION_ERROR] : [],
+        ...GGPermissionChecker.isNonPublic(method.permission) ? [NOT_AUTHORIZED, FORBIDDEN] : [],
+    ];
+}
+
+// One result per definition: a definition shared by several contracts (an extendable socket's connect) stays one object.
+const WITH_IMPLIED = new WeakMap<GGContractMethod, GGContractMethod>();
+
+/** The method with the errors the framework raises for it added (frameworkErrors, its requirements' errors). Listing one
+ *  of frameworkErrors throws: a contract lists only what its handler throws. */
+export function withImpliedErrors<M extends GGContractMethod>(method: M, at: string): M {
+    const known = WITH_IMPLIED.get(method);
+    if (known) return known as M;
+    const listed = method.errors ?? [];
+    const framework = frameworkErrors(method);
+    const redundant = listed.filter(e => framework.includes(e));
+    if (redundant.length) throw new Error(`${at} lists ${redundant.map(e => e.TYPE).join(", ")}, which the framework implies`);
+    const implied = [...framework, ...requirementErrors(method, at)].filter(e => !listed.includes(e));
+    const result = implied.length ? {...method, errors: [...listed, ...new Set(implied)]} : method;
+    WITH_IMPLIED.set(method, result);
+    WITH_IMPLIED.set(result, result);
+    return result;
+}
 
 export class GGContractClass<ContractMethods extends GGContractApiDefinition> {
 
@@ -74,16 +110,8 @@ export class GGContractClass<ContractMethods extends GGContractApiDefinition> {
         for (const methodName in this.methods) {
             const permission = this.methods[methodName].permission;
             if (permission !== undefined) GGPermissionChecker.validatePermission(permission, `${name}.${methodName}.permission`);
-            const method = withRequirements(this.methods[methodName], `Contract ${name}.${methodName}`);
+            const method = withImpliedErrors(this.methods[methodName], `Contract ${name}.${methodName}`);
             this.methods[methodName] = method;
-            if (permission !== undefined && permission !== GG_NO_PERMISSIONS) {
-                const errs = method.errors ?? [];
-                if (!errs.includes(NOT_AUTHORIZED as any) || !errs.includes(FORBIDDEN as any)) {
-                    throw new Error(
-                        `Contract ${name}.${methodName} has a non-public permission but its 'errors' array must include both NOT_AUTHORIZED and FORBIDDEN`
-                    );
-                }
-            }
             if (method.maxBodyBytes !== undefined && (!Number.isInteger(method.maxBodyBytes) || method.maxBodyBytes <= 0)) {
                 throw new Error(`Contract ${name}.${methodName}.maxBodyBytes must be a positive integer`);
             }

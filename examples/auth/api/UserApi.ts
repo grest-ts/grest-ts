@@ -1,5 +1,5 @@
 import {GGRpc, GGHttpSchema} from "@grest-ts/http"
-import {GGContractClass, IsEmail, IsObject, NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR, VALIDATION_ERROR, GG_NO_PERMISSIONS} from "@grest-ts/schema"
+import {GGContractClass, IsEmail, IsObject, NOT_AUTHORIZED, NOT_FOUND, GG_NO_PERMISSIONS} from "@grest-ts/schema"
 import {USER_TOKEN_WIRE, IsUser} from "./auth/UserAuth"
 
 export const IsUpdateProfileRequest = IsObject({
@@ -10,13 +10,13 @@ export type UpdateProfileRequest = typeof IsUpdateProfileRequest.infer
 export const UserApiContract = new GGContractClass("UserApi", {
     me: {
         success: IsUser,
-        errors: [NOT_AUTHORIZED, NOT_FOUND, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED, NOT_FOUND],
         permission: GG_NO_PERMISSIONS,
     },
     updateProfile: {
         input: IsUpdateProfileRequest,
         success: IsUser,
-        errors: [NOT_AUTHORIZED, VALIDATION_ERROR, SERVER_ERROR],
+        errors: [NOT_AUTHORIZED],
         permission: GG_NO_PERMISSIONS,
     },
 })

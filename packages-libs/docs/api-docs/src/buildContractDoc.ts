@@ -260,7 +260,7 @@ function buildWsMethod(
     contractName: string,
     ctx: BuildContext,
 ): MethodDoc {
-    const hasReply = contract.success != null || (contract.errors && contract.errors.length > 0);
+    const hasReply = contract.success != null;
     let pattern: MethodDoc["wsPattern"];
     if (direction === "client-to-server") {
         pattern = hasReply ? "request-response" : "fire-and-forget";
@@ -278,7 +278,8 @@ function buildWsMethod(
         summary: camelToTitle(methodName),
         wsDirection: direction,
         wsPattern: pattern,
-        errors: collectErrors(contract.errors, contractName, methodName, ctx),
+        // No reply ever reaches the peer of a message without `success`, errors included.
+        errors: hasReply ? collectErrors(contract.errors, contractName, methodName, ctx) : [],
         ...(includePermission ? {permission: buildPermissionDoc(contract.permission!)} : {}),
     };
 

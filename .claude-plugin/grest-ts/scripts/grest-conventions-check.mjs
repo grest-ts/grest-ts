@@ -97,20 +97,6 @@ const RULES = [
     },
 ]
 
-// Multi-line rule: errors:[...] arrays missing SERVER_ERROR (contract files only).
-function scanServerError(content) {
-    if (!/GGContractClass/.test(content)) return []
-    const out = []
-    const re = /errors\s*:\s*\[([\s\S]*?)\]/g
-    let m
-    while ((m = re.exec(content))) {
-        if (!/\bSERVER_ERROR\b/.test(m[1])) {
-            out.push({line: lineAt(content, m.index), message: "Contract method `errors` array is missing `SERVER_ERROR` — SKILL.md §1/§11 says every method should declare it"})
-        }
-    }
-    return out
-}
-
 const findings = []
 for (const file of files) {
     let content
@@ -134,9 +120,6 @@ for (const file of files) {
                 }
             })
         }
-    }
-    for (const f of scanServerError(content)) {
-        findings.push({file, rule: "GR007", severity: "warning", convention: "§1 / §11 — contract methods should include SERVER_ERROR", ...f, snippet: (lines[f.line - 1] || "").trim()})
     }
 }
 

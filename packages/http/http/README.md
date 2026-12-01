@@ -18,7 +18,7 @@ A schema is a plain object passed to `new GGHttpSchema({...})`: a `contract`, a
 ```typescript
 // MyApi.ts
 import { GGRpc, GGHttpSchema } from "@grest-ts/http"
-import { GGContractClass, IsArray, IsObject, IsString, IsBoolean, IsUint, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR } from "@grest-ts/schema"
+import { GGContractClass, IsArray, IsObject, IsString, IsBoolean, IsUint, NOT_FOUND, FORBIDDEN } from "@grest-ts/schema"
 
 // ---------------------------------------------------------
 // Type Schemas
@@ -61,26 +61,24 @@ export const IsItemIdParam = IsObject({
 export const MyApiContract = new GGContractClass("MyApi", {
     list: {
         success: IsArray(IsItem),
-        errors: [SERVER_ERROR]
     },
     get: {
         input: IsItemIdParam,
         success: IsItem,
-        errors: [NOT_FOUND, SERVER_ERROR]
+        errors: [NOT_FOUND]
     },
     create: {
         input: IsCreateItemRequest,
         success: IsItem,
-        errors: [VALIDATION_ERROR, SERVER_ERROR]
     },
     update: {
         input: IsUpdateItemRequest,
         success: IsItem,
-        errors: [NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR]
+        errors: [NOT_FOUND, FORBIDDEN]
     },
     delete: {
         input: IsItemIdParam,
-        errors: [NOT_FOUND, SERVER_ERROR]
+        errors: [NOT_FOUND]
     }
 })
 
@@ -118,12 +116,12 @@ export const MyApiContract = new GGContractClass("MyApi", {
     getUser: {
         input: IsObject({ userId: IsUserId }),
         success: IsUser,
-        errors: [NOT_FOUND, SERVER_ERROR]
+        errors: [NOT_FOUND]
     },
     getUserPost: {
         input: IsObject({ userId: IsUserId, postId: IsPostId }),
         success: IsPost,
-        errors: [NOT_FOUND, SERVER_ERROR]
+        errors: [NOT_FOUND]
     }
 })
 
@@ -150,7 +148,6 @@ export const MyApiContract = new GGContractClass("MyApi", {
             limit: IsUint.orUndefined
         }),
         success: IsSearchResults,
-        errors: [SERVER_ERROR]
     }
 })
 
@@ -167,12 +164,10 @@ export const MyApiContract = new GGContractClass("MyApi", {
     create: {
         input: IsCreateRequest,
         success: IsItem,
-        errors: [VALIDATION_ERROR, SERVER_ERROR]
     },
     update: {
         input: IsUpdateRequest,
         success: IsItem,
-        errors: [VALIDATION_ERROR, SERVER_ERROR]
     }
 })
 ```
@@ -186,8 +181,8 @@ Declarations are opt-in but *infectious*: once any route on the server declares 
 ```typescript
 // contract: declare the permission a route requires
 export const ItemApiContract = new GGContractClass("ItemApi", {
-    list:   { success: IsArray(IsItem), errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS },
-    delete: { input: IsItemIdParam, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR], permission: ItemPermission.DELETE },
+    list:   { success: IsArray(IsItem), permission: GG_NO_PERMISSIONS },
+    delete: { input: IsItemIdParam, permission: ItemPermission.DELETE },
 })
 
 // schema: list the wire that authenticates + resolves scopes for these routes
@@ -255,8 +250,8 @@ DOCS_AUTHORITY_HANDLER.create(engine)                                     // in 
 - **Inside a parent:** a requirement whose resource has `in: {field, types}` reads a `{type, id}` from that input
   field and is decided on that parent (e.g. a create or a list in a project). Contract construction checks the field is
   a required `{type, id}` whose `type` can only be one of `types`.
-- **Startup:** a schema whose methods declare requirements must `use:` exactly one authority, and that authority must be created in the runtime; otherwise the server refuses to start. A requirement-only method needs no permission-resolving wire.
-- **HTTP only.** WebSocket and raw socket contracts refuse requirements.
+- **Startup:** a schema (HTTP, MCP or WebSocket) whose methods declare requirements must `use:` exactly one authority, and that authority must be created in the runtime; otherwise the server refuses to start. A requirement-only method needs no permission-resolving wire.
+- **Sockets:** a WebSocket `clientToServer` method takes requirements too, decided on every message (see `@grest-ts/websocket` → "Requirements"). A socket's `connect`, its `serverToClient` methods and raw socket contracts refuse them.
 - The handler still loads data through its own tenancy-checked queries: the authority decides access, not existence.
 
 ## Authentication & Context
@@ -464,8 +459,8 @@ schemas.)
 
 ```typescript
 export const PublicApiContract = new GGContractClass("PublicApi", {
-    status: { success: IsStatusResponse, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS },
-    login:  { input: IsLoginRequest, success: IsLoginResponse, errors: [VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS },
+    status: { success: IsStatusResponse, permission: GG_NO_PERMISSIONS },
+    login:  { input: IsLoginRequest, success: IsLoginResponse, permission: GG_NO_PERMISSIONS },
 })
 
 export const PublicApi = new GGHttpSchema({
@@ -486,7 +481,7 @@ permission — see "Permissions" → strict mode.)
 ### Declaring Errors in Contract
 
 ```typescript
-import { GGContractClass, NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR, BAD_REQUEST, ERROR } from "@grest-ts/schema"
+import { GGContractClass, NOT_FOUND, FORBIDDEN, BAD_REQUEST, ERROR } from "@grest-ts/schema"
 
 // Custom error type
 const INVALID_CREDENTIALS = ERROR.define("INVALID_CREDENTIALS", 400)
@@ -495,17 +490,17 @@ export const MyApiContract = new GGContractClass("MyApi", {
     get: {
         input: IsItemIdParam,
         success: IsItem,
-        errors: [NOT_FOUND, SERVER_ERROR]
+        errors: [NOT_FOUND]
     },
     update: {
         input: IsUpdateRequest,
         success: IsItem,
-        errors: [NOT_FOUND, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR]
+        errors: [NOT_FOUND, FORBIDDEN]
     },
     login: {
         input: IsLoginRequest,
         success: IsLoginResponse,
-        errors: [INVALID_CREDENTIALS, VALIDATION_ERROR, SERVER_ERROR]
+        errors: [INVALID_CREDENTIALS]
     }
 })
 ```
@@ -855,7 +850,7 @@ follows the same object-config shape as HTTP: a `GGDuplexContract` (with `connec
 
 ```typescript
 import { GGWebSocketSchema } from "@grest-ts/websocket"
-import { GGDuplexContract, IsObject, IsString, IsBoolean, GG_NO_PERMISSIONS, NOT_AUTHORIZED, SERVER_ERROR, VALIDATION_ERROR } from "@grest-ts/schema"
+import { GGDuplexContract, IsObject, IsString, IsBoolean, GG_NO_PERMISSIONS, NOT_AUTHORIZED } from "@grest-ts/schema"
 
 export const IsItemMarkedEvent = IsObject({ item: IsItem, markedBy: IsString })
 export type ItemMarkedEvent = typeof IsItemMarkedEvent.infer
@@ -864,14 +859,11 @@ export const IsUpdateItemRequest = IsObject({ item: IsItem, reason: IsString.orU
 export const IsUpdateItemResponse = IsObject({ success: IsBoolean, message: IsString })
 
 export const NotificationApiContract = new GGDuplexContract("NotificationApi", {
-    connect: {
-        errors: [NOT_AUTHORIZED, SERVER_ERROR],   // thrown at handshake (auth, etc.)
-    },
+    connect: {},   // a wire refusing the handshake (NOT_AUTHORIZED) needs no listing
     clientToServer: {
         updateItem: {
             input: IsUpdateItemRequest,
             success: IsUpdateItemResponse,
-            errors: [VALIDATION_ERROR, SERVER_ERROR],
             permission: GG_NO_PERMISSIONS,
         },
         ping: { permission: GG_NO_PERMISSIONS },
