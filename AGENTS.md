@@ -677,7 +677,7 @@ jest.mock("./GeocoderService")
 
 // ❌ Listing an error the framework implies (SERVER_ERROR; VALIDATION_ERROR for input; NOT_AUTHORIZED/FORBIDDEN for a permission)
 errors: [NOT_FOUND, SERVER_ERROR]
-// ✅ List only what the handler throws; `redundantErrors(contract)` from @grest-ts/schema finds the rest in a test:
+// ✅ List only what the handler throws (the contract throws at construction otherwise):
 errors: [NOT_FOUND]
 
 // ❌ Importing mockable from testkit

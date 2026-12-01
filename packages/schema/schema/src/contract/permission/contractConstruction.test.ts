@@ -3,7 +3,6 @@ import {GGContractClass, type GGContractMethod} from "../GGContractClass";
 import {GGContractFunction} from "../GGContractFunction";
 import {FORBIDDEN, NOT_AUTHORIZED, VALIDATION_ERROR} from "../standardErrors";
 import {GGDuplexContract} from "../GGDuplexContract";
-import {redundantErrors} from "../redundantErrors";
 import {SERVER_ERROR} from "../ERROR";
 import {GG_NO_PERMISSIONS} from "./GGPermission";
 import {IsString} from "../../schemas/IsString";
@@ -45,18 +44,13 @@ describe("contract construction: implied errors", () => {
             expect(contract.methods.thrown.errors).toEqual([FORBIDDEN, SERVER_ERROR]);
         });
 
-        it("allows a redundant listing, which redundantErrors names", () => {
-            const contract = new GGContractClass("Redundant", {
-                read: {input: IsString, success: IsString, errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR, VALIDATION_ERROR], permission: "items:read"},
+        it("refuses a listing the framework implies", () => {
+            expect(() => new GGContractClass("Redundant", {
+                read: {input: IsString, success: IsString, errors: [NOT_AUTHORIZED, VALIDATION_ERROR], permission: "items:read"},
+            })).toThrow("Contract Redundant.read lists NOT_AUTHORIZED, VALIDATION_ERROR, which the framework implies");
+            expect(() => new GGContractClass("Redundant", {
                 thrown: {success: IsString, errors: [FORBIDDEN, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
-            });
-            expect(redundantErrors(contract)).toEqual([
-                {method: "read", error: "NOT_AUTHORIZED"},
-                {method: "read", error: "FORBIDDEN"},
-                {method: "read", error: "SERVER_ERROR"},
-                {method: "read", error: "VALIDATION_ERROR"},
-                {method: "thrown", error: "SERVER_ERROR"},
-            ]);
+            })).toThrow("Contract Redundant.thrown lists SERVER_ERROR, which the framework implies");
         });
     });
 
@@ -80,17 +74,18 @@ describe("contract construction: implied errors", () => {
             expect(fn.errors).toEqual([SERVER_ERROR, NOT_AUTHORIZED, FORBIDDEN]);
         });
 
-        it("redundantErrors reads a function and a socket contract's connect and both directions", () => {
-            expect(redundantErrors(new GGContractFunction({success: IsString, errors: [SERVER_ERROR]}))).toEqual([{method: "", error: "SERVER_ERROR"}]);
-            const live = new GGDuplexContract("Live", {
+        it("a function and a socket contract's connect and both directions refuse a listing the framework implies", () => {
+            expect(() => new GGContractFunction({success: IsString, errors: [SERVER_ERROR]})).toThrow("Contract function lists SERVER_ERROR")
+            expect(() => new GGDuplexContract("Live", {
                 connect: {errors: [SERVER_ERROR]},
+                clientToServer: {send: {input: IsString}},
+                serverToClient: {push: {input: IsString}},
+            })).toThrow("lists SERVER_ERROR")
+            expect(() => new GGDuplexContract("Live", {
+                connect: {},
                 clientToServer: {send: {input: IsString, errors: [VALIDATION_ERROR]}},
                 serverToClient: {push: {input: IsString}},
-            });
-            expect(redundantErrors(live)).toEqual([
-                {method: "connect", error: "SERVER_ERROR"},
-                {method: "clientToServer.send", error: "VALIDATION_ERROR"},
-            ]);
+            })).toThrow("lists VALIDATION_ERROR")
         });
     });
 

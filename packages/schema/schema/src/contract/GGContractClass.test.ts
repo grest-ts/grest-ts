@@ -33,14 +33,12 @@ describe('GGContractClass', () => {
             expect(contract.methods).toBe(methods);
         });
 
-        it('adds SERVER_ERROR, and VALIDATION_ERROR to each method with input, once', () => {
+        it('adds SERVER_ERROR, and VALIDATION_ERROR to each method with input', () => {
             const contract = new GGContractClass('Implied', {
                 withInput: {input: IsString, errors: [USER_NOT_FOUND], permission: GG_NO_PERMISSIONS},
-                listed: {input: IsString, errors: [VALIDATION_ERROR], permission: GG_NO_PERMISSIONS},
                 noInput: {success: IsString, errors: [USER_NOT_FOUND], permission: GG_NO_PERMISSIONS},
             });
             expect(contract.methods.withInput.errors).toEqual([USER_NOT_FOUND, SERVER_ERROR, VALIDATION_ERROR]);
-            expect(contract.methods.listed.errors).toEqual([VALIDATION_ERROR, SERVER_ERROR]);
             expect(contract.methods.noInput.errors).toEqual([USER_NOT_FOUND, SERVER_ERROR]);
 
             // The client's error union has it for a method with input, listed or not, and only then.

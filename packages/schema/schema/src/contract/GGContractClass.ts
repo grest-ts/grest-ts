@@ -79,24 +79,20 @@ export function frameworkErrors(method: GGContractMethod): ANY_ERROR_CLS[] {
     ];
 }
 
-const LISTED = new WeakMap<GGContractMethod, readonly ANY_ERROR_CLS[]>();
-
-/** The errors the method's own definition listed, before the implied ones were added. */
-export function listedErrors(method: GGContractMethod): readonly ANY_ERROR_CLS[] {
-    return LISTED.get(method) ?? method.errors ?? [];
-}
-
 // One result per definition: a definition shared by several contracts (an extendable socket's connect) stays one object.
 const WITH_IMPLIED = new WeakMap<GGContractMethod, GGContractMethod>();
 
-/** The method with the errors the framework raises for it added (frameworkErrors, its requirements' errors). */
+/** The method with the errors the framework raises for it added (frameworkErrors, its requirements' errors). Listing one
+ *  of frameworkErrors throws: a contract lists only what its handler throws. */
 export function withImpliedErrors<M extends GGContractMethod>(method: M, at: string): M {
     const known = WITH_IMPLIED.get(method);
     if (known) return known as M;
     const listed = method.errors ?? [];
-    const implied = [...frameworkErrors(method), ...requirementErrors(method, at)].filter(e => !listed.includes(e));
+    const framework = frameworkErrors(method);
+    const redundant = listed.filter(e => framework.includes(e));
+    if (redundant.length) throw new Error(`${at} lists ${redundant.map(e => e.TYPE).join(", ")}, which the framework implies`);
+    const implied = [...framework, ...requirementErrors(method, at)].filter(e => !listed.includes(e));
     const result = implied.length ? {...method, errors: [...listed, ...new Set(implied)]} : method;
-    LISTED.set(result, listed);
     WITH_IMPLIED.set(method, result);
     WITH_IMPLIED.set(result, result);
     return result;

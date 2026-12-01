@@ -14,7 +14,6 @@ import {schemaDescriptionToOpenApi} from "../src/schemaDescriptionToOpenApi";
 
 const NOT_FOUND = ERROR.define("NOT_FOUND", 404);
 const UNAUTH = ERROR.define("UNAUTHORIZED", 401);
-const VALIDATION = ERROR.define("VALIDATION_ERROR", 422, IsObject({field: IsString, message: IsString}));
 
 const ItemSchema = IsObject({id: IsNumber, name: IsString});
 const CreateItemInput = IsObject({name: IsString, price: IsNumber});
@@ -35,7 +34,7 @@ const ItemContract = new GGContractClass("ItemApi", {
     create: {
         input: CreateItemInput,
         success: ItemSchema,
-        errors: [VALIDATION, UNAUTH],
+        errors: [UNAUTH],
         permission: GG_NO_PERMISSIONS
     },
     deleteItem: {

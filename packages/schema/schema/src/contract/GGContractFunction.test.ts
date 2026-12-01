@@ -1,5 +1,6 @@
 import {describe, it, expect} from 'vitest';
 import {GGContractFunction} from './GGContractFunction';
+import type {GGContractMethod} from './GGContractClass';
 import {GGPromise} from './GGPromise';
 import {ERROR, SERVER_ERROR} from './ERROR';
 import {IsString} from '../schemas/IsString';
@@ -14,19 +15,18 @@ describe('GGContractFunction', () => {
 
     describe('constructor', () => {
 
-        it('should store the method', () => {
+        it('should store the method with SERVER_ERROR added', () => {
             const method = {
                 success: IsNumber,
-                errors: [SERVER_ERROR],
                 permission: GG_NO_PERMISSIONS,
             };
             const fn = new GGContractFunction(method);
-            expect(fn.method).toBe(method);
+            expect(fn.method).toEqual({...method, errors: [SERVER_ERROR]});
         });
 
         it('adds VALIDATION_ERROR to a method with input', () => {
-            const fn = new GGContractFunction({input: IsString, success: IsNumber, errors: [SERVER_ERROR], permission: GG_NO_PERMISSIONS});
-            expect(fn.method.errors).toEqual([SERVER_ERROR, VALIDATION_ERROR]);
+            const method: GGContractMethod = new GGContractFunction({input: IsString, success: IsNumber, permission: GG_NO_PERMISSIONS}).method;
+            expect(method.errors).toEqual([SERVER_ERROR, VALIDATION_ERROR]);
         });
 
         it('should freeze the instance', () => {

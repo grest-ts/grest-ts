@@ -127,9 +127,9 @@ Built-in error types for common scenarios:
 
 **Implied errors.** The framework adds to every method's `errors`: `SERVER_ERROR`; `VALIDATION_ERROR` for a method
 with `input`; `NOT_AUTHORIZED` and `FORBIDDEN` for a `permission` other than `GG_NO_PERMISSIONS`. List only what your
-handler throws (a `GG_NO_PERMISSIONS` handler that throws `FORBIDDEN` itself lists it). Listing an implied error is
-allowed; `redundantErrors(contract)` names those, for a test that keeps contracts clean. `NOT_AUTHORIZED` and
-`FORBIDDEN` from a wire reach the caller even on a method that doesn't list them.
+handler throws (a `GG_NO_PERMISSIONS` handler that throws `FORBIDDEN` itself lists it): listing an implied error
+throws at construction. `NOT_AUTHORIZED` and `FORBIDDEN` from a wire reach the caller even on a method that doesn't
+list them.
 
 ```typescript
 import {
