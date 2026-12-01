@@ -15,6 +15,9 @@ import {
 import {GGWebSocketSchema} from "@grest-ts/websocket";
 import {CHANNEL_NAME_PATTERN, IsChannelKey} from "../channel/frames";
 
+/** Errors that end a subscription for good; any other is retried. */
+export const PERMANENT_CHANNEL_ERRORS: ReadonlySet<string> = new Set([NOT_FOUND.TYPE, FORBIDDEN.TYPE, NOT_AUTHORIZED.TYPE, VALIDATION_ERROR.TYPE]);
+
 /** The channel protocol version a client announces in its connect query. */
 export const CHANNEL_PROTOCOL_VERSION = 1;
 
@@ -69,12 +72,10 @@ export interface GGChannelSchemaConfig {
 /** Where the browser connects to subscribe to channels: a path and the wires that authenticate the connection. */
 export class GGChannelSchema {
 
-    public readonly path: string
     /** The socket schema underneath; the framework binds and connects it. */
     public readonly ws: GGWebSocketSchema<typeof GGChannelsContract extends GGDuplexContract<infer D> ? D : never>
 
     constructor(config: GGChannelSchemaConfig) {
-        this.path = config.path;
         this.ws = new GGWebSocketSchema({contract: GGChannelsContract, path: config.path, use: config.use});
         Object.freeze(this);
     }

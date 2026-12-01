@@ -69,9 +69,6 @@ export class GGChannel<
     public readonly key?: GGSchema<TKey>
     public readonly params?: GGSchema<TParams>
     public readonly snapshot?: GGSchema<TSnapshot>
-    declare readonly inferKey: TKey
-    declare readonly inferParams: TParams
-    declare readonly inferSnapshot: TSnapshot
 
     constructor(name: string, def: GGChannelDef<TEvents, TKey, TParams, TSnapshot>) {
         if (!CHANNEL_NAME_PATTERN.test(name)) {

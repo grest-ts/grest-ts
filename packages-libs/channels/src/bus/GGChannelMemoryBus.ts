@@ -31,8 +31,8 @@ export class GGChannelMemoryBus implements GGChannelBus {
         };
     }
 
-    /** Hand a message to this process's subscriptions of `subject`. */
-    protected deliver(subject: string, message: GGChannelBusMessage): void {
+    /** @internal Hand a message to this process's subscriptions of `subject` (the testkit's shared bus does). */
+    public deliver(subject: string, message: GGChannelBusMessage): void {
         const set = this.subjects.get(subject);
         if (!set) return;
         for (const handlers of [...set]) {
@@ -44,12 +44,13 @@ export class GGChannelMemoryBus implements GGChannelBus {
         }
     }
 
-    protected hasSubscribers(subject: string): boolean {
+    /** @internal */
+    public hasSubscribers(subject: string): boolean {
         return this.subjects.has(subject);
     }
 
-    /** Signal a gap on this process's subscriptions of `subject`, or of all subjects. */
-    protected signalGap(subject?: string): void {
+    /** @internal Signal a gap on this process's subscriptions of `subject`, or of all subjects. */
+    public signalGap(subject?: string): void {
         const subjects = subject === undefined ? [...this.subjects.keys()] : [subject];
         for (const s of subjects) for (const handlers of [...this.subjects.get(s) ?? []]) handlers.gap();
     }

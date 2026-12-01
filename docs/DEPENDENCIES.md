@@ -84,6 +84,7 @@ flowchart TB
     asyncapi --> websocket
     auth --> http
     auth --> schema
+    channels --> common
     channels --> context
     channels --> http
     channels --> locator
@@ -337,40 +338,40 @@ flowchart TB
     linkStyle 16 stroke:#76B7B2,stroke-width:2px
     linkStyle 17 stroke:#76B7B2,stroke-width:2px
     linkStyle 18 stroke:#76B7B2,stroke-width:2px
-    linkStyle 19 stroke:#B07AA1,stroke-width:2px
+    linkStyle 19 stroke:#76B7B2,stroke-width:2px
     linkStyle 20 stroke:#B07AA1,stroke-width:2px
     linkStyle 21 stroke:#B07AA1,stroke-width:2px
     linkStyle 22 stroke:#B07AA1,stroke-width:2px
-    linkStyle 23 stroke:#FF9DA7,stroke-width:2px
-    linkStyle 24 stroke:#9C755F,stroke-width:2px
+    linkStyle 23 stroke:#B07AA1,stroke-width:2px
+    linkStyle 24 stroke:#FF9DA7,stroke-width:2px
     linkStyle 25 stroke:#9C755F,stroke-width:2px
-    linkStyle 26 stroke:#86BCB6,stroke-width:2px
+    linkStyle 26 stroke:#9C755F,stroke-width:2px
     linkStyle 27 stroke:#86BCB6,stroke-width:2px
     linkStyle 28 stroke:#86BCB6,stroke-width:2px
     linkStyle 29 stroke:#86BCB6,stroke-width:2px
-    linkStyle 30 stroke:#8CD17D,stroke-width:2px
+    linkStyle 30 stroke:#86BCB6,stroke-width:2px
     linkStyle 31 stroke:#8CD17D,stroke-width:2px
     linkStyle 32 stroke:#8CD17D,stroke-width:2px
     linkStyle 33 stroke:#8CD17D,stroke-width:2px
-    linkStyle 34 stroke:#B6992D,stroke-width:2px
+    linkStyle 34 stroke:#8CD17D,stroke-width:2px
     linkStyle 35 stroke:#B6992D,stroke-width:2px
     linkStyle 36 stroke:#B6992D,stroke-width:2px
     linkStyle 37 stroke:#B6992D,stroke-width:2px
-    linkStyle 38 stroke:#499894,stroke-width:2px
-    linkStyle 39 stroke:#D37295,stroke-width:2px
+    linkStyle 38 stroke:#B6992D,stroke-width:2px
+    linkStyle 39 stroke:#499894,stroke-width:2px
     linkStyle 40 stroke:#D37295,stroke-width:2px
-    linkStyle 41 stroke:#A0CBE8,stroke-width:2px
+    linkStyle 41 stroke:#D37295,stroke-width:2px
     linkStyle 42 stroke:#A0CBE8,stroke-width:2px
     linkStyle 43 stroke:#A0CBE8,stroke-width:2px
     linkStyle 44 stroke:#A0CBE8,stroke-width:2px
     linkStyle 45 stroke:#A0CBE8,stroke-width:2px
     linkStyle 46 stroke:#A0CBE8,stroke-width:2px
     linkStyle 47 stroke:#A0CBE8,stroke-width:2px
-    linkStyle 48 stroke:#FFBE7D,stroke-width:2px
+    linkStyle 48 stroke:#A0CBE8,stroke-width:2px
     linkStyle 49 stroke:#FFBE7D,stroke-width:2px
-    linkStyle 50 stroke:#D4A6C8,stroke-width:2px
+    linkStyle 50 stroke:#FFBE7D,stroke-width:2px
     linkStyle 51 stroke:#D4A6C8,stroke-width:2px
-    linkStyle 52 stroke:#4E79A7,stroke-width:2px
+    linkStyle 52 stroke:#D4A6C8,stroke-width:2px
     linkStyle 53 stroke:#4E79A7,stroke-width:2px
     linkStyle 54 stroke:#4E79A7,stroke-width:2px
     linkStyle 55 stroke:#4E79A7,stroke-width:2px
@@ -379,19 +380,19 @@ flowchart TB
     linkStyle 58 stroke:#4E79A7,stroke-width:2px
     linkStyle 59 stroke:#4E79A7,stroke-width:2px
     linkStyle 60 stroke:#4E79A7,stroke-width:2px
-    linkStyle 61 stroke:#F28E2B,stroke-width:2px
+    linkStyle 61 stroke:#4E79A7,stroke-width:2px
     linkStyle 62 stroke:#F28E2B,stroke-width:2px
     linkStyle 63 stroke:#F28E2B,stroke-width:2px
     linkStyle 64 stroke:#F28E2B,stroke-width:2px
-    linkStyle 65 stroke:#E15759,stroke-width:2px
+    linkStyle 65 stroke:#F28E2B,stroke-width:2px
     linkStyle 66 stroke:#E15759,stroke-width:2px
     linkStyle 67 stroke:#E15759,stroke-width:2px
     linkStyle 68 stroke:#E15759,stroke-width:2px
-    linkStyle 69 stroke:#76B7B2,stroke-width:2px
+    linkStyle 69 stroke:#E15759,stroke-width:2px
     linkStyle 70 stroke:#76B7B2,stroke-width:2px
     linkStyle 71 stroke:#76B7B2,stroke-width:2px
     linkStyle 72 stroke:#76B7B2,stroke-width:2px
-    linkStyle 73 stroke:#59A14F,stroke-width:2px
+    linkStyle 73 stroke:#76B7B2,stroke-width:2px
     linkStyle 74 stroke:#59A14F,stroke-width:2px
     linkStyle 75 stroke:#59A14F,stroke-width:2px
     linkStyle 76 stroke:#59A14F,stroke-width:2px
@@ -399,19 +400,19 @@ flowchart TB
     linkStyle 78 stroke:#59A14F,stroke-width:2px
     linkStyle 79 stroke:#59A14F,stroke-width:2px
     linkStyle 80 stroke:#59A14F,stroke-width:2px
-    linkStyle 81 stroke:#EDC948,stroke-width:2px
+    linkStyle 81 stroke:#59A14F,stroke-width:2px
     linkStyle 82 stroke:#EDC948,stroke-width:2px
     linkStyle 83 stroke:#EDC948,stroke-width:2px
     linkStyle 84 stroke:#EDC948,stroke-width:2px
-    linkStyle 85 stroke:#B07AA1,stroke-width:2px
+    linkStyle 85 stroke:#EDC948,stroke-width:2px
     linkStyle 86 stroke:#B07AA1,stroke-width:2px
     linkStyle 87 stroke:#B07AA1,stroke-width:2px
-    linkStyle 88 stroke:#FF9DA7,stroke-width:2px
+    linkStyle 88 stroke:#B07AA1,stroke-width:2px
     linkStyle 89 stroke:#FF9DA7,stroke-width:2px
     linkStyle 90 stroke:#FF9DA7,stroke-width:2px
     linkStyle 91 stroke:#FF9DA7,stroke-width:2px
     linkStyle 92 stroke:#FF9DA7,stroke-width:2px
-    linkStyle 93 stroke:#9C755F,stroke-width:2px
+    linkStyle 93 stroke:#FF9DA7,stroke-width:2px
     linkStyle 94 stroke:#9C755F,stroke-width:2px
     linkStyle 95 stroke:#9C755F,stroke-width:2px
     linkStyle 96 stroke:#9C755F,stroke-width:2px
@@ -419,27 +420,27 @@ flowchart TB
     linkStyle 98 stroke:#9C755F,stroke-width:2px
     linkStyle 99 stroke:#9C755F,stroke-width:2px
     linkStyle 100 stroke:#9C755F,stroke-width:2px
-    linkStyle 101 stroke:#BAB0AC,stroke-width:2px
-    linkStyle 102 stroke:#86BCB6,stroke-width:2px
+    linkStyle 101 stroke:#9C755F,stroke-width:2px
+    linkStyle 102 stroke:#BAB0AC,stroke-width:2px
     linkStyle 103 stroke:#86BCB6,stroke-width:2px
-    linkStyle 104 stroke:#8CD17D,stroke-width:2px
+    linkStyle 104 stroke:#86BCB6,stroke-width:2px
     linkStyle 105 stroke:#8CD17D,stroke-width:2px
     linkStyle 106 stroke:#8CD17D,stroke-width:2px
-    linkStyle 107 stroke:#B6992D,stroke-width:2px
+    linkStyle 107 stroke:#8CD17D,stroke-width:2px
     linkStyle 108 stroke:#B6992D,stroke-width:2px
-    linkStyle 109 stroke:#499894,stroke-width:2px
+    linkStyle 109 stroke:#B6992D,stroke-width:2px
     linkStyle 110 stroke:#499894,stroke-width:2px
     linkStyle 111 stroke:#499894,stroke-width:2px
-    linkStyle 112 stroke:#D37295,stroke-width:2px
+    linkStyle 112 stroke:#499894,stroke-width:2px
     linkStyle 113 stroke:#D37295,stroke-width:2px
     linkStyle 114 stroke:#D37295,stroke-width:2px
     linkStyle 115 stroke:#D37295,stroke-width:2px
     linkStyle 116 stroke:#D37295,stroke-width:2px
     linkStyle 117 stroke:#D37295,stroke-width:2px
     linkStyle 118 stroke:#D37295,stroke-width:2px
-    linkStyle 119 stroke:#A0CBE8,stroke-width:2px
+    linkStyle 119 stroke:#D37295,stroke-width:2px
     linkStyle 120 stroke:#A0CBE8,stroke-width:2px
-    linkStyle 121 stroke:#FFBE7D,stroke-width:2px
+    linkStyle 121 stroke:#A0CBE8,stroke-width:2px
     linkStyle 122 stroke:#FFBE7D,stroke-width:2px
     linkStyle 123 stroke:#FFBE7D,stroke-width:2px
     linkStyle 124 stroke:#FFBE7D,stroke-width:2px
@@ -447,11 +448,11 @@ flowchart TB
     linkStyle 126 stroke:#FFBE7D,stroke-width:2px
     linkStyle 127 stroke:#FFBE7D,stroke-width:2px
     linkStyle 128 stroke:#FFBE7D,stroke-width:2px
-    linkStyle 129 stroke:#D4A6C8,stroke-width:2px
+    linkStyle 129 stroke:#FFBE7D,stroke-width:2px
     linkStyle 130 stroke:#D4A6C8,stroke-width:2px
     linkStyle 131 stroke:#D4A6C8,stroke-width:2px
     linkStyle 132 stroke:#D4A6C8,stroke-width:2px
-    linkStyle 133 stroke:#F28E2B,stroke-width:2px
+    linkStyle 133 stroke:#D4A6C8,stroke-width:2px
     linkStyle 134 stroke:#F28E2B,stroke-width:2px
     linkStyle 135 stroke:#F28E2B,stroke-width:2px
     linkStyle 136 stroke:#F28E2B,stroke-width:2px
@@ -459,17 +460,17 @@ flowchart TB
     linkStyle 138 stroke:#F28E2B,stroke-width:2px
     linkStyle 139 stroke:#F28E2B,stroke-width:2px
     linkStyle 140 stroke:#F28E2B,stroke-width:2px
-    linkStyle 141 stroke:#76B7B2,stroke-width:2px
+    linkStyle 141 stroke:#F28E2B,stroke-width:2px
     linkStyle 142 stroke:#76B7B2,stroke-width:2px
-    linkStyle 143 stroke:#59A14F,stroke-width:2px
-    linkStyle 144 stroke:#EDC948,stroke-width:2px
+    linkStyle 143 stroke:#76B7B2,stroke-width:2px
+    linkStyle 144 stroke:#59A14F,stroke-width:2px
     linkStyle 145 stroke:#EDC948,stroke-width:2px
     linkStyle 146 stroke:#EDC948,stroke-width:2px
     linkStyle 147 stroke:#EDC948,stroke-width:2px
     linkStyle 148 stroke:#EDC948,stroke-width:2px
-    linkStyle 149 stroke:#B07AA1,stroke-width:2px
+    linkStyle 149 stroke:#EDC948,stroke-width:2px
     linkStyle 150 stroke:#B07AA1,stroke-width:2px
-    linkStyle 151 stroke:#9C755F,stroke-width:2px
+    linkStyle 151 stroke:#B07AA1,stroke-width:2px
     linkStyle 152 stroke:#9C755F,stroke-width:2px
     linkStyle 153 stroke:#9C755F,stroke-width:2px
     linkStyle 154 stroke:#9C755F,stroke-width:2px
@@ -479,8 +480,8 @@ flowchart TB
     linkStyle 158 stroke:#9C755F,stroke-width:2px
     linkStyle 159 stroke:#9C755F,stroke-width:2px
     linkStyle 160 stroke:#9C755F,stroke-width:2px
-    linkStyle 161 stroke:#BAB0AC,stroke-width:2px
-    linkStyle 162 stroke:#86BCB6,stroke-width:2px
+    linkStyle 161 stroke:#9C755F,stroke-width:2px
+    linkStyle 162 stroke:#BAB0AC,stroke-width:2px
     linkStyle 163 stroke:#86BCB6,stroke-width:2px
     linkStyle 164 stroke:#86BCB6,stroke-width:2px
     linkStyle 165 stroke:#86BCB6,stroke-width:2px
@@ -500,12 +501,12 @@ flowchart TB
     linkStyle 179 stroke:#86BCB6,stroke-width:2px
     linkStyle 180 stroke:#86BCB6,stroke-width:2px
     linkStyle 181 stroke:#86BCB6,stroke-width:2px
-    linkStyle 182 stroke:#8CD17D,stroke-width:2px
+    linkStyle 182 stroke:#86BCB6,stroke-width:2px
     linkStyle 183 stroke:#8CD17D,stroke-width:2px
-    linkStyle 184 stroke:#B6992D,stroke-width:2px
+    linkStyle 184 stroke:#8CD17D,stroke-width:2px
     linkStyle 185 stroke:#B6992D,stroke-width:2px
     linkStyle 186 stroke:#B6992D,stroke-width:2px
-    linkStyle 187 stroke:#499894,stroke-width:2px
+    linkStyle 187 stroke:#B6992D,stroke-width:2px
     linkStyle 188 stroke:#499894,stroke-width:2px
     linkStyle 189 stroke:#499894,stroke-width:2px
     linkStyle 190 stroke:#499894,stroke-width:2px
@@ -514,6 +515,7 @@ flowchart TB
     linkStyle 193 stroke:#499894,stroke-width:2px
     linkStyle 194 stroke:#499894,stroke-width:2px
     linkStyle 195 stroke:#499894,stroke-width:2px
+    linkStyle 196 stroke:#499894,stroke-width:2px
 ```
 
 ---
@@ -621,6 +623,7 @@ flowchart TB
         channels["channels 🟢🌐"]
     end
     subgraph Dependencies[" "]
+        common["common 🟢🌐"]
         context["context 🟢🌐"]
         http["http 🟢🌐"]
         locator["locator 🟢"]
@@ -630,6 +633,7 @@ flowchart TB
         websocket["websocket 🟢🌐"]
     end
     testkit-vitest --> channels
+    channels --> common
     channels --> context
     channels --> http
     channels --> locator
@@ -639,6 +643,7 @@ flowchart TB
     channels --> websocket
     style channels fill:#76B7B2,stroke:#76B7B2,color:#fff
     style testkit-vitest fill:#86BCB6,stroke:#86BCB6,color:#fff
+    style common fill:#EDC948,stroke:#EDC948,color:#fff
     style context fill:#9C755F,stroke:#9C755F,color:#fff
     style http fill:#59A14F,stroke:#59A14F,color:#fff
     style locator fill:#BAB0AC,stroke:#BAB0AC,color:#fff
@@ -654,6 +659,7 @@ flowchart TB
     linkStyle 5 stroke:#76B7B2,stroke-width:2px
     linkStyle 6 stroke:#76B7B2,stroke-width:2px
     linkStyle 7 stroke:#76B7B2,stroke-width:2px
+    linkStyle 8 stroke:#76B7B2,stroke-width:2px
 ```
 
 ### Cli
@@ -671,6 +677,7 @@ flowchart TB
 ```mermaid
 flowchart TB
     subgraph Dependents[" "]
+        channels["channels 🟢🌐"]
         config["config 🟢"]
         context["context 🟢🌐"]
         discovery-local["discovery-local 🟢"]
@@ -691,6 +698,7 @@ flowchart TB
     subgraph Package[" "]
         common["common 🟢🌐"]
     end
+    channels --> common
     config --> common
     context --> common
     discovery-local --> common
@@ -708,6 +716,7 @@ flowchart TB
     testkit-vitest --> common
     websocket --> common
     style common fill:#EDC948,stroke:#EDC948,color:#fff
+    style channels fill:#76B7B2,stroke:#76B7B2,color:#fff
     style config fill:#B07AA1,stroke:#B07AA1,color:#fff
     style context fill:#9C755F,stroke:#9C755F,color:#fff
     style discovery-local fill:#A0CBE8,stroke:#A0CBE8,color:#fff
@@ -724,22 +733,23 @@ flowchart TB
     style testkit fill:#9C755F,stroke:#9C755F,color:#fff
     style testkit-vitest fill:#86BCB6,stroke:#86BCB6,color:#fff
     style websocket fill:#499894,stroke:#499894,color:#fff
-    linkStyle 0 stroke:#B07AA1,stroke-width:2px
-    linkStyle 1 stroke:#9C755F,stroke-width:2px
-    linkStyle 2 stroke:#A0CBE8,stroke-width:2px
-    linkStyle 3 stroke:#4E79A7,stroke-width:2px
-    linkStyle 4 stroke:#59A14F,stroke-width:2px
-    linkStyle 5 stroke:#EDC948,stroke-width:2px
-    linkStyle 6 stroke:#FF9DA7,stroke-width:2px
-    linkStyle 7 stroke:#BAB0AC,stroke-width:2px
-    linkStyle 8 stroke:#B6992D,stroke-width:2px
-    linkStyle 9 stroke:#A0CBE8,stroke-width:2px
-    linkStyle 10 stroke:#F28E2B,stroke-width:2px
-    linkStyle 11 stroke:#76B7B2,stroke-width:2px
-    linkStyle 12 stroke:#B07AA1,stroke-width:2px
-    linkStyle 13 stroke:#9C755F,stroke-width:2px
-    linkStyle 14 stroke:#86BCB6,stroke-width:2px
-    linkStyle 15 stroke:#499894,stroke-width:2px
+    linkStyle 0 stroke:#76B7B2,stroke-width:2px
+    linkStyle 1 stroke:#B07AA1,stroke-width:2px
+    linkStyle 2 stroke:#9C755F,stroke-width:2px
+    linkStyle 3 stroke:#A0CBE8,stroke-width:2px
+    linkStyle 4 stroke:#4E79A7,stroke-width:2px
+    linkStyle 5 stroke:#59A14F,stroke-width:2px
+    linkStyle 6 stroke:#EDC948,stroke-width:2px
+    linkStyle 7 stroke:#FF9DA7,stroke-width:2px
+    linkStyle 8 stroke:#BAB0AC,stroke-width:2px
+    linkStyle 9 stroke:#B6992D,stroke-width:2px
+    linkStyle 10 stroke:#A0CBE8,stroke-width:2px
+    linkStyle 11 stroke:#F28E2B,stroke-width:2px
+    linkStyle 12 stroke:#76B7B2,stroke-width:2px
+    linkStyle 13 stroke:#B07AA1,stroke-width:2px
+    linkStyle 14 stroke:#9C755F,stroke-width:2px
+    linkStyle 15 stroke:#86BCB6,stroke-width:2px
+    linkStyle 16 stroke:#499894,stroke-width:2px
 ```
 
 ### Config

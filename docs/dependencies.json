@@ -890,6 +890,10 @@
     },
     {
       "from": "channels",
+      "to": "common"
+    },
+    {
+      "from": "channels",
       "to": "context"
     },
     {

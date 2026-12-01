@@ -7,12 +7,6 @@ import {GGChannelsIPC} from "./GGChannelsIPC";
 // Inside a test runtime, a memory bus publishes through the runner's GGChannelsTestBus, so every runtime of the test
 // shares it. Outside one (a plain unit test) it stays in-process.
 
-type BusInternals = {
-    deliver(subject: string, message: GGChannelBusMessage): void
-    signalGap(subject?: string): void
-    hasSubscribers(subject: string): boolean
-};
-
 const busesByWorker = new WeakMap<GGTestRuntimeWorker, Set<GGChannelMemoryBus>>();
 const localPublish = GGChannelMemoryBus.prototype.publish;
 const localSubscribe = GGChannelMemoryBus.prototype.subscribe;
@@ -39,7 +33,7 @@ GGChannelMemoryBus.prototype.subscribe = function (this: GGChannelMemoryBus, sub
         whenLive: () => live,
         close: () => {
             local.close();
-            if ((this as unknown as BusInternals).hasSubscribers(subject)) return;
+            if (this.hasSubscribers(subject)) return;
             void worker.ipcClient.sendFrameworkRequest(GGChannelsIPC.test.unsubscribe, {runtimeId, subject}).catch(() => {
                 // The runner may already be gone when a runtime tears down; nothing is left to unsubscribe from.
             });
@@ -51,14 +45,14 @@ GGTestRuntimeWorker.onBeforeRuntimeStart(() => {
     const worker = GG_TEST_RUNTIME_WORKER.get();
     worker.ipcClient.onFrameworkRequest(GGChannelsIPC.worker.deliver, async ({subject, message}) => {
         worker.runtime.scope.run(() => {
-            for (const bus of busesByWorker.get(worker) ?? []) (bus as unknown as BusInternals).deliver(subject, message);
+            for (const bus of busesByWorker.get(worker) ?? []) bus.deliver(subject, message);
         });
     });
     worker.ipcClient.onFrameworkRequest(GGChannelsIPC.worker.gap, async ({subject}) => {
         worker.runtime.scope.run(() => {
-            for (const bus of busesByWorker.get(worker) ?? []) (bus as unknown as BusInternals).signalGap(subject);
+            for (const bus of busesByWorker.get(worker) ?? []) bus.signalGap(subject);
         });
     });
     worker.ipcClient.onFrameworkRequest(GGChannelsIPC.worker.address, async () =>
-        boundServers(worker.runtime.scope).map(http => ({host: http.host, port: http.port!})));
+        boundServers(worker.runtime.scope).flatMap(http => http.port === undefined ? [] : [{host: http.host, port: http.port}]));
 });

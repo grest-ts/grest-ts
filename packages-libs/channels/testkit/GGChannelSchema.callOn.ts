@@ -12,7 +12,8 @@ import {
     singleRuntime,
 } from "@grest-ts/testkit";
 import type {GGChannel, GGChannelEventData} from "../src/channel/GGChannel";
-import {GGChannelClient, GGChannelParams, GGChannelSubscription} from "../src/client/GGChannelClient";
+import {withTimeout} from "@grest-ts/common";
+import {GGChannelClient, GGChannelParams} from "../src/client/GGChannelClient";
 import {GGChannelSchema} from "../src/schema/GGChannelSchema";
 import {GGChannelsIPC} from "./GGChannelsIPC";
 import {GGChannelsTestBus} from "./GGChannelsTestBus";
@@ -81,41 +82,40 @@ async function openFeed(schema: GGChannelSchema, ctx: GGContext, target: GGTestR
     }
     const client = new GGChannelClient(schema, {url, logMode: GGWsLogMode.OFF});
     const feed = new Feed(runner, client, channel);
-    await ctx.run(() => new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`No snapshot for channel ${channel.name} within ${SUBSCRIBE_TIMEOUT_MS} ms`)), SUBSCRIBE_TIMEOUT_MS);
+    const subscribed = ctx.run(() => new Promise<void>((resolve, reject) => {
         const handlers: Record<string, (data: unknown) => void> = {
             snapshot: (data) => {
-                feed.snapshot = data;
                 feed.snapshots.push(data);
-                clearTimeout(timer);
                 resolve();
             },
         };
         for (const event of Object.keys(channel.events.methods)) handlers[event] = (data) => feed.onEvent(event, data);
-        feed.subscription = client.subscribe(channel, params as any, handlers as any, {
+        client.subscribe(channel, params as any, handlers as any, {
             onError: (error: ERROR<any, any>) => {
                 feed.error = error;
-                clearTimeout(timer);
                 reject(error);
             },
         });
-    }).catch(error => {
+    }));
+    await withTimeout(subscribed, SUBSCRIBE_TIMEOUT_MS, `No snapshot for channel ${channel.name} within ${SUBSCRIBE_TIMEOUT_MS} ms`).catch(error => {
         client.close();
         throw error;
-    }));
+    });
     return feed;
 }
 
 class Feed {
-    public snapshot: unknown;
     public readonly snapshots: unknown[] = [];
     public error?: ERROR<any, any>;
     public readonly received: GGChannelFeedEvent[] = [];
     public readonly expect: Record<string, GGMockWith>;
-    public subscription?: GGChannelSubscription;
     public readonly interceptors = new Set<FeedEventInterceptor>();
     private readonly runner: GGTestRunner;
     private readonly client: GGChannelClient;
+
+    public get snapshot(): unknown {
+        return this.snapshots[this.snapshots.length - 1];
+    }
 
     constructor(runner: GGTestRunner, client: GGChannelClient, channel: GGChannel<any, any, any, any>) {
         this.runner = runner;
