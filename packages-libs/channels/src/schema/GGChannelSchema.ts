@@ -1,7 +1,6 @@
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {
     FORBIDDEN,
-    GG_NO_PERMISSIONS,
     GGDuplexContract,
     IsNumber,
     IsObject,
@@ -43,22 +42,21 @@ export const GGChannelsContract = new GGDuplexContract("GGChannels", {
             input: IsChannelSubscribe,
             success: IsObject({key: IsChannelKey}),
             errors: [NOT_FOUND, NOT_AUTHORIZED, FORBIDDEN],
-            permission: GG_NO_PERMISSIONS,
         },
-        unsubscribe: {input: IsChannelId, permission: GG_NO_PERMISSIONS},
-        resync: {input: IsChannelId, permission: GG_NO_PERMISSIONS},
+        unsubscribe: {input: IsChannelId},
+        resync: {input: IsChannelId},
         /** A round trip: every frame the server sent before answering has arrived when the answer does. */
-        flush: {success: IsObject({}), permission: GG_NO_PERMISSIONS},
+        flush: {success: IsObject({})},
     },
     serverToClient: {
         /** An event, shared by every connection with a synced subscription to its key: `{t, k, m, h?}`. */
-        e: {input: IsUnknown, permission: GG_NO_PERMISSIONS},
+        e: {input: IsUnknown},
         /** A snapshot for subscription `i` of key `k`: `{i, k, a?, d?}`; `a` when it replaces every listener's state. */
-        s: {input: IsUnknown, permission: GG_NO_PERMISSIONS},
+        s: {input: IsUnknown},
         /** An event queued while subscription `i` was syncing, delivered after its snapshot: `{i, m, h?}`. */
-        q: {input: IsUnknown, permission: GG_NO_PERMISSIONS},
+        q: {input: IsUnknown},
         /** Subscription `i` failed: `{i, error, permanent}`. Permanent ends it; otherwise the client resyncs. */
-        x: {input: IsUnknown, permission: GG_NO_PERMISSIONS},
+        x: {input: IsUnknown},
     },
 });
 
@@ -75,7 +73,12 @@ export class GGChannelSchema {
     public readonly ws: GGWebSocketSchema<typeof GGChannelsContract extends GGDuplexContract<infer D> ? D : never>
 
     constructor(config: GGChannelSchemaConfig) {
-        this.ws = new GGWebSocketSchema({contract: GGChannelsContract, path: config.path, use: config.use});
+        this.ws = new GGWebSocketSchema({
+            contract: GGChannelsContract,
+            path: config.path,
+            use: config.use,
+            frameworkOwned: true,
+        });
         Object.freeze(this);
     }
 }

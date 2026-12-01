@@ -41,8 +41,13 @@ export interface GGChannelFeed<C extends GGChannel<any, any, any, any>> {
     readonly received: GGChannelFeedEvent[]
     /** One expectation per event, for `.with()` / `.waitFor()`: `feed.expect.added.toMatchObject({...})`. */
     readonly expect: {[K in keyof Events<C>]: GGMockWith<GGChannelEventData<Events<C>[K]>, void, never>}
-    /** Resolves once everything published so far has reached this feed, so "nothing arrived" can be asserted. */
+    /**
+     * Resolves once everything published so far (and awaited by whoever published it) has reached this feed, so
+     * "nothing arrived" can be asserted.
+     */
     settle(): Promise<void>
+    /** Drop the socket and connect again, as a network blip would: the feed resubscribes and gets a fresh snapshot. */
+    reconnect(): void
     close(): void
 }
 
@@ -82,6 +87,7 @@ async function openFeed(schema: GGChannelSchema, ctx: GGContext, target: GGTestR
     }
     const client = new GGChannelClient(schema, {url, logMode: GGWsLogMode.OFF});
     const feed = new Feed(runner, client, channel);
+    runner.getExtensionInstance(GGChannelsTestBus).feeds.add(feed);
     const subscribed = ctx.run(() => new Promise<void>((resolve, reject) => {
         const handlers: Record<string, (data: unknown) => void> = {
             snapshot: (data) => {
@@ -90,12 +96,14 @@ async function openFeed(schema: GGChannelSchema, ctx: GGContext, target: GGTestR
             },
         };
         for (const event of Object.keys(channel.events.methods)) handlers[event] = (data) => feed.onEvent(event, data);
-        client.subscribe(channel, params as any, handlers as any, {
+        const options = {
             onError: (error: ERROR<any, any>) => {
                 feed.error = error;
                 reject(error);
             },
-        });
+        };
+        const args = channel.params ? [params, handlers, options] : [handlers, options];
+        (client.subscribe as (channel: unknown, ...args: unknown[]) => unknown)(channel, ...args);
     }));
     await withTimeout(subscribed, SUBSCRIBE_TIMEOUT_MS, `No snapshot for channel ${channel.name} within ${SUBSCRIBE_TIMEOUT_MS} ms`).catch(error => {
         client.close();
@@ -134,6 +142,11 @@ class Feed {
         for (const interceptor of this.interceptors) {
             if (interceptor.event === event) void interceptor.onRequest(data);
         }
+    }
+
+    /** Drop the socket and connect again, as a network blip would: the feed resubscribes and gets a fresh snapshot. */
+    public reconnect(): void {
+        this.client.reconnect();
     }
 
     public async settle(): Promise<void> {

@@ -1,6 +1,6 @@
 import {BroadcastSocketApi} from "../api/BroadcastSocketApi"
 
-/** Answers requestSnapshot after `delayMs`, so a test can wait for a message that arrives after its action ended. */
+/** Answers requestSnapshot after `delayMs`, so a test can wait for a message that arrives after its action ended; pushInvalid makes a push fail unawaited. */
 export class BroadcastSocketService {
 
     private readonly values: number[] = []
@@ -16,6 +16,9 @@ export class BroadcastSocketService {
             publish: async ({value}) => {
                 this.values.push(value)
                 await outgoing.onValue({value})
+            },
+            pushInvalid: async () => {
+                void outgoing.onValue({value: "not a number" as unknown as number})
             },
         })
     }

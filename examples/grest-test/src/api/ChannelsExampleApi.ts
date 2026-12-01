@@ -1,8 +1,8 @@
 import {GGContextKey, GGOutbound, GGInbound, GGTransportMiddleware} from "@grest-ts/context"
-import {GGHttpSchema, GGRpc} from "@grest-ts/http"
+import {GGHeader, GGHttpSchema, GGRpc} from "@grest-ts/http"
+import {GGInternalOnly} from "@grest-ts/service-auth"
 import {GGChannel, GGChannelSchema, IsChannelFrame, IsChannelKey, IsChannelSnapshot} from "@grest-ts/channels"
 import {
-    GG_NO_PERMISSIONS,
     GGContractClass,
     IsArray,
     IsNumber,
@@ -72,26 +72,27 @@ export const ChannelSocket = new GGChannelSchema({path: "/channels", use: [Chann
 
 // --- The app's own HTTP contracts ---
 
+/** The app's API: who acts comes from the session (the same middleware as the socket), never from the input. */
 export const OrdersApi = new GGHttpSchema({
     contract: new GGContractClass("OrdersApi", {
         create: {
-            input: IsObject({tenant: IsString, listId: IsNumber, title: IsString}),
+            input: IsObject({listId: IsNumber, title: IsString}),
             success: IsOrder,
-            permission: GG_NO_PERMISSIONS,
+            errors: [NOT_AUTHORIZED],
         },
         remove: {
-            input: IsObject({tenant: IsString, listId: IsNumber, id: IsNumber}),
-            errors: [NOT_FOUND],
-            permission: GG_NO_PERMISSIONS,
+            input: IsObject({listId: IsNumber, id: IsNumber}),
+            errors: [NOT_FOUND, NOT_AUTHORIZED],
         },
-        notice: {input: IsObject({user: IsString}), permission: GG_NO_PERMISSIONS},
-        /** Takes `user`'s access to a list away, and ends their subscriptions to it on every socket instance. */
+        notice: {input: IsObject({user: IsString}), errors: [NOT_AUTHORIZED]},
+        /** Takes `user`'s access to a list of the caller's tenant away, and ends their subscriptions to it on every socket instance. */
         revokeAccess: {
-            input: IsObject({tenant: IsString, listId: IsNumber, user: IsString}),
-            permission: GG_NO_PERMISSIONS,
+            input: IsObject({listId: IsNumber, user: IsString}),
+            errors: [NOT_AUTHORIZED],
         },
     }),
     pathPrefix: "api/orders",
+    use: [ChannelUserMiddleware],
     routes: {
         create: GGRpc.POST("create"),
         remove: GGRpc.POST("remove"),
@@ -100,31 +101,34 @@ export const OrdersApi = new GGHttpSchema({
     },
 })
 
-/** Service → socket server: publish frames. Internal in a real app (GGInternalOnly + a shared-secret wire). */
+/** The secret the services present to each other on the two internal contracts below. */
+export const CHANNELS_INTERNAL_SECRET = new GGHeader("x-channels-secret")
+
+/** Service → socket server: publish frames. Internal only: anyone who can call it can push to every subscriber. */
 export const ChannelNotifyApi = new GGHttpSchema({
     contract: new GGContractClass("ChannelNotifyApi", {
-        publish: {input: IsObject({frames: IsArray(IsChannelFrame).maxLength(500)}), permission: GG_NO_PERMISSIONS},
+        publish: {input: IsObject({frames: IsArray(IsChannelFrame).maxLength(500)}), errors: [NOT_AUTHORIZED]},
     }),
     pathPrefix: "internal/channels",
+    use: [GGInternalOnly, CHANNELS_INTERNAL_SECRET],
     routes: {publish: GGRpc.POST("publish")},
 })
 
-/** Socket server → the service that owns the data: who may subscribe to what, and the current state. */
+/** Socket server → the service that owns the data: who may subscribe to what (for the user the socket server vouches for), and the state. */
 export const ChannelBackchannelApi = new GGHttpSchema({
     contract: new GGContractClass("ChannelBackchannelApi", {
         resolve: {
             input: IsObject({channel: IsString, params: IsUnknown, user: IsChannelUser}),
-            success: IsObject({key: IsChannelKey, tags: IsRecord(IsString, IsString)}),
-            errors: [NOT_FOUND],
-            permission: GG_NO_PERMISSIONS,
+            success: IsObject({key: IsChannelKey, tags: IsRecord(IsString, IsString).orUndefined}),
+            errors: [NOT_FOUND, NOT_AUTHORIZED],
         },
         snapshot: {
             input: IsObject({channel: IsString, key: IsChannelKey}),
             success: IsObject({snapshot: IsChannelSnapshot}),
-            errors: [NOT_FOUND],
-            permission: GG_NO_PERMISSIONS,
+            errors: [NOT_FOUND, NOT_AUTHORIZED],
         },
     }),
     pathPrefix: "internal/channel-backchannel",
+    use: [GGInternalOnly, CHANNELS_INTERNAL_SECRET],
     routes: {resolve: GGRpc.POST("resolve"), snapshot: GGRpc.POST("snapshot")},
 })

@@ -1,6 +1,6 @@
-import {GGContractClass, IsArray, IsNumber, IsObject, IsString, VALIDATION_ERROR} from "@grest-ts/schema";
+import {GGContractClass, IsArray, IsNumber, IsObject, IsString, NOT_FOUND, VALIDATION_ERROR} from "@grest-ts/schema";
 import {canonicalJson} from "./canonicalKey";
-import {GGChannel} from "./GGChannel";
+import {GGChannel, GGChannelRouter} from "./GGChannel";
 import {GGChannelSnapshot} from "./frames";
 
 const IsItem = IsObject({id: IsNumber, title: IsString});
@@ -57,7 +57,8 @@ describe("canonical key", () => {
 
     test("a channel without a key has the empty key", () => {
         const Global = new GGChannel("global", {events: new GGContractClass("GlobalEvents", {changed: {}})});
-        expect(Global.keyOf(undefined)).toBe("");
+        expect(Global.keyOf()).toBe("");
+        expect(Global.frame().changed()).toEqual({v: 1, t: "global", k: "", m: '{"e":"changed"}'});
     });
 });
 
@@ -73,14 +74,14 @@ describe("frames", () => {
     });
 
     test("version and headers ride along", () => {
-        const frame = ListChannel.frame({tenant: "t1", listId: 7}, {version: 3, headers: {traceparent: "00-a"}}).cleared();
-        expect(frame).toMatchObject({m: '{"e":"cleared","ver":3}', h: {traceparent: "00-a"}});
+        const frame = ListChannel.frame({tenant: "t1", listId: 7}, {version: {id: 5, v: 3}, headers: {traceparent: "00-a"}}).cleared();
+        expect(frame).toMatchObject({m: '{"e":"cleared","ver":{"id":5,"v":3}}', h: {traceparent: "00-a"}});
     });
 
     test("control frames", () => {
         const builder = ListChannel.frame({tenant: "t1", listId: 7});
         expect(builder.resync()).toEqual({v: 1, t: "orders.list", k: '{"listId":7,"tenant":"t1"}', c: "resync"});
-        expect(builder.revoke({userId: "u1"})).toMatchObject({c: "revoke", h: {userId: "u1"}});
+        expect(builder.revoke({userId: "u1"})).toMatchObject({c: "revoke", r: {userId: "u1"}});
     });
 
     test("snapshots are validated and encoded", () => {
@@ -91,6 +92,26 @@ describe("frames", () => {
     test("a channel without a snapshot schema has none", () => {
         const Ping = new GGChannel("ping", {events: new GGContractClass("PingEvents", {changed: {}}), key: IsString});
         expect(Ping.snapshotOf(undefined)).toBe(GGChannelSnapshot.none);
+    });
+
+    test("handle(): params are parsed, the key and snapshot encoded", async () => {
+        const handled = ListChannel.handle<{tenant: string}>({
+            resolve: ({listId}, user) => ({key: {tenant: user.tenant, listId}, tags: {tenant: user.tenant}}),
+            snapshot: ({listId}) => ({items: [{id: listId, title: "x"}]}),
+        });
+        expect(await handled.resolve({listId: 7}, {tenant: "t1"})).toEqual({key: '{"listId":7,"tenant":"t1"}', tags: {tenant: "t1"}});
+        await expect(handled.resolve({listId: "x"}, {tenant: "t1"})).rejects.toThrow();
+        expect(await handled.snapshot(ListChannel.keyOf({tenant: "t1", listId: 7}))).toEqual({d: '{"items":[{"id":7,"title":"x"}]}'});
+        expect(() => ListChannel.handle({resolve: () => ({key: {tenant: "t", listId: 1}})})).toThrow(/needs snapshot/);
+    });
+
+    test("a router sends each channel to its handler; an unknown one is NOT_FOUND", async () => {
+        const router = new GGChannelRouter([ListChannel.handle<{tenant: string}>({
+            resolve: ({listId}, user) => ({key: {tenant: user.tenant, listId}}),
+            snapshot: () => ({items: []}),
+        })]);
+        expect((await router.resolve("orders.list", {listId: 1}, {tenant: "t"})).key).toBe('{"listId":1,"tenant":"t"}');
+        await expect(router.resolve("nope", {}, {tenant: "t"})).rejects.toBeInstanceOf(NOT_FOUND);
     });
 
     test("reserved event names and non-event methods are refused", () => {

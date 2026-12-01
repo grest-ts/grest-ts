@@ -31,6 +31,8 @@ interface HttpSchemaLike {
 interface WebSocketSchemaLike {
     name: string
     middlewares: readonly GGTransportMiddleware[]
+    /** Its methods authorize elsewhere: they take no part in strict mode. */
+    frameworkOwned?: boolean
     contract: {
         connect: {method: GGContractMethod}
         // Absent on byte-stream (raw) schemas — they carry only `connect`.
@@ -88,7 +90,7 @@ export function checkPermissionsAtStart(
             surfaces.push({label: `${ws.name} (connect)`, permission: connectPermission, hasWire})
         }
         const clientToServer = ws.contract.clientToServer?.methods
-        if (clientToServer) {
+        if (clientToServer && !ws.frameworkOwned) {
             for (const name of Object.keys(clientToServer)) {
                 surfaces.push({label: `${ws.name}.${name}`, permission: clientToServer[name].permission, hasWire})
             }

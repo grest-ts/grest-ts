@@ -16,7 +16,7 @@ export type GGChannelKey = typeof IsChannelKey.infer;
 /**
  * One publish, as `GGChannel.frame(key)` produces it: validated and encoded where the data is produced, then carried
  * opaquely by the app's own HTTP contract and the socket service. `m` is the encoded event; `c` a control instead of
- * one (`resync` every subscriber of the key, or `revoke` the subscriptions whose resolve tags match `h`); `h` headers
+ * one (`resync` every subscriber of the key, or `revoke` the subscriptions whose resolve tags match `r`); `h` headers
  * passed through untouched to the browser (e.g. `traceparent`). New fields go into `h`.
  */
 export const IsChannelFrame = IsObject({
@@ -26,6 +26,7 @@ export const IsChannelFrame = IsObject({
     m: IsString.maxLength(MAX_MESSAGE_CHARS).orUndefined,
     c: IsLiteral("resync", "revoke").orUndefined,
     h: IsRecord(IsString.maxLength(128), IsString.maxLength(1024)).orUndefined,
+    r: IsRecord(IsString.maxLength(128), IsString.maxLength(1024)).orUndefined,
 }).brand("GGChannelFrame");
 export type GGChannelFrame = typeof IsChannelFrame.infer;
 
@@ -44,5 +45,5 @@ export const GGChannelSnapshot = {
 export interface ChannelMessage {
     e: string
     d?: unknown
-    ver?: number
+    ver?: {id: string | number, v: number}
 }

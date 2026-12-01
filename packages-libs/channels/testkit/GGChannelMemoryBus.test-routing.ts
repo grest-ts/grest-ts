@@ -54,5 +54,11 @@ GGTestRuntimeWorker.onBeforeRuntimeStart(() => {
         });
     });
     worker.ipcClient.onFrameworkRequest(GGChannelsIPC.worker.address, async () =>
-        boundServers(worker.runtime.scope).flatMap(http => http.port === undefined ? [] : [{host: http.host, port: http.port}]));
+        boundServers(worker.runtime.scope).flatMap(({http}) => http.port === undefined ? [] : [{host: http.host, port: http.port}]));
+    worker.ipcClient.onFrameworkRequest(GGChannelsIPC.worker.publish, async ({frames}) => {
+        const [server] = boundServers(worker.runtime.scope);
+        if (!server) return false;
+        await worker.runtime.scope.run(() => server.publish(frames));
+        return true;
+    });
 });

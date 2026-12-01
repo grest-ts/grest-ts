@@ -74,7 +74,10 @@ function connect(server: GGChannelServer) {
     };
 }
 
-const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+/** Lets the server's microtask chains and its one-tick snapshot batching run. */
+const tick = async () => {
+    for (let i = 0; i < 3; i++) await new Promise(resolve => setTimeout(resolve, 0));
+};
 const subjectOf = (bus: TestBus) => [...bus.subs.keys()].find(k => !k.endsWith("~revoke")) as string;
 
 function server(bus: TestBus, overrides: Partial<GGChannelServerConfig> = {}) {
@@ -120,6 +123,7 @@ describe("GGChannelServer", () => {
         const bus = new TestBus();
         bus.autoLive = false;
         const {server: s, snapshot} = server(bus);
+        [...bus.subs.entries()].find(([k]) => k.endsWith("~revoke"))?.[1].live.resolve();
         const c = connect(s);
         await c.subscribe(1);
         await tick();
@@ -309,7 +313,7 @@ describe("GGChannelServer", () => {
         const c = connect(s);
         await c.subscribe(1);
         await tick();
-        c.state.buffered = 2 * 1024 * 1024;
+        c.state.buffered = 5 * 1024 * 1024;
         await s.publish([added(1)]);
         await s.publish([added(2)]);
         expect(c.types()).toEqual(["s", "e"]);

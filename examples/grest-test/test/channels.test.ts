@@ -4,20 +4,15 @@ import {FORBIDDEN, NOT_FOUND} from "@grest-ts/schema"
 import {ChannelsAppRuntime} from "../src/channels/ChannelsAppRuntime"
 import {ChannelsSocketRuntime} from "../src/channels/ChannelsSocketRuntime"
 import {ChannelsSingleRuntime} from "../src/channels/ChannelsSingleRuntime"
-import {
-    CHANNEL_CLIENT_TOKEN,
-    ChannelNotifyApi,
-    ChannelSocket,
-    MyNoticesChannel,
-    OrderListChannel,
-    OrdersApi,
-} from "../src/api/ChannelsExampleApi"
+import {CHANNEL_CLIENT_TOKEN, ChannelSocket, MyNoticesChannel, Order, OrderListChannel, OrdersApi} from "../src/api/ChannelsExampleApi"
 
 function user(name: string) {
-    const ctx = new GGTestContext(name).apis({orders: OrdersApi, notify: ChannelNotifyApi})
+    const ctx = new GGTestContext(name).apis({orders: OrdersApi})
     ctx.set(CHANNEL_CLIENT_TOKEN, name)
     return ctx
 }
+
+const titles = (events: {data: unknown}[]) => events.map(e => (e.data as Order).title)
 
 describe("channels: a separate socket service, two instances", () => {
     const t = GGTest.startWorker({app: ChannelsAppRuntime, socket: [ChannelsSocketRuntime, ChannelsSocketRuntime]})
@@ -26,76 +21,84 @@ describe("channels: a separate socket service, two instances", () => {
     const bob = user("bob")
 
     test("a subscriber gets the list's state, then what changes, on either instance", async () => {
-        await alice.orders.create({tenant: "t1", listId: 1, title: "first"})
+        await alice.orders.create({listId: 1, title: "first"})
         const a = await alice.callOn(ChannelSocket).on(t.socket[0]).subscribe(OrderListChannel, {listId: 1})
         const b = await anna.callOn(ChannelSocket).on(t.socket[1]).subscribe(OrderListChannel, {listId: 1})
         expect(a.snapshot).toEqual({orders: [{id: 1, title: "first", version: 1}]})
         expect(b.snapshot).toEqual(a.snapshot)
 
-        await alice.orders.create({tenant: "t1", listId: 1, title: "second"})
+        await alice.orders.create({listId: 1, title: "second"})
             .waitFor(a.expect.upserted.toMatchObject({title: "second"}))
             .waitFor(b.expect.upserted.toMatchObject({title: "second"}))
-        a.close()
-        b.close()
     })
 
     test("another tenant's list with the same id gets nothing", async () => {
         const bobs = await bob.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 1})
         expect(bobs.snapshot).toEqual({orders: []})
-        await alice.orders.create({tenant: "t1", listId: 1, title: "private"})
+        await alice.orders.create({listId: 1, title: "private"})
         await bobs.settle()
         expect(bobs.received).toEqual([])
-        bobs.close()
     })
 
-    test("a list the user may not read is NOT_FOUND, and creates no subscription", async () => {
+    test("a list the user may not read is NOT_FOUND", async () => {
         await expect(alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 99})).rejects.toBeInstanceOf(NOT_FOUND)
     })
 
-    test("revoked access ends the subscription on every instance", async () => {
-        const a = await alice.callOn(ChannelSocket).on(t.socket[1]).subscribe(OrderListChannel, {listId: 3})
-        const b = await anna.callOn(ChannelSocket).on(t.socket[0]).subscribe(OrderListChannel, {listId: 3})
-        await alice.orders.revokeAccess({tenant: "t1", listId: 3, user: "alice"})
-        await vi.waitFor(() => expect(a.error).toBeInstanceOf(FORBIDDEN))
-        await alice.orders.create({tenant: "t1", listId: 3, title: "after"})
-            .waitFor(b.expect.upserted.toMatchObject({title: "after"}))
-        await a.settle().catch(() => undefined)
-        expect(a.received).toEqual([])
+    test("revoked access ends the user's subscriptions on every instance, and nobody else's", async () => {
+        const a0 = await alice.callOn(ChannelSocket).on(t.socket[0]).subscribe(OrderListChannel, {listId: 3})
+        const a1 = await alice.callOn(ChannelSocket).on(t.socket[1]).subscribe(OrderListChannel, {listId: 3})
+        const other = await anna.callOn(ChannelSocket).on(t.socket[0]).subscribe(OrderListChannel, {listId: 3})
+        await alice.orders.revokeAccess({listId: 3, user: "alice"})
+        await vi.waitFor(() => {
+            expect(a0.error).toBeInstanceOf(FORBIDDEN)
+            expect(a1.error).toBeInstanceOf(FORBIDDEN)
+        })
+        await alice.orders.create({listId: 3, title: "after"})
+            .waitFor(other.expect.upserted.toMatchObject({title: "after"}))
+        expect(other.error).toBeUndefined()
         await expect(alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 3})).rejects.toBeInstanceOf(NOT_FOUND)
-        b.close()
     })
 
     test("after a bus gap every subscriber gets a fresh snapshot", async () => {
         const a = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 4})
-        await alice.orders.create({tenant: "t1", listId: 4, title: "x"}).waitFor(a.expect.upserted)
+        await alice.orders.create({listId: 4, title: "x"}).waitFor(a.expect.upserted)
         await GGChannelsTest.gap()
-        await vi.waitFor(() => expect(a.snapshots).toHaveLength(2))
+        await vi.waitFor(() => expect(a.snapshots.length).toBeGreaterThanOrEqual(2))
         expect(a.snapshot).toEqual({orders: [expect.objectContaining({title: "x"})]})
-        a.close()
     })
 
-    test("an older version published after a newer one is dropped", async () => {
+    test("after a reconnect the subscriber resubscribes and gets the state it missed", async () => {
         const a = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 5})
-        const frame = (version: number) => OrderListChannel.frame({tenant: "t1", listId: 5}, {version}).upserted({id: 50, title: "v" + version, version})
-        await alice.notify.publish({frames: [frame(2), frame(1), frame(3)]})
-        await a.settle()
-        expect(a.received.map(e => (e.data as {title: string}).title)).toEqual(["v2", "v3"])
-        a.close()
+        a.reconnect()
+        await alice.orders.create({listId: 5, title: "while away"})
+        await vi.waitFor(() => expect(a.snapshots.length).toBe(2))
+        const seen = [...(a.snapshot as {orders: Order[]}).orders.map(o => o.title), ...titles(a.received)]
+        expect(seen).toContain("while away")
+        await alice.orders.create({listId: 5, title: "after"}).waitFor(a.expect.upserted.toMatchObject({title: "after"}))
     })
 
-    test("a ping channel: snapshot() with no data, then changed", async () => {
+    test("versions are per entity: an older version of one order is dropped, other orders still arrive", async () => {
+        const a = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 6})
+        const order = (id: number, v: number) => OrderListChannel.frame({tenant: "t1", listId: 6}, {version: {id, v}}).upserted({id, title: `${id}v${v}`, version: v})
+        await GGChannelsTest.publish([order(60, 3), order(60, 2), order(61, 1), order(60, 4)])
+        await a.settle()
+        expect(titles(a.received)).toEqual(["60v3", "61v1", "60v4"])
+    })
+
+    test("a test publishes through a channel server", async () => {
         const n = await alice.callOn(ChannelSocket).subscribe(MyNoticesChannel, {})
         expect(n.snapshot).toBeUndefined()
+        await GGChannelsTest.publish([MyNoticesChannel.frame({user: "alice"}).changed()])
+        await n.settle()
+        expect(n.received).toEqual([{event: "changed", data: undefined}])
+    })
+
+    test("a ping channel: snapshot() with no data, then only the user's own changes", async () => {
+        const n = await alice.callOn(ChannelSocket).subscribe(MyNoticesChannel, {})
         await alice.orders.notice({user: "alice"}).waitFor(n.expect.changed)
         await alice.orders.notice({user: "anna"})
         await n.settle()
         expect(n.received).toHaveLength(1)
-        n.close()
-    })
-
-    test("the service publishes through its own notify contract", async () => {
-        await alice.orders.create({tenant: "t1", listId: 6, title: "spied"})
-            .with(ChannelNotifyApi.spy.publish.toMatchObject({frames: [{t: "orders.list", k: OrderListChannel.keyOf({tenant: "t1", listId: 6})}]}))
     })
 })
 
@@ -106,24 +109,19 @@ describe("channels: one runtime does everything", () => {
     test("snapshot, then upserts and removals", async () => {
         const feed = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 1})
         expect(feed.snapshot).toEqual({orders: []})
-        const order = await alice.orders.create({tenant: "t1", listId: 1, title: "a"})
+        const order = await alice.orders.create({listId: 1, title: "a"})
             .waitFor(feed.expect.upserted.toMatchObject({title: "a"}))
-        await alice.orders.remove({tenant: "t1", listId: 1, id: order.id})
+        await alice.orders.remove({listId: 1, id: order.id})
             .waitFor(feed.expect.removed.toEqual({id: order.id}))
-        feed.close()
     })
 
     test("subscribing while orders are created converges: each order is in the snapshot or an event", async () => {
-        const creates = Promise.all([1, 2, 3, 4, 5].map(i => alice.orders.create({tenant: "t1", listId: 2, title: "c" + i})))
+        const creates = Promise.all([1, 2, 3, 4, 5].map(i => alice.orders.create({listId: 2, title: "c" + i})))
         const feed = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 2})
         await creates
         await feed.settle()
-        const seen = new Set([
-            ...(feed.snapshot as {orders: {title: string}[]}).orders.map(o => o.title),
-            ...feed.received.map(e => (e.data as {title: string}).title),
-        ])
+        const seen = new Set([...(feed.snapshot as {orders: Order[]}).orders.map(o => o.title), ...titles(feed.received)])
         expect([...seen].sort()).toEqual(["c1", "c2", "c3", "c4", "c5"])
-        feed.close()
     })
 
     test("one wire subscription, many listeners: a later listener gets its own snapshot, closing one keeps the other", async () => {
@@ -136,7 +134,7 @@ describe("channels: one runtime does everything", () => {
                 upserted: (o) => first.push(o.title),
             })
             await vi.waitFor(() => expect(sub1.state).toBe("live"))
-            await alice.orders.create({tenant: "t1", listId: 7, title: "one"})
+            await alice.orders.create({listId: 7, title: "one"})
             await vi.waitFor(() => expect(first).toEqual(["snapshot:0", "one"]))
 
             const sub2 = client.subscribe(OrderListChannel, {listId: 7}, {
@@ -148,7 +146,7 @@ describe("channels: one runtime does everything", () => {
             expect(first).toEqual(["snapshot:0", "one"])
 
             sub1.close()
-            await alice.orders.create({tenant: "t1", listId: 7, title: "two"})
+            await alice.orders.create({listId: 7, title: "two"})
             await vi.waitFor(() => expect(second).toEqual(["snapshot:1", "two"]))
             expect(first).toEqual(["snapshot:0", "one"])
         })

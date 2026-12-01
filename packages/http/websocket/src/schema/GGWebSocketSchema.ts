@@ -13,6 +13,11 @@ export interface GGWebSocketSchemaConfig<TDef> {
      * `GGWebSocketExtendableSchema.extend()`; defaults to the schema itself (a group of one).
      */
     group?: object
+    /**
+     * A protocol the framework owns (e.g. channels): its methods authorize elsewhere, so they neither need a
+     * `permission` nor switch the server's permission strict mode on.
+     */
+    frameworkOwned?: boolean
 }
 
 /**
@@ -33,6 +38,7 @@ export class GGWebSocketSchema<TDef> {
     public readonly path: string
     public readonly middlewares: readonly GGTransportMiddleware[]
     public readonly group: object
+    public readonly frameworkOwned: boolean
     public readonly contract: GGDuplexContract<TDef & GGDuplexContractDefinition>
     declare readonly clientToServer: TDef extends GGDuplexContractDefinition ? WebSocketIncoming<GGContractImplementation<TDef["clientToServer"]>> : never
     declare readonly serverToClient: TDef extends GGDuplexContractDefinition ? WebSocketOutgoing<GGContractClient<TDef["serverToClient"]>> : never
@@ -43,6 +49,7 @@ export class GGWebSocketSchema<TDef> {
         this.path = config.path
         this.middlewares = Object.freeze([...(config.use ?? [])])
         this.group = config.group ?? this
+        this.frameworkOwned = config.frameworkOwned ?? false
         this.contract = config.contract
         Object.freeze(this)
     }

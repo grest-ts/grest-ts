@@ -7,7 +7,9 @@ import {sleep} from "@grest-ts/common";
 import {ERROR, FORBIDDEN, NOT_FOUND, SERVER_ERROR, VALIDATION_ERROR} from "@grest-ts/schema";
 import {GG_WS_SOCKET, Message, startWebSocketServer, type GGSocket} from "@grest-ts/websocket/internal";
 import type {GGChannelBus, GGChannelBusMessage, GGChannelBusSubscription} from "../bus/GGChannelBus";
-import type {GGChannelFrame, GGChannelKey, GGChannelSnapshot} from "../channel/frames";
+import type {GGChannelHandled} from "../channel/GGChannel";
+import {GGChannelRouter} from "../channel/GGChannel";
+import {MAX_SNAPSHOT_CHARS, type GGChannelFrame, type GGChannelKey, type GGChannelSnapshot} from "../channel/frames";
 import {PERMANENT_CHANNEL_ERRORS, type GGChannelSchema} from "../schema/GGChannelSchema";
 import {registerBoundServer} from "./boundServers";
 import {GGChannelMetrics} from "./GGChannelMetrics";
@@ -39,6 +41,10 @@ export interface GGChannelServerLimits {
     lowWaterBytes: number
     /** A connection still above high water after this long is closed. */
     slowCloseMs: number
+    /** A resolve or snapshot hook that hasn't answered by then fails transiently (the client retries). */
+    hookTimeoutMs: number
+    /** How long a bus subscription may take to go live before a sync fails transiently. */
+    liveTimeoutMs: number
     /** After a bus gap, resyncs are spread over this window. */
     resyncSpreadMs: number
     clientResyncsPerSecond: number
@@ -52,16 +58,36 @@ export const DEFAULT_CHANNEL_LIMITS: GGChannelServerLimits = {
     hookQueueSize: 10_000,
     hookQueueTimeoutMs: 30_000,
     maxQueuedBytes: 1024 * 1024,
-    highWaterBytes: 1024 * 1024,
-    lowWaterBytes: 256 * 1024,
+    // Above a full snapshot plus a full queue, so a subscription's own sync can't mark its connection slow.
+    highWaterBytes: 4 * 1024 * 1024,
+    lowWaterBytes: 1024 * 1024,
     slowCloseMs: 30_000,
+    hookTimeoutMs: 30_000,
+    liveTimeoutMs: 10_000,
     resyncSpreadMs: 5_000,
     clientResyncsPerSecond: 10,
     syncAttempts: 3,
 };
 
-export interface GGChannelServerConfig {
+interface GGChannelServerBaseConfig {
     bus: GGChannelBus
+    onConnection?(connection: GGChannelConnection): void
+    /** Bus subjects are `{prefix}:v1:{channel}:{key}`; apps sharing a bus need distinct prefixes. Default "gg-channels". */
+    subjectPrefix?: string
+    /** On teardown, spread socket closes over this window so clients don't all reconnect at once. Default 0. */
+    teardownSpreadMs?: number
+    limits?: Partial<GGChannelServerLimits>
+}
+
+/** The socket server runs where the data is: each channel's typed handler answers directly. */
+export interface GGChannelServerLocalConfig<TPrincipal> extends GGChannelServerBaseConfig {
+    channels: readonly GGChannelHandled<TPrincipal>[]
+    /** Who the connection belongs to, read from the session the handshake's wires set (e.g. `() => UserContext.assert()`). */
+    principal(): TPrincipal
+}
+
+/** Another service owns the data: these hooks ask it, typically through your own backchannel contract and a GGChannelRouter there. */
+export interface GGChannelServerRemoteConfig extends GGChannelServerBaseConfig {
     /**
      * The key a subscriber gets for what it asked: check access and map params to the canonical key. Runs in the
      * connection's context, so it reads the session the handshake's wires set. Called again on every resync the client
@@ -70,13 +96,9 @@ export interface GGChannelServerConfig {
     resolve(channel: string, params: unknown): GGChannelResolved | GGChannelKey | Promise<GGChannelResolved | GGChannelKey>
     /** The current state for a key, read strongly consistent with what publishers commit. */
     snapshot(channel: string, key: GGChannelKey): GGChannelSnapshot | Promise<GGChannelSnapshot>
-    onConnection?(connection: GGChannelConnection): void
-    /** Bus subjects are `{prefix}:v1:{channel}:{key}`; apps sharing a bus need distinct prefixes. Default "gg-channels". */
-    subjectPrefix?: string
-    /** On teardown, spread socket closes over this window so clients don't all reconnect at once. Default 0. */
-    teardownSpreadMs?: number
-    limits?: Partial<GGChannelServerLimits>
 }
+
+export type GGChannelServerConfig<TPrincipal = unknown> = GGChannelServerLocalConfig<TPrincipal> | GGChannelServerRemoteConfig;
 
 const DRAIN_POLL_MS = 250;
 /** Bus meta keys starting with this are the framework's own; frames may not carry such headers. */
@@ -87,6 +109,10 @@ const REVOKED_SUBJECT = "gg-s";
 const REVOKE_LOG_SIZE = 1000;
 /** A gap's resyncs run in this many batches across `resyncSpreadMs`: one timer per batch, not per subscription. */
 const GAP_RESYNC_BATCHES = 20;
+/** The longest a Node timer can wait; a longer one fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+/** A revoke-log entry for revokes that may have been lost: no subscribe in flight can be checked against them. */
+const LOST_REVOKES = "*";
 
 type MemberState = "syncing" | "live" | "stale";
 
@@ -140,13 +166,13 @@ class Subject {
 class Connection {
     public readonly members = new Map<number, Member>();
     public readonly pending = new Map<number, {cancelled: boolean}>();
+    public closeTimer?: ReturnType<typeof setTimeout>;
     public maxId = 0;
     /** The bus message last sent to this connection, so one sent for several of its subscriptions goes once. */
     public lastMessage = 0;
     public closed = false;
     public slowSince?: number;
     public resyncWindow = {start: 0, count: 0};
-    public readonly timers = new Set<ReturnType<typeof setTimeout>>();
     public readonly socket: GGSocket;
 
     constructor(socket: GGSocket) {
@@ -159,9 +185,12 @@ class Connection {
  * have been lost. It never parses an event: frames are validated where they are produced and where they are consumed.
  * Bind it with `new GGHttp(server).channels(schema, channelServer)`.
  */
-export class GGChannelServer {
+export class GGChannelServer<TPrincipal = unknown> {
 
-    private readonly config: GGChannelServerConfig;
+    private readonly config: GGChannelServerConfig<TPrincipal>;
+    private readonly resolveHook: (channel: string, params: unknown) => Promise<GGChannelResolved | GGChannelKey> | GGChannelResolved | GGChannelKey;
+    private readonly snapshotHook: (channel: string, key: GGChannelKey) => Promise<GGChannelSnapshot> | GGChannelSnapshot;
+    private readonly revokeSub: GGChannelBusSubscription;
     private readonly limits: GGChannelServerLimits;
     private readonly prefix: string;
     private readonly subjects = new Map<string, Subject>();
@@ -171,15 +200,26 @@ export class GGChannelServer {
     private messageSeq = 0;
     private scope?: GGLocatorScope;
 
-    constructor(config: GGChannelServerConfig) {
+    constructor(config: GGChannelServerConfig<TPrincipal>) {
         this.config = config;
         this.limits = {...DEFAULT_CHANNEL_LIMITS, ...config.limits};
+        if (this.limits.highWaterBytes < MAX_SNAPSHOT_CHARS + this.limits.maxQueuedBytes) {
+            throw new Error("GGChannelServer: limits.highWaterBytes must hold a full snapshot plus maxQueuedBytes");
+        }
         this.prefix = config.subjectPrefix ?? "gg-channels";
         this.hooks = new HookLimiter(this.limits);
+        if ("channels" in config) {
+            const router = new GGChannelRouter(config.channels);
+            this.resolveHook = (channel, params) => router.resolve(channel, params, config.principal());
+            this.snapshotHook = (channel, key) => router.snapshot(channel, key);
+        } else {
+            this.resolveHook = config.resolve;
+            this.snapshotHook = config.snapshot;
+        }
         // Revokes go to every instance, not only those holding the key: a subscribe still in `resolve` must see them.
-        config.bus.subscribe(this.revokeSubject(), {
+        this.revokeSub = config.bus.subscribe(this.revokeSubject(), {
             message: message => this.onRevoke(message),
-            gap: () => GGLog.warn(this, "Channel revokes may have been lost; affected subscriptions end at their next resync"),
+            gap: () => this.onRevokeGap(),
         });
     }
 
@@ -188,18 +228,21 @@ export class GGChannelServer {
      * frames in one call or one after another. Stops at the first failure: SERVER_ERROR says how many were accepted.
      */
     public async publish(frames: readonly GGChannelFrame[]): Promise<void> {
+        frames.forEach(assertFrame);
         for (let i = 0; i < frames.length; i++) {
             const frame = frames[i];
-            assertFrame(frame, i);
-            const meta: Record<string, string> = {...frame.h};
-            let subject = this.subjectName(frame.t, frame.k);
-            if (frame.c) meta[CONTROL] = frame.c;
-            if (frame.c === "revoke") {
-                meta[REVOKED_SUBJECT] = subject;
-                subject = this.revokeSubject();
-            }
+            const subject = this.subjectName(frame.t, frame.k);
             try {
-                await this.config.bus.publish(subject, {data: frame.m ?? "", meta});
+                if (frame.c === "revoke") {
+                    const meta = {...frame.r, [CONTROL]: "revoke", [REVOKED_SUBJECT]: subject};
+                    // On the key's subject it is ordered with the key's events; on the shared one it reaches pending subscribes.
+                    await this.config.bus.publish(subject, {data: "", meta});
+                    await this.config.bus.publish(this.revokeSubject(), {data: "", meta});
+                } else {
+                    const meta: Record<string, string> = {...frame.h};
+                    if (frame.c) meta[CONTROL] = frame.c;
+                    await this.config.bus.publish(subject, {data: frame.m ?? "", meta});
+                }
                 if (GG_METRICS.has()) GGChannelMetrics.published.inc(1, {channel: frame.t, result: "OK"});
             } catch (error) {
                 if (GG_METRICS.has()) GGChannelMetrics.published.inc(1, {channel: frame.t, result: "ERROR"});
@@ -212,22 +255,12 @@ export class GGChannelServer {
         }
     }
 
-    /** End the subscriptions of a key whose resolve tags match `tags` (all when omitted), on every instance. */
-    public async revoke(channel: string, key: GGChannelKey, tags?: Record<string, string>): Promise<void> {
-        await this.publish([{
-            v: 1,
-            t: channel,
-            k: key,
-            c: "revoke",
-            h: tags,
-        } as GGChannelFrame]);
-    }
-
     /** @internal Called by `GGHttp.channels()`. */
     public bind(schema: GGChannelSchema, http: GGHttpServer, middlewares: GGTransportMiddleware[]): void {
         if (this.scope) throw new Error("A GGChannelServer is bound to one socket schema");
         this.scope = GGLocator.getScope();
-        registerBoundServer(this.scope, http);
+        registerBoundServer(this.scope, {http, publish: frames => this.publish(frames)});
+        http.onTeardown(() => this.revokeSub.close());
         startWebSocketServer(schema.ws, (incoming: any, outgoing: any) => this.onConnection(incoming, outgoing), {
             http,
             middlewares,
@@ -259,10 +292,7 @@ export class GGChannelServer {
         });
         this.config.onConnection?.({
             close: () => conn.socket.close(),
-            closeAt: (epochMs: number) => {
-                const timer = GGLocator.setTimeout(() => conn.socket.close(), Math.max(0, epochMs - Date.now()));
-                conn.timers.add(timer);
-            },
+            closeAt: (epochMs: number) => this.closeAt(conn, epochMs),
         });
     }
 
@@ -271,8 +301,19 @@ export class GGChannelServer {
         for (const token of conn.pending.values()) token.cancelled = true;
         conn.pending.clear();
         for (const member of [...conn.members.values()]) this.removeMember(member);
-        for (const timer of conn.timers) clearTimeout(timer);
-        conn.timers.clear();
+        clearTimeout(conn.closeTimer);
+    }
+
+    /** One deadline per connection, replaced on each call; re-armed in steps, as a timer can't wait past ~24.8 days. */
+    private closeAt(conn: Connection, epochMs: number): void {
+        clearTimeout(conn.closeTimer);
+        if (conn.closed) return;
+        const wait = epochMs - Date.now();
+        if (wait <= 0) {
+            conn.socket.close();
+            return;
+        }
+        conn.closeTimer = GGLocator.setTimeout(() => this.closeAt(conn, epochMs), Math.min(wait, MAX_TIMER_MS));
     }
 
     private async subscribe(conn: Connection, {id, channel, params}: {id: number, channel: string, params: unknown}): Promise<{key: GGChannelKey}> {
@@ -288,9 +329,12 @@ export class GGChannelServer {
         }
         const token = {cancelled: false};
         conn.pending.set(id, token);
-        const revokesBefore = this.revokeSeq;
         let resolved: GGChannelResolved;
+        let revokesBefore: number;
         try {
+            // Revokes are only seen once their subscription is live; a resolve before that could miss one.
+            await withDeadline(this.revokeSub.whenLive(), this.limits.liveTimeoutMs, "The channel bus is not live");
+            revokesBefore = this.revokeSeq;
             resolved = await this.resolve(channel, params);
         } catch (error) {
             const err = asError(error);
@@ -353,7 +397,7 @@ export class GGChannelServer {
     }
 
     private async resolve(channel: string, params: unknown): Promise<GGChannelResolved> {
-        const result = await this.hooks.run("resolve", () => this.config.resolve(channel, params));
+        const result = await this.hooks.run("resolve", () => this.resolveHook(channel, params));
         return typeof result === "string" ? {key: result} : result;
     }
 
@@ -391,6 +435,12 @@ export class GGChannelServer {
             for (const member of subject.members) this.requestSync(member, "publisher");
             return;
         }
+        if (control === "revoke") {
+            this.revokeMembers(subject, headersOf(message.meta) ?? {});
+            return;
+        }
+        // A control this version doesn't know (a newer server during a rolling deploy) is no event.
+        if (control !== undefined) return;
         let part = '"m":' + message.data;
         const headers = headersOf(message.meta);
         if (headers) part += ',"h":' + JSON.stringify(headers);
@@ -425,7 +475,10 @@ export class GGChannelServer {
         this.revokeLog.push({seq: ++this.revokeSeq, subject: name, filter});
         if (this.revokeLog.length > REVOKE_LOG_SIZE) this.revokeLog.shift();
         const subject = this.subjects.get(name);
-        if (!subject) return;
+        if (subject) this.revokeMembers(subject, filter);
+    }
+
+    private revokeMembers(subject: Subject, filter: Record<string, string>): void {
         for (const member of [...subject.members]) {
             if (!matches(filter, member.tags)) continue;
             this.fail(member, new FORBIDDEN({displayMessage: "Access to this channel was revoked"}));
@@ -433,13 +486,30 @@ export class GGChannelServer {
         }
     }
 
+    /**
+     * Revokes may have been lost: a subscribe in flight can't be checked, so it retries, and every subscription is told
+     * to resync, which re-runs resolve where the session is.
+     */
+    private onRevokeGap(): void {
+        GGLog.warn(this, "Channel revokes may have been lost; every subscription re-checks its access");
+        this.revokeLog.push({seq: ++this.revokeSeq, subject: LOST_REVOKES, filter: {}});
+        if (this.revokeLog.length > REVOKE_LOG_SIZE) this.revokeLog.shift();
+        for (const subject of this.subjects.values()) {
+            for (const member of subject.members) {
+                member.state = "stale";
+                this.sendError(member.conn, member.id, new SERVER_ERROR({displayMessage: "Access must be checked again; resync"}), false);
+            }
+        }
+    }
+
     /** The error for a subscribe a revoke since `seq` applies to; transient when the log no longer reaches back. */
     private revokedSince(seq: number, subject: string, tags: Record<string, string> | undefined): ERROR<any, any> | undefined {
         if (this.revokeSeq === seq) return undefined;
-        if (this.revokeLog.length === 0 || this.revokeLog[0].seq > seq + 1) {
-            return new SERVER_ERROR({displayMessage: "Access changed while subscribing; retry"});
-        }
-        const hit = this.revokeLog.some(r => r.seq > seq && r.subject === subject && matches(r.filter, tags));
+        const lost = new SERVER_ERROR({displayMessage: "Access changed while subscribing; retry"});
+        if (this.revokeLog.length === 0 || this.revokeLog[0].seq > seq + 1) return lost;
+        const since = this.revokeLog.filter(r => r.seq > seq);
+        if (since.some(r => r.subject === LOST_REVOKES)) return lost;
+        const hit = since.some(r => r.subject === subject && matches(r.filter, tags));
         return hit ? new FORBIDDEN({displayMessage: "Access to this channel was revoked"}) : undefined;
     }
 
@@ -493,7 +563,7 @@ export class GGChannelServer {
             let snapshot: GGChannelSnapshot;
             let generation: number;
             try {
-                await subject.sub.whenLive();
+                await withDeadline(subject.sub.whenLive(), this.limits.liveTimeoutMs, "The channel bus is not live");
                 if (!alive()) return;
                 generation = member.invalidated;
                 snapshot = await this.readSnapshot(subject);
@@ -505,12 +575,13 @@ export class GGChannelServer {
             if (member.invalidated !== generation) continue;
 
             const body = '{"i":' + member.id + ',"k":' + subject.keyJson + (member.forAll ? ',"a":1' : "") + (snapshot.d === undefined ? "" : ',"d":' + snapshot.d) + "}";
-            if (!await this.drained(conn, body.length) || !alive()) return;
+            if (!await this.drained(conn, body.length + member.queueBytes) || !alive()) return;
             // Waiting for the buffer to drain takes time: a gap or a resync request meanwhile makes this read stale too.
             if (member.invalidated !== generation) continue;
             member.forAll = false;
-            this.send(conn, Message.createEncoded("GGChannels.s", body));
-            for (const part of member.queue) this.send(conn, Message.createEncoded("GGChannels.q", '{"i":' + member.id + "," + part + "}"));
+            // The sync's own frames fit under high water (drained above), so they don't mark the connection slow.
+            conn.socket.sendFrame(Message.createEncoded("GGChannels.s", body));
+            for (const part of member.queue) conn.socket.sendFrame(Message.createEncoded("GGChannels.q", '{"i":' + member.id + "," + part + "}"));
             member.queue = [];
             member.queueBytes = 0;
             member.state = conn.slowSince === undefined ? "live" : "stale";
@@ -535,7 +606,7 @@ export class GGChannelServer {
             if (subject.read === read) subject.read = undefined;
             const start = performance.now();
             try {
-                return await this.config.snapshot(subject.channel, subject.key);
+                return assertSnapshot(await this.snapshotHook(subject.channel, subject.key), subject.channel);
             } finally {
                 if (GG_METRICS.has()) GGChannelMetrics.snapshotDuration.observe(performance.now() - start);
             }
@@ -624,7 +695,7 @@ class HookLimiter {
             this.running++;
         }
         try {
-            const result = await fn();
+            const result = await withDeadline(Promise.resolve(fn()), this.limits.hookTimeoutMs, `The ${hook} hook didn't answer in time`);
             if (GG_METRICS.has()) GGChannelMetrics.hookCalls.inc(1, {hook, result: "OK"});
             return result;
         } catch (error) {
@@ -668,10 +739,45 @@ function matches(filter: Record<string, string>, tags: Record<string, string> | 
 }
 
 /** What IsChannelFrame can't say: an event is a JSON object (it is spliced into frames as is), headers aren't ours. */
+/**
+ * What IsChannelFrame can't say. The event is spliced into frames as is, so it must be one JSON object whose fields
+ * can't override the frame's own (one parse per publish, not per subscriber). Headers and revoke tags aren't ours.
+ */
 function assertFrame(frame: GGChannelFrame, i: number): void {
     const invalid = (why: string) => new VALIDATION_ERROR([], {displayMessage: `Frame ${i}: ${why}`});
     if (frame.m === undefined && frame.c === undefined) throw invalid("it has neither an event nor a control");
-    if (frame.m !== undefined && (frame.m[0] !== "{" || frame.m[frame.m.length - 1] !== "}")) throw invalid("the event is not an encoded object");
-    if (frame.h && Object.keys(frame.h).some(k => k.startsWith(RESERVED_META))) throw invalid(`header names starting with "${RESERVED_META}" are reserved`);
+    if (frame.m !== undefined && !isEncodedObject(frame.m, ["e"])) throw invalid("the event is not an encoded event object");
+    for (const names of [frame.h, frame.r]) {
+        if (names && Object.keys(names).some(k => k.startsWith(RESERVED_META))) throw invalid(`names starting with "${RESERVED_META}" are reserved`);
+    }
+}
+
+/** Snapshot data is spliced into frames too: it must be one JSON value (checked once per read). */
+function assertSnapshot(snapshot: GGChannelSnapshot, channel: string): GGChannelSnapshot {
+    if (snapshot.d === undefined) return snapshot;
+    try {
+        JSON.parse(snapshot.d);
+    } catch (error) {
+        throw new SERVER_ERROR({displayMessage: `Channel ${channel}: the snapshot is not encoded JSON`, originalError: error});
+    }
+    return snapshot;
+}
+
+function isEncodedObject(json: string, required: string[]): boolean {
+    try {
+        const value: unknown = JSON.parse(json);
+        return typeof value === "object" && value !== null && !Array.isArray(value) && required.every(k => k in value);
+    } catch {
+        return false;
+    }
+}
+
+/** Rejects with a transient SERVER_ERROR if `promise` hasn't settled by then. */
+function withDeadline<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new SERVER_ERROR({displayMessage: message})), ms);
+    });
+    return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
 }
 

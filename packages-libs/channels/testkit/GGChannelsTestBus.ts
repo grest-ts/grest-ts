@@ -1,4 +1,6 @@
+import {GGLog} from "@grest-ts/logger";
 import {GG_TEST_RUNNER, GGTestComponent, GGTestRunner} from "@grest-ts/testkit";
+import type {GGChannelFrame} from "../src/channel/frames";
 import {GGChannelsIPC} from "./GGChannelsIPC";
 
 /**
@@ -11,6 +13,8 @@ export class GGChannelsTestBus implements GGTestComponent {
     private readonly subscribers = new Map<string, Set<string>>();
     private inFlight = 0;
     private readonly idle: Array<() => void> = [];
+    /** Feeds a test opened: closed after each test, so a failed one leaves no socket behind. */
+    public readonly feeds = new Set<{close(): void}>();
 
     constructor(runner: GGTestRunner) {
         this.runner = runner;
@@ -31,7 +35,13 @@ export class GGChannelsTestBus implements GGTestComponent {
             this.inFlight++;
             try {
                 for (const runtimeId of [...this.subscribers.get(subject) ?? []]) {
-                    await ipc.sendFrameworkMessage(runtimeId, GGChannelsIPC.worker.deliver, {subject, message});
+                    try {
+                        await ipc.sendFrameworkMessage(runtimeId, GGChannelsIPC.worker.deliver, {subject, message});
+                    } catch (error) {
+                        // A runtime that stopped without unsubscribing must not block delivery to the others.
+                        GGLog.warn(this, `Dropping channel subscriptions of ${runtimeId}: it no longer answers`, error instanceof Error ? error : new Error(String(error)));
+                        for (const set of this.subscribers.values()) set.delete(runtimeId);
+                    }
                 }
             } finally {
                 if (--this.inFlight === 0) this.idle.splice(0).forEach(resolve => resolve());
@@ -54,7 +64,23 @@ export class GGChannelsTestBus implements GGTestComponent {
         }
     }
 
+    /** Publish through a channel server of the test (the first one that answers), as a service would. */
+    public async publish(frames: GGChannelFrame[]): Promise<void> {
+        const servers = new Set<string>();
+        for (const [subject, set] of this.subscribers) if (subject.endsWith(":v1:~revoke")) set.forEach(r => servers.add(r));
+        for (const runtimeId of servers) {
+            if (await this.runner.ipcServer.sendFrameworkMessage(runtimeId, GGChannelsIPC.worker.publish, {frames})) return;
+        }
+        throw new Error("GGChannelsTest.publish: no runtime of this test serves channels");
+    }
+
+    public async afterEach(): Promise<void> {
+        for (const feed of this.feeds) feed.close();
+        this.feeds.clear();
+    }
+
     public async teardown(): Promise<void> {
+        await this.afterEach();
         this.subscribers.clear();
     }
 }
@@ -67,4 +93,6 @@ export const GGChannelsTest = {
     gap: (subject?: string): Promise<void> => GG_TEST_RUNNER.get().getExtensionInstance(GGChannelsTestBus).gap(subject),
     /** Resolves once everything published so far reached every socket-server runtime. */
     settle: (): Promise<void> => GG_TEST_RUNNER.get().getExtensionInstance(GGChannelsTestBus).settle(),
+    /** Publish frames from the test, through a channel server of the test: `GGChannelsTest.publish([Channel.frame(key).event(data)])`. */
+    publish: (frames: GGChannelFrame[]): Promise<void> => GG_TEST_RUNNER.get().getExtensionInstance(GGChannelsTestBus).publish(frames),
 };

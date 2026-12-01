@@ -12,6 +12,10 @@ export const BroadcastSocketApiContract = new GGDuplexContract("BroadcastSocketA
             input: IsObject({value: IsNumber}),
             permission: GG_NO_PERMISSIONS,
         },
+        /** The server pushes onValue with data its contract refuses, without awaiting it. */
+        pushInvalid: {
+            permission: GG_NO_PERMISSIONS,
+        },
     },
     serverToClient: {
         onSnapshot: {
