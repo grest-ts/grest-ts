@@ -1,6 +1,5 @@
 import {GG_ANY_PERMISSION, GG_NO_PERMISSIONS, GGPermission} from "./GGPermission";
-import {GGRequirement, GGRequirementResource, isRequirement} from "./GGRequirement";
-import {NOT_FOUND} from "../standardErrors";
+import {GGRequirement, isRequirement} from "./GGRequirement";
 
 const MAX_DEPTH = 3;
 
@@ -53,7 +52,7 @@ export class GGPermissionChecker {
         if (p === GG_NO_PERMISSIONS) return "GG_NO_PERMISSIONS";
         if (p === GG_ANY_PERMISSION) return "GG_ANY_PERMISSION";
         if (typeof p === "string") return JSON.stringify(p);
-        if (isRequirement(p)) return describeRequirement(p);
+        if (isRequirement(p)) return p.describe();
         if ("allOf" in p) return `allOf(${p.allOf.map(c => this.describePermission(c)).join(", ")})`;
         if ("anyOf" in p) return `anyOf(${p.anyOf.map(c => this.describePermission(c)).join(", ")})`;
         return String(p);
@@ -103,50 +102,11 @@ export class GGPermissionChecker {
 
 }
 
-function describeResource(r: GGRequirementResource): string {
-    if (r.in) return `${r.type} in input.${r.in.field} (${r.in.types.join(" | ")})`
-    const id = r.id === undefined ? "" : "field" in r.id ? ` from input.${r.id.field}` : ` from context ${r.id.context}`
-    return `${r.type}${id}`
-}
-
-function describeRequirement(r: GGRequirement): string {
-    if (r.list) return `${r.action} (lists what the caller may see)`
-    const on = `${r.action} on ${describeResource(r.resource!)}`
-    return [on, r.createOn ? `, or on ${describeResource(r.createOn)} when creating` : "", r.hidden ? " (denied as NOT_FOUND)" : ""].join("")
-}
-
-function validateResource(r: unknown, path: string): void {
-    const res = r as GGRequirementResource
-    if (typeof res !== "object" || res === null || typeof res.type !== "string" || res.type.length === 0) {
-        throw new Error(`Requirement at ${path} needs a resource type`)
-    }
-    const parent = res.in as unknown
-    if (parent !== undefined) {
-        const ok = typeof parent === "object" && parent !== null && "field" in parent && typeof parent.field === "string" && parent.field.length > 0 &&
-            "types" in parent && Array.isArray(parent.types) && parent.types.length > 0
-        if (!ok) throw new Error(`Requirement at ${path} has an \`in\` that is not {field, types}`)
-        if (res.id !== undefined) throw new Error(`Requirement at ${path} has both an id and \`in\``)
-        return
-    }
-    const id = res.id as unknown
-    if (id === undefined) return
-    const ok = typeof id === "object" && id !== null && (
-        ("field" in id && typeof id.field === "string" && id.field.length > 0) ||
-        ("context" in id && typeof id.context === "string" && id.context.length > 0))
-    if (!ok) throw new Error(`Requirement at ${path} has an id that is neither {field} nor {context}`)
-}
-
 function validateRequirement(r: GGRequirement, path: string): void {
     if (typeof r.action !== "string" || r.action.length === 0) throw new Error(`Requirement at ${path} needs an action`)
+    if (!Array.isArray(r.reads) || r.reads.some(f => typeof f !== "string" || f.length === 0)) {
+        throw new Error(`Requirement at ${path} needs the input fields it reads`)
+    }
     if (!Array.isArray(r.errors)) throw new Error(`Requirement at ${path} needs its errors`)
-    if (r.hidden && !r.errors.includes(NOT_FOUND)) throw new Error(`Requirement at ${path} is hidden, so its errors must include NOT_FOUND`)
-    if (r.list) {
-        if (r.resource || r.createOn) throw new Error(`Requirement at ${path} is a list: it names no resource`)
-        return
-    }
-    validateResource(r.resource, `${path}.resource`)
-    if (r.createOn) {
-        validateResource(r.createOn, `${path}.createOn`)
-        if (!r.resource?.id || !("field" in r.resource.id)) throw new Error(`Requirement at ${path} has createOn, so its resource id must be an input field`)
-    }
+    if (typeof r.describe !== "function") throw new Error(`Requirement at ${path} needs describe()`)
 }
