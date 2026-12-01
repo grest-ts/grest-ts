@@ -4,7 +4,7 @@ import {FORBIDDEN, NOT_FOUND} from "@grest-ts/schema"
 import {ChannelsAppRuntime} from "../src/channels/ChannelsAppRuntime"
 import {ChannelsSocketRuntime} from "../src/channels/ChannelsSocketRuntime"
 import {ChannelsSingleRuntime} from "../src/channels/ChannelsSingleRuntime"
-import {CHANNEL_CLIENT_TOKEN, ChannelBackchannelApi, ChannelSocket, MyNoticesChannel, Order, OrderListChannel, OrderNotesChannel, OrdersApi} from "../src/api/ChannelsExampleApi"
+import {AnnouncementsChannel, CHANNEL_CLIENT_TOKEN, ChannelBackchannelApi, ChannelSocket, MyNoticesChannel, Order, OrderListChannel, OrderNotesChannel, OrdersApi} from "../src/api/ChannelsExampleApi"
 
 function user(name: string) {
     const ctx = new GGTestContext(name).apis({orders: OrdersApi})
@@ -105,6 +105,13 @@ describe("channels: a separate socket service, two instances", () => {
         expect(n.received).toEqual([{event: "changed", data: undefined}])
     })
 
+    test("a channel without key or params, through the socket service and the app's backchannel", async () => {
+        const feed = await alice.callOn(ChannelSocket).on(t.socket[1]).subscribe(AnnouncementsChannel)
+        await GGChannelsTest.publish([AnnouncementsChannel.frame().posted({text: "hello"})])
+        await feed.settle()
+        expect(feed.received).toEqual([{event: "posted", data: {text: "hello"}}])
+    })
+
     test("a ping channel: snapshot() with no data, then only the user's own changes", async () => {
         const n = await alice.callOn(ChannelSocket).subscribe(MyNoticesChannel, {})
         await alice.orders.notice({user: "alice"}).waitFor(n.expect.changed)
@@ -145,6 +152,18 @@ describe("channels: one runtime does everything", () => {
         expect(notes.received).toEqual([{event: "noted", data: {text: "hi"}}])
         expect(list.received).toEqual([])
         await expect(alice.callOn(ChannelSocket).subscribe(OrderNotesChannel, {listId: 99})).rejects.toBeInstanceOf(NOT_FOUND)
+    })
+
+    test("a browser client subscribes to a channel without key or params with handlers only", async () => {
+        const client = ChannelSocket.createClient({url: GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl(ChannelSocket.ws.name)})
+        const posts: string[] = []
+        await alice.run(async () => {
+            const sub = client.subscribe(AnnouncementsChannel, {posted: ({text}) => posts.push(text)}, {onError: e => posts.push("error " + e.type)})
+            await vi.waitFor(() => expect(sub.state).toBe("live"))
+            await GGChannelsTest.publish([AnnouncementsChannel.frame().posted({text: "hi"})])
+            await vi.waitFor(() => expect(posts).toEqual(["hi"]))
+        })
+        client.close()
     })
 
     test("one wire subscription, many listeners: a later listener gets its own snapshot, closing one keeps the other", async () => {

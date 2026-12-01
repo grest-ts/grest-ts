@@ -187,7 +187,7 @@ export const NotifyApi = new GGHttpSchema({
 export const ChannelBackchannelApi = new GGHttpSchema({
     contract: new GGContractClass("ChannelBackchannel", {
         resolve: {
-            input: IsObject({channel: IsString, params: IsUnknown, tenantId: IsTenantId, userId: IsUserId}),
+            input: IsObject({channel: IsString, params: IsUnknown.orUndefined, tenantId: IsTenantId, userId: IsUserId}),
             success: IsObject({key: IsChannelKey}),
             errors: [NOT_FOUND],
         },

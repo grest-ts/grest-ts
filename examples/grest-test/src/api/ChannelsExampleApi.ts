@@ -69,6 +69,11 @@ export const OrderNotesChannel = OrderListChannel.extend("notes", {
     events: new GGContractClass("OrderNoteEvents", {noted: {input: IsObject({text: IsString})}}),
 })
 
+/** One audience for everyone: no key, no params. */
+export const AnnouncementsChannel = new GGChannel("announcements", {
+    events: new GGContractClass("AnnouncementEvents", {posted: {input: IsObject({text: IsString})}}),
+})
+
 /** A ping channel: no snapshot; subscribers refetch over HTTP when it says "changed". */
 export const MyNoticesChannel = new GGChannel("notices.mine", {
     events: new GGContractClass("MyNoticesEvents", {changed: {}}),
@@ -126,7 +131,7 @@ export const ChannelNotifyApi = new GGHttpSchema({
 export const ChannelBackchannelApi = new GGHttpSchema({
     contract: new GGContractClass("ChannelBackchannelApi", {
         resolve: {
-            input: IsObject({channel: IsString, params: IsUnknown, user: IsChannelUser}),
+            input: IsObject({channel: IsString, params: IsUnknown.orUndefined, user: IsChannelUser}),
             success: IsObject({key: IsChannelKey, tags: IsRecord(IsString, IsString).orUndefined}),
             errors: [NOT_FOUND, NOT_AUTHORIZED],
         },

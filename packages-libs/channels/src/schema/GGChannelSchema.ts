@@ -22,7 +22,7 @@ export const CHANNEL_PROTOCOL_VERSION = 1;
 export const IsChannelSubscribe = IsObject({
     id: IsNumber,
     channel: IsString.regex(CHANNEL_NAME_PATTERN),
-    params: IsUnknown,
+    params: IsUnknown.orUndefined,
 });
 
 const IsChannelId = IsObject({id: IsNumber});

@@ -1,6 +1,6 @@
 import {GGChannelFrame, publishOrResync} from "@grest-ts/channels"
 import {FORBIDDEN, NOT_FOUND} from "@grest-ts/schema"
-import {CHANNEL_USER, ChannelUser, MyNoticesChannel, Order, OrderListChannel} from "../api/ChannelsExampleApi"
+import {AnnouncementsChannel, CHANNEL_USER, ChannelUser, MyNoticesChannel, Order, OrderListChannel} from "../api/ChannelsExampleApi"
 
 /** In-memory orders per tenant list. List 99 is nobody's. */
 export class OrderStore {
@@ -45,6 +45,9 @@ export function orderChannels(store: OrderStore) {
                 return {key: {tenant: user.tenant, listId}, tags: {user: user.user}}
             },
             snapshot: ({tenant, listId}) => ({orders: store.list(tenant, listId)}),
+        }),
+        AnnouncementsChannel.handle<ChannelUser>({
+            resolve: () => ({key: undefined}),
         }),
         MyNoticesChannel.handle<ChannelUser>({
             resolve: (_params, user) => ({key: {user: user.user}}),
