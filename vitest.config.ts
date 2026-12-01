@@ -12,6 +12,7 @@ export default defineConfig({
       'packages-libs/auth/oauth',
       'packages-libs/auth/service-auth',
       'packages-libs/channels',
+      'packages-libs/channels-redis',
       'packages-libs/db/db-dynamodb',
       'packages-libs/docs/api-docs',
       'packages-libs/docs/asyncapi',
