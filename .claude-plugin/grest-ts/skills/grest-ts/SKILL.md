@@ -635,6 +635,7 @@ const item = await client.get({id: 1}).orDefault(() => defaultItem)
 | Config management | `@grest-ts/config` | `GGConfig`, `GGResource`, `GGSecret` |
 | Logging | `@grest-ts/logger`, `@grest-ts/logger-console` | `GG_LOG`, `GGLoggerConsole` |
 | WebSocket | `@grest-ts/websocket` | `GGWebSocketSchema`, `GGRawWebSocketSchema` (contracts: `GGDuplexContract`, `GGRawSocketContract` from `@grest-ts/schema`) |
+| Push to an audience (keyed, snapshot then updates, across instances) | `@grest-ts/channels` | `GGChannel`, `GGChannelSchema`, `GGChannelServer`, `new GGHttp(server).channels(schema, server)`, `client.subscribe(channel, params, handlers)` |
 | Periodic jobs, locks | `@grest-ts/job`, `@grest-ts/lock` | `GGJob`, `GGJobRunner`, `IsGGJobSettings`, `withLock` |
 | MySQL | `@grest-ts/db-mysql` | `GGMysql`, `GGMysqlConfig` |
 | PostgreSQL | `@grest-ts/db-postgre` | `GGPostgre` |
@@ -756,4 +757,4 @@ Read these only when you need package-specific detail (exact API, options, advan
 - **@grest-ts/testkit-vitest** — `packages/testkit-vitest/README.md`
 - **@grest-ts/trace** — `packages/trace/README.md`
 - **@grest-ts/trace-http** — `packages/trace-http/README.md`
-- **@grest-ts/websocket** — `packages/websocket/README-broadcast.md`, `packages/websocket/README.md`
+- **@grest-ts/websocket** — `packages/websocket/README.md`

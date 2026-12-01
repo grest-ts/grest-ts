@@ -1,6 +1,7 @@
 # Channels (`@grest-ts/channels`): keyed, cross-instance, typed push to browsers
 
-Status: **design proposal, revision 5**, waiting for the owner's approval. Nothing here is built. Brief:
+Status: **implemented** (revision 5, approved). The package README (`packages-libs/channels/README.md`) is the user
+documentation; where this text and the code disagree, the code wins. Brief:
 `/workspace/.plans/grest-ts-live-topics-intent.md`. kratt is the reference consumer: its needs must be expressible,
 but nothing kratt-specific is in the API.
 
@@ -525,8 +526,10 @@ The handshake sends `lv` (channel protocol version, `1`) in the connect query.
 | c→s | `subscribe` | `{id, channel, params}` → `{key}` (sent after the member is added, before its snapshot) |
 | c→s | `unsubscribe` | `{id}` (also cancels a pending subscribe) |
 | c→s | `resync` | `{id}` (re-runs `resolve`) |
+| c→s | `flush` | `{}` → `{}`: a round trip; every frame sent before the answer has arrived (the testkit's `settle()` uses it) |
 | s→c | `e` | `{t, k, m, h?}`: one string per bus message per instance, sent **once per connection** while any of its ids on K is live |
-| s→c | `s` | `{i, d?}`: the snapshot, only to the asking connection |
+| s→c | `s` | `{i, k, a?, d?}`: the snapshot, only to the asking connection. `a` when the server resynced on its own (gap, publisher resync, slow consumer): it replaces every listener's state, not only a newly added listener's |
+| s→c | `q` | `{i, m, h?}`: an event queued while subscription `i` waited for its snapshot, sent right after it |
 | s→c | `x` | `{i, error, permanent}`: permanent (`NOT_FOUND`, `FORBIDDEN`, revoke) ends the subscription and calls `onError`; transient → the client retries `resync` with backoff |
 
 **Reserved now, unused in v1**: the field names `p` (position) and `ep` (epoch) in `e` and `s` frames, and `since`
@@ -565,7 +568,7 @@ each (re)subscribe or resync.
    Absence tests then neither sleep nor pass for the wrong reason.
 3. **A test broker bus**, only for tests with several socket instances (`{socket: [SocketRuntime, SocketRuntime]}`).
    In-memory buses in two workers can't see each other, so the runner acts as the bus, like `GGEventsServer` does
-   for `@grest-ts/events`. It also lets a test cause a bus gap (`GGTest.channels.gap()`) to check that subscribers
+   for `@grest-ts/events`. It also lets a test cause a bus gap (`GGChannelsTest.gap()`) to check that subscribers
    resync.
 
 **What is unit-tested instead**: the server's state machine (seeding/live/stale, coalescing, queue overflow, slow
@@ -594,7 +597,7 @@ test("nothing reaches another list", async () => {
   `toMatchObject`/`times`) and `.settle()`.
 - Ordering test: a mocked snapshot that publishes a delta before returning. The subscriber must get it after the
   snapshot.
-- Gap test: `GGTest.channels.gap()` while a member is seeding. It must still get every delta.
+- Gap test: `GGChannelsTest.gap()` while a member is seeding. It must still get every delta.
 - Revocation test: `channels.revoke(...)` makes `feed` reject with `FORBIDDEN`, and nothing arrives after it (`settle()`).
 - Out-of-order test: two versioned frames published in reverse; the feed applies only the newer one.
 - Canonical-key golden vectors (unicode, numbers, extra fields), shared by the publisher and resolver tests.
@@ -615,7 +618,8 @@ packages-libs/channels/            @grest-ts/channels
   README.md
 packages/http/websocket/            sendFrame/bufferedAmount (internal), push-failure log + metric, teardown spread;
                                     GGSocketBroadcast + README-broadcast.md deleted, migration recipe in the README
-examples/channels/                      the acceptance app: single-runtime + separate socket service ×2, tests
+examples/grest-test/src/channels/       the acceptance app: single-runtime + separate socket service ×2;
+                                    tests in examples/grest-test/test/channels.test.ts
 .claude-plugin/grest-ts/skills/     channels package docs, websocket sync, SKILL.md table, scalability-review line
 ```
 
@@ -707,6 +711,6 @@ Owner's decisions on the remaining questions:
 4. Testkit: broker bus, `callOn(ChannelSocket)` feed.
 5. Unit tests: canonical keys and frames, the server state machine (seeding/live/stale, coalescing, overflow, slow
    consumer), client refcount/resync/backoff.
-6. `examples/channels`: both deployment shapes; ordering, authorization, revoke, versioned out-of-order, cross-instance,
+6. `examples/grest-test` (channels): both deployment shapes; ordering, authorization, revoke, versioned out-of-order, cross-instance,
    gap-during-seeding and slow-consumer tests; one channel published through a `@grest-ts/events` outbox.
 7. Skill docs under `.claude-plugin/` and the scalability-review line.

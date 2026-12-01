@@ -9,12 +9,9 @@ flowchart TB
     subgraph L0[" "]
         api-docs["api-docs 🟢"]
         asyncapi["asyncapi 🟢"]
-        channels["channels 🟢🌐"]
         cli["cli "]
         config-aws["config-aws 🟢"]
         create-starter["create-starter "]
-        db-mysql["db-mysql 🟢"]
-        db-postgre["db-postgre 🟢"]
         discovery-kubernetes["discovery-kubernetes 🟢"]
         discovery-migration["discovery-migration 🟢"]
         discovery-static["discovery-static 🟢"]
@@ -23,10 +20,7 @@ flowchart TB
         events-gcp["events-gcp 🟢"]
         http-file["http-file 🟢🌐"]
         intl["intl 🟢🌐"]
-        job["job 🟢"]
         lock-dynamodb["lock-dynamodb 🟢"]
-        mcp["mcp 🟢🌐"]
-        oauth["oauth 🟢🌐"]
         plugins["plugins 🟢"]
         schema-benchmark["schema-benchmark 🟢"]
         sql["sql 🟢"]
@@ -35,29 +29,35 @@ flowchart TB
         trace-http["trace-http 🟢"]
     end
     subgraph L1[" "]
-        auth["auth 🟢🌐"]
-        db-dynamodb["db-dynamodb 🟢"]
+        channels["channels 🟢🌐"]
+        db-mysql["db-mysql 🟢"]
+        db-postgre["db-postgre 🟢"]
         events["events 🟢"]
-        lock["lock 🟢"]
-        openapi["openapi 🟢🌐"]
-        service-auth["service-auth 🟢🌐"]
+        job["job 🟢"]
+        mcp["mcp 🟢🌐"]
+        oauth["oauth 🟢🌐"]
         testkit["testkit 🟢"]
-        websocket["websocket 🟢🌐"]
     end
     subgraph L2[" "]
-        config["config 🟢"]
-        http["http 🟢🌐"]
+        auth["auth 🟢🌐"]
+        db-dynamodb["db-dynamodb 🟢"]
+        lock["lock 🟢"]
+        openapi["openapi 🟢🌐"]
         runtime["runtime 🟢"]
+        service-auth["service-auth 🟢🌐"]
         testkit-runtime["testkit-runtime 🟢"]
+        websocket["websocket 🟢🌐"]
     end
     subgraph L3[" "]
+        config["config 🟢"]
         discovery-local["discovery-local 🟢"]
-        metrics["metrics 🟢"]
+        http["http 🟢🌐"]
     end
     subgraph L4[" "]
         discovery["discovery 🟢"]
         ipc["ipc 🟢"]
         logger-console["logger-console 🟢"]
+        metrics["metrics 🟢"]
     end
     subgraph L5[" "]
         logger["logger 🟢🌐"]
@@ -234,14 +234,26 @@ flowchart TB
     testkit --> testkit-runtime
     testkit --> trace
     testkit-runtime --> locator
+    testkit-vitest --> channels
     testkit-vitest --> common
+    testkit-vitest --> config
+    testkit-vitest --> db-dynamodb
+    testkit-vitest --> db-mysql
+    testkit-vitest --> db-postgre
     testkit-vitest --> discovery
     testkit-vitest --> discovery-local
+    testkit-vitest --> http
     testkit-vitest --> ipc
+    testkit-vitest --> job
     testkit-vitest --> locator
     testkit-vitest --> logger
     testkit-vitest --> logger-console
+    testkit-vitest --> mcp
+    testkit-vitest --> metrics
+    testkit-vitest --> oauth
+    testkit-vitest --> schema-file
     testkit-vitest --> testkit
+    testkit-vitest --> websocket
     trace --> context
     trace --> schema
     trace-http --> context
@@ -476,20 +488,32 @@ flowchart TB
     linkStyle 167 stroke:#86BCB6,stroke-width:2px
     linkStyle 168 stroke:#86BCB6,stroke-width:2px
     linkStyle 169 stroke:#86BCB6,stroke-width:2px
-    linkStyle 170 stroke:#8CD17D,stroke-width:2px
-    linkStyle 171 stroke:#8CD17D,stroke-width:2px
-    linkStyle 172 stroke:#B6992D,stroke-width:2px
-    linkStyle 173 stroke:#B6992D,stroke-width:2px
-    linkStyle 174 stroke:#B6992D,stroke-width:2px
-    linkStyle 175 stroke:#499894,stroke-width:2px
-    linkStyle 176 stroke:#499894,stroke-width:2px
-    linkStyle 177 stroke:#499894,stroke-width:2px
-    linkStyle 178 stroke:#499894,stroke-width:2px
-    linkStyle 179 stroke:#499894,stroke-width:2px
-    linkStyle 180 stroke:#499894,stroke-width:2px
-    linkStyle 181 stroke:#499894,stroke-width:2px
-    linkStyle 182 stroke:#499894,stroke-width:2px
-    linkStyle 183 stroke:#499894,stroke-width:2px
+    linkStyle 170 stroke:#86BCB6,stroke-width:2px
+    linkStyle 171 stroke:#86BCB6,stroke-width:2px
+    linkStyle 172 stroke:#86BCB6,stroke-width:2px
+    linkStyle 173 stroke:#86BCB6,stroke-width:2px
+    linkStyle 174 stroke:#86BCB6,stroke-width:2px
+    linkStyle 175 stroke:#86BCB6,stroke-width:2px
+    linkStyle 176 stroke:#86BCB6,stroke-width:2px
+    linkStyle 177 stroke:#86BCB6,stroke-width:2px
+    linkStyle 178 stroke:#86BCB6,stroke-width:2px
+    linkStyle 179 stroke:#86BCB6,stroke-width:2px
+    linkStyle 180 stroke:#86BCB6,stroke-width:2px
+    linkStyle 181 stroke:#86BCB6,stroke-width:2px
+    linkStyle 182 stroke:#8CD17D,stroke-width:2px
+    linkStyle 183 stroke:#8CD17D,stroke-width:2px
+    linkStyle 184 stroke:#B6992D,stroke-width:2px
+    linkStyle 185 stroke:#B6992D,stroke-width:2px
+    linkStyle 186 stroke:#B6992D,stroke-width:2px
+    linkStyle 187 stroke:#499894,stroke-width:2px
+    linkStyle 188 stroke:#499894,stroke-width:2px
+    linkStyle 189 stroke:#499894,stroke-width:2px
+    linkStyle 190 stroke:#499894,stroke-width:2px
+    linkStyle 191 stroke:#499894,stroke-width:2px
+    linkStyle 192 stroke:#499894,stroke-width:2px
+    linkStyle 193 stroke:#499894,stroke-width:2px
+    linkStyle 194 stroke:#499894,stroke-width:2px
+    linkStyle 195 stroke:#499894,stroke-width:2px
 ```
 
 ---
@@ -590,6 +614,9 @@ flowchart TB
 
 ```mermaid
 flowchart TB
+    subgraph Dependents[" "]
+        testkit-vitest["testkit-vitest 🟢"]
+    end
     subgraph Package[" "]
         channels["channels 🟢🌐"]
     end
@@ -602,6 +629,7 @@ flowchart TB
         schema["schema 🟢🌐"]
         websocket["websocket 🟢🌐"]
     end
+    testkit-vitest --> channels
     channels --> context
     channels --> http
     channels --> locator
@@ -610,6 +638,7 @@ flowchart TB
     channels --> schema
     channels --> websocket
     style channels fill:#76B7B2,stroke:#76B7B2,color:#fff
+    style testkit-vitest fill:#86BCB6,stroke:#86BCB6,color:#fff
     style context fill:#9C755F,stroke:#9C755F,color:#fff
     style http fill:#59A14F,stroke:#59A14F,color:#fff
     style locator fill:#BAB0AC,stroke:#BAB0AC,color:#fff
@@ -617,13 +646,14 @@ flowchart TB
     style metrics fill:#A0CBE8,stroke:#A0CBE8,color:#fff
     style schema fill:#E15759,stroke:#E15759,color:#fff
     style websocket fill:#499894,stroke:#499894,color:#fff
-    linkStyle 0 stroke:#76B7B2,stroke-width:2px
+    linkStyle 0 stroke:#86BCB6,stroke-width:2px
     linkStyle 1 stroke:#76B7B2,stroke-width:2px
     linkStyle 2 stroke:#76B7B2,stroke-width:2px
     linkStyle 3 stroke:#76B7B2,stroke-width:2px
     linkStyle 4 stroke:#76B7B2,stroke-width:2px
     linkStyle 5 stroke:#76B7B2,stroke-width:2px
     linkStyle 6 stroke:#76B7B2,stroke-width:2px
+    linkStyle 7 stroke:#76B7B2,stroke-width:2px
 ```
 
 ### Cli
@@ -727,6 +757,7 @@ flowchart TB
         events-gcp["events-gcp 🟢"]
         job["job 🟢"]
         service-auth["service-auth 🟢🌐"]
+        testkit-vitest["testkit-vitest 🟢"]
     end
     subgraph Package[" "]
         config["config 🟢"]
@@ -747,6 +778,7 @@ flowchart TB
     events-gcp --> config
     job --> config
     service-auth --> config
+    testkit-vitest --> config
     config --> common
     config --> locator
     config --> logger
@@ -762,6 +794,7 @@ flowchart TB
     style events-gcp fill:#76B7B2,stroke:#76B7B2,color:#fff
     style job fill:#9C755F,stroke:#9C755F,color:#fff
     style service-auth fill:#EDC948,stroke:#EDC948,color:#fff
+    style testkit-vitest fill:#86BCB6,stroke:#86BCB6,color:#fff
     style common fill:#EDC948,stroke:#EDC948,color:#fff
     style locator fill:#BAB0AC,stroke:#BAB0AC,color:#fff
     style logger fill:#B6992D,stroke:#B6992D,color:#fff
@@ -776,10 +809,11 @@ flowchart TB
     linkStyle 7 stroke:#76B7B2,stroke-width:2px
     linkStyle 8 stroke:#9C755F,stroke-width:2px
     linkStyle 9 stroke:#EDC948,stroke-width:2px
-    linkStyle 10 stroke:#B07AA1,stroke-width:2px
+    linkStyle 10 stroke:#86BCB6,stroke-width:2px
     linkStyle 11 stroke:#B07AA1,stroke-width:2px
     linkStyle 12 stroke:#B07AA1,stroke-width:2px
     linkStyle 13 stroke:#B07AA1,stroke-width:2px
+    linkStyle 14 stroke:#B07AA1,stroke-width:2px
 ```
 
 ### Config Aws
@@ -901,6 +935,7 @@ flowchart TB
     subgraph Dependents[" "]
         lock-dynamodb["lock-dynamodb 🟢"]
         oauth["oauth 🟢🌐"]
+        testkit-vitest["testkit-vitest 🟢"]
     end
     subgraph Package[" "]
         db-dynamodb["db-dynamodb 🟢"]
@@ -913,6 +948,7 @@ flowchart TB
     end
     lock-dynamodb --> db-dynamodb
     oauth --> db-dynamodb
+    testkit-vitest --> db-dynamodb
     db-dynamodb --> config
     db-dynamodb --> locator
     db-dynamodb --> logger
@@ -920,6 +956,7 @@ flowchart TB
     style db-dynamodb fill:#86BCB6,stroke:#86BCB6,color:#fff
     style lock-dynamodb fill:#8CD17D,stroke:#8CD17D,color:#fff
     style oauth fill:#FFBE7D,stroke:#FFBE7D,color:#fff
+    style testkit-vitest fill:#86BCB6,stroke:#86BCB6,color:#fff
     style config fill:#B07AA1,stroke:#B07AA1,color:#fff
     style locator fill:#BAB0AC,stroke:#BAB0AC,color:#fff
     style logger fill:#B6992D,stroke:#B6992D,color:#fff
@@ -930,12 +967,16 @@ flowchart TB
     linkStyle 3 stroke:#86BCB6,stroke-width:2px
     linkStyle 4 stroke:#86BCB6,stroke-width:2px
     linkStyle 5 stroke:#86BCB6,stroke-width:2px
+    linkStyle 6 stroke:#86BCB6,stroke-width:2px
 ```
 
 ### Db Mysql
 
 ```mermaid
 flowchart TB
+    subgraph Dependents[" "]
+        testkit-vitest["testkit-vitest 🟢"]
+    end
     subgraph Package[" "]
         db-mysql["db-mysql 🟢"]
     end
@@ -945,25 +986,31 @@ flowchart TB
         logger["logger 🟢🌐"]
         schema["schema 🟢🌐"]
     end
+    testkit-vitest --> db-mysql
     db-mysql --> config
     db-mysql --> locator
     db-mysql --> logger
     db-mysql --> schema
     style db-mysql fill:#8CD17D,stroke:#8CD17D,color:#fff
+    style testkit-vitest fill:#86BCB6,stroke:#86BCB6,color:#fff
     style config fill:#B07AA1,stroke:#B07AA1,color:#fff
     style locator fill:#BAB0AC,stroke:#BAB0AC,color:#fff
     style logger fill:#B6992D,stroke:#B6992D,color:#fff
     style schema fill:#E15759,stroke:#E15759,color:#fff
-    linkStyle 0 stroke:#8CD17D,stroke-width:2px
+    linkStyle 0 stroke:#86BCB6,stroke-width:2px
     linkStyle 1 stroke:#8CD17D,stroke-width:2px
     linkStyle 2 stroke:#8CD17D,stroke-width:2px
     linkStyle 3 stroke:#8CD17D,stroke-width:2px
+    linkStyle 4 stroke:#8CD17D,stroke-width:2px
 ```
 
 ### Db Postgre
 
 ```mermaid
 flowchart TB
+    subgraph Dependents[" "]
+        testkit-vitest["testkit-vitest 🟢"]
+    end
     subgraph Package[" "]
         db-postgre["db-postgre 🟢"]
     end
@@ -973,19 +1020,22 @@ flowchart TB
         logger["logger 🟢🌐"]
         schema["schema 🟢🌐"]
     end
+    testkit-vitest --> db-postgre
     db-postgre --> config
     db-postgre --> locator
     db-postgre --> logger
     db-postgre --> schema
     style db-postgre fill:#B6992D,stroke:#B6992D,color:#fff
+    style testkit-vitest fill:#86BCB6,stroke:#86BCB6,color:#fff
     style config fill:#B07AA1,stroke:#B07AA1,color:#fff
     style locator fill:#BAB0AC,stroke:#BAB0AC,color:#fff
     style logger fill:#B6992D,stroke:#B6992D,color:#fff
     style schema fill:#E15759,stroke:#E15759,color:#fff
-    linkStyle 0 stroke:#B6992D,stroke-width:2px
+    linkStyle 0 stroke:#86BCB6,stroke-width:2px
     linkStyle 1 stroke:#B6992D,stroke-width:2px
     linkStyle 2 stroke:#B6992D,stroke-width:2px
     linkStyle 3 stroke:#B6992D,stroke-width:2px
+    linkStyle 4 stroke:#B6992D,stroke-width:2px
 ```
 
 ### Discovery
@@ -1316,6 +1366,7 @@ flowchart TB
         oauth["oauth 🟢🌐"]
         openapi["openapi 🟢🌐"]
         service-auth["service-auth 🟢🌐"]
+        testkit-vitest["testkit-vitest 🟢"]
         websocket["websocket 🟢🌐"]
     end
     subgraph Package[" "]
@@ -1340,6 +1391,7 @@ flowchart TB
     oauth --> http
     openapi --> http
     service-auth --> http
+    testkit-vitest --> http
     websocket --> http
     http --> common
     http --> context
@@ -1359,6 +1411,7 @@ flowchart TB
     style oauth fill:#FFBE7D,stroke:#FFBE7D,color:#fff
     style openapi fill:#D4A6C8,stroke:#D4A6C8,color:#fff
     style service-auth fill:#EDC948,stroke:#EDC948,color:#fff
+    style testkit-vitest fill:#86BCB6,stroke:#86BCB6,color:#fff
     style websocket fill:#499894,stroke:#499894,color:#fff
     style common fill:#EDC948,stroke:#EDC948,color:#fff
     style context fill:#9C755F,stroke:#9C755F,color:#fff
@@ -1377,8 +1430,8 @@ flowchart TB
     linkStyle 6 stroke:#FFBE7D,stroke-width:2px
     linkStyle 7 stroke:#D4A6C8,stroke-width:2px
     linkStyle 8 stroke:#EDC948,stroke-width:2px
-    linkStyle 9 stroke:#499894,stroke-width:2px
-    linkStyle 10 stroke:#59A14F,stroke-width:2px
+    linkStyle 9 stroke:#86BCB6,stroke-width:2px
+    linkStyle 10 stroke:#499894,stroke-width:2px
     linkStyle 11 stroke:#59A14F,stroke-width:2px
     linkStyle 12 stroke:#59A14F,stroke-width:2px
     linkStyle 13 stroke:#59A14F,stroke-width:2px
@@ -1386,6 +1439,7 @@ flowchart TB
     linkStyle 15 stroke:#59A14F,stroke-width:2px
     linkStyle 16 stroke:#59A14F,stroke-width:2px
     linkStyle 17 stroke:#59A14F,stroke-width:2px
+    linkStyle 18 stroke:#59A14F,stroke-width:2px
 ```
 
 ### Http File
@@ -1490,6 +1544,9 @@ flowchart TB
 
 ```mermaid
 flowchart TB
+    subgraph Dependents[" "]
+        testkit-vitest["testkit-vitest 🟢"]
+    end
     subgraph Package[" "]
         job["job 🟢"]
     end
@@ -1503,6 +1560,7 @@ flowchart TB
         schema["schema 🟢🌐"]
         trace["trace 🟢🌐"]
     end
+    testkit-vitest --> job
     job --> config
     job --> context
     job --> locator
@@ -1512,6 +1570,7 @@ flowchart TB
     job --> schema
     job --> trace
     style job fill:#9C755F,stroke:#9C755F,color:#fff
+    style testkit-vitest fill:#86BCB6,stroke:#86BCB6,color:#fff
     style config fill:#B07AA1,stroke:#B07AA1,color:#fff
     style context fill:#9C755F,stroke:#9C755F,color:#fff
     style locator fill:#BAB0AC,stroke:#BAB0AC,color:#fff
@@ -1520,7 +1579,7 @@ flowchart TB
     style metrics fill:#A0CBE8,stroke:#A0CBE8,color:#fff
     style schema fill:#E15759,stroke:#E15759,color:#fff
     style trace fill:#8CD17D,stroke:#8CD17D,color:#fff
-    linkStyle 0 stroke:#9C755F,stroke-width:2px
+    linkStyle 0 stroke:#86BCB6,stroke-width:2px
     linkStyle 1 stroke:#9C755F,stroke-width:2px
     linkStyle 2 stroke:#9C755F,stroke-width:2px
     linkStyle 3 stroke:#9C755F,stroke-width:2px
@@ -1528,6 +1587,7 @@ flowchart TB
     linkStyle 5 stroke:#9C755F,stroke-width:2px
     linkStyle 6 stroke:#9C755F,stroke-width:2px
     linkStyle 7 stroke:#9C755F,stroke-width:2px
+    linkStyle 8 stroke:#9C755F,stroke-width:2px
 ```
 
 ### Locator
@@ -1862,6 +1922,9 @@ flowchart TB
 
 ```mermaid
 flowchart TB
+    subgraph Dependents[" "]
+        testkit-vitest["testkit-vitest 🟢"]
+    end
     subgraph Package[" "]
         mcp["mcp 🟢🌐"]
     end
@@ -1874,6 +1937,7 @@ flowchart TB
         openapi["openapi 🟢🌐"]
         schema["schema 🟢🌐"]
     end
+    testkit-vitest --> mcp
     mcp --> context
     mcp --> http
     mcp --> locator
@@ -1882,6 +1946,7 @@ flowchart TB
     mcp --> openapi
     mcp --> schema
     style mcp fill:#D37295,stroke:#D37295,color:#fff
+    style testkit-vitest fill:#86BCB6,stroke:#86BCB6,color:#fff
     style context fill:#9C755F,stroke:#9C755F,color:#fff
     style http fill:#59A14F,stroke:#59A14F,color:#fff
     style locator fill:#BAB0AC,stroke:#BAB0AC,color:#fff
@@ -1889,13 +1954,14 @@ flowchart TB
     style metrics fill:#A0CBE8,stroke:#A0CBE8,color:#fff
     style openapi fill:#D4A6C8,stroke:#D4A6C8,color:#fff
     style schema fill:#E15759,stroke:#E15759,color:#fff
-    linkStyle 0 stroke:#D37295,stroke-width:2px
+    linkStyle 0 stroke:#86BCB6,stroke-width:2px
     linkStyle 1 stroke:#D37295,stroke-width:2px
     linkStyle 2 stroke:#D37295,stroke-width:2px
     linkStyle 3 stroke:#D37295,stroke-width:2px
     linkStyle 4 stroke:#D37295,stroke-width:2px
     linkStyle 5 stroke:#D37295,stroke-width:2px
     linkStyle 6 stroke:#D37295,stroke-width:2px
+    linkStyle 7 stroke:#D37295,stroke-width:2px
 ```
 
 ### Metrics
@@ -1909,6 +1975,7 @@ flowchart TB
         job["job 🟢"]
         mcp["mcp 🟢🌐"]
         runtime["runtime 🟢"]
+        testkit-vitest["testkit-vitest 🟢"]
         websocket["websocket 🟢🌐"]
     end
     subgraph Package[" "]
@@ -1924,6 +1991,7 @@ flowchart TB
     job --> metrics
     mcp --> metrics
     runtime --> metrics
+    testkit-vitest --> metrics
     websocket --> metrics
     metrics --> common
     metrics --> locator
@@ -1934,6 +2002,7 @@ flowchart TB
     style job fill:#9C755F,stroke:#9C755F,color:#fff
     style mcp fill:#D37295,stroke:#D37295,color:#fff
     style runtime fill:#F28E2B,stroke:#F28E2B,color:#fff
+    style testkit-vitest fill:#86BCB6,stroke:#86BCB6,color:#fff
     style websocket fill:#499894,stroke:#499894,color:#fff
     style common fill:#EDC948,stroke:#EDC948,color:#fff
     style locator fill:#BAB0AC,stroke:#BAB0AC,color:#fff
@@ -1943,15 +2012,19 @@ flowchart TB
     linkStyle 3 stroke:#9C755F,stroke-width:2px
     linkStyle 4 stroke:#D37295,stroke-width:2px
     linkStyle 5 stroke:#F28E2B,stroke-width:2px
-    linkStyle 6 stroke:#499894,stroke-width:2px
-    linkStyle 7 stroke:#A0CBE8,stroke-width:2px
+    linkStyle 6 stroke:#86BCB6,stroke-width:2px
+    linkStyle 7 stroke:#499894,stroke-width:2px
     linkStyle 8 stroke:#A0CBE8,stroke-width:2px
+    linkStyle 9 stroke:#A0CBE8,stroke-width:2px
 ```
 
 ### Oauth
 
 ```mermaid
 flowchart TB
+    subgraph Dependents[" "]
+        testkit-vitest["testkit-vitest 🟢"]
+    end
     subgraph Package[" "]
         oauth["oauth 🟢🌐"]
     end
@@ -1965,6 +2038,7 @@ flowchart TB
         schema["schema 🟢🌐"]
         service-auth["service-auth 🟢🌐"]
     end
+    testkit-vitest --> oauth
     oauth --> auth
     oauth --> context
     oauth --> db-dynamodb
@@ -1974,6 +2048,7 @@ flowchart TB
     oauth --> schema
     oauth --> service-auth
     style oauth fill:#FFBE7D,stroke:#FFBE7D,color:#fff
+    style testkit-vitest fill:#86BCB6,stroke:#86BCB6,color:#fff
     style auth fill:#E15759,stroke:#E15759,color:#fff
     style context fill:#9C755F,stroke:#9C755F,color:#fff
     style db-dynamodb fill:#86BCB6,stroke:#86BCB6,color:#fff
@@ -1982,7 +2057,7 @@ flowchart TB
     style logger fill:#B6992D,stroke:#B6992D,color:#fff
     style schema fill:#E15759,stroke:#E15759,color:#fff
     style service-auth fill:#EDC948,stroke:#EDC948,color:#fff
-    linkStyle 0 stroke:#FFBE7D,stroke-width:2px
+    linkStyle 0 stroke:#86BCB6,stroke-width:2px
     linkStyle 1 stroke:#FFBE7D,stroke-width:2px
     linkStyle 2 stroke:#FFBE7D,stroke-width:2px
     linkStyle 3 stroke:#FFBE7D,stroke-width:2px
@@ -1990,6 +2065,7 @@ flowchart TB
     linkStyle 5 stroke:#FFBE7D,stroke-width:2px
     linkStyle 6 stroke:#FFBE7D,stroke-width:2px
     linkStyle 7 stroke:#FFBE7D,stroke-width:2px
+    linkStyle 8 stroke:#FFBE7D,stroke-width:2px
 ```
 
 ### Openapi
@@ -2256,6 +2332,7 @@ flowchart TB
 flowchart TB
     subgraph Dependents[" "]
         logger-console["logger-console 🟢"]
+        testkit-vitest["testkit-vitest 🟢"]
     end
     subgraph Package[" "]
         schema-file["schema-file 🟢🌐"]
@@ -2264,12 +2341,15 @@ flowchart TB
         schema["schema 🟢🌐"]
     end
     logger-console --> schema-file
+    testkit-vitest --> schema-file
     schema-file --> schema
     style schema-file fill:#59A14F,stroke:#59A14F,color:#fff
     style logger-console fill:#499894,stroke:#499894,color:#fff
+    style testkit-vitest fill:#86BCB6,stroke:#86BCB6,color:#fff
     style schema fill:#E15759,stroke:#E15759,color:#fff
     linkStyle 0 stroke:#499894,stroke-width:2px
-    linkStyle 1 stroke:#59A14F,stroke-width:2px
+    linkStyle 1 stroke:#86BCB6,stroke-width:2px
+    linkStyle 2 stroke:#59A14F,stroke-width:2px
 ```
 
 ### Service Auth
@@ -2428,32 +2508,68 @@ flowchart TB
         testkit-vitest["testkit-vitest 🟢"]
     end
     subgraph Dependencies[" "]
+        channels["channels 🟢🌐"]
         common["common 🟢🌐"]
+        config["config 🟢"]
+        db-dynamodb["db-dynamodb 🟢"]
+        db-mysql["db-mysql 🟢"]
+        db-postgre["db-postgre 🟢"]
         discovery["discovery 🟢"]
         discovery-local["discovery-local 🟢"]
+        http["http 🟢🌐"]
         ipc["ipc 🟢"]
+        job["job 🟢"]
         locator["locator 🟢"]
         logger["logger 🟢🌐"]
         logger-console["logger-console 🟢"]
+        mcp["mcp 🟢🌐"]
+        metrics["metrics 🟢"]
+        oauth["oauth 🟢🌐"]
+        schema-file["schema-file 🟢🌐"]
         testkit["testkit 🟢"]
+        websocket["websocket 🟢🌐"]
     end
+    testkit-vitest --> channels
     testkit-vitest --> common
+    testkit-vitest --> config
+    testkit-vitest --> db-dynamodb
+    testkit-vitest --> db-mysql
+    testkit-vitest --> db-postgre
     testkit-vitest --> discovery
     testkit-vitest --> discovery-local
+    testkit-vitest --> http
     testkit-vitest --> ipc
+    testkit-vitest --> job
     testkit-vitest --> locator
     testkit-vitest --> logger
     testkit-vitest --> logger-console
+    testkit-vitest --> mcp
+    testkit-vitest --> metrics
+    testkit-vitest --> oauth
+    testkit-vitest --> schema-file
     testkit-vitest --> testkit
+    testkit-vitest --> websocket
     style testkit-vitest fill:#86BCB6,stroke:#86BCB6,color:#fff
+    style channels fill:#76B7B2,stroke:#76B7B2,color:#fff
     style common fill:#EDC948,stroke:#EDC948,color:#fff
+    style config fill:#B07AA1,stroke:#B07AA1,color:#fff
+    style db-dynamodb fill:#86BCB6,stroke:#86BCB6,color:#fff
+    style db-mysql fill:#8CD17D,stroke:#8CD17D,color:#fff
+    style db-postgre fill:#B6992D,stroke:#B6992D,color:#fff
     style discovery fill:#499894,stroke:#499894,color:#fff
     style discovery-local fill:#A0CBE8,stroke:#A0CBE8,color:#fff
+    style http fill:#59A14F,stroke:#59A14F,color:#fff
     style ipc fill:#FF9DA7,stroke:#FF9DA7,color:#fff
+    style job fill:#9C755F,stroke:#9C755F,color:#fff
     style locator fill:#BAB0AC,stroke:#BAB0AC,color:#fff
     style logger fill:#B6992D,stroke:#B6992D,color:#fff
     style logger-console fill:#499894,stroke:#499894,color:#fff
+    style mcp fill:#D37295,stroke:#D37295,color:#fff
+    style metrics fill:#A0CBE8,stroke:#A0CBE8,color:#fff
+    style oauth fill:#FFBE7D,stroke:#FFBE7D,color:#fff
+    style schema-file fill:#59A14F,stroke:#59A14F,color:#fff
     style testkit fill:#9C755F,stroke:#9C755F,color:#fff
+    style websocket fill:#499894,stroke:#499894,color:#fff
     linkStyle 0 stroke:#86BCB6,stroke-width:2px
     linkStyle 1 stroke:#86BCB6,stroke-width:2px
     linkStyle 2 stroke:#86BCB6,stroke-width:2px
@@ -2462,6 +2578,18 @@ flowchart TB
     linkStyle 5 stroke:#86BCB6,stroke-width:2px
     linkStyle 6 stroke:#86BCB6,stroke-width:2px
     linkStyle 7 stroke:#86BCB6,stroke-width:2px
+    linkStyle 8 stroke:#86BCB6,stroke-width:2px
+    linkStyle 9 stroke:#86BCB6,stroke-width:2px
+    linkStyle 10 stroke:#86BCB6,stroke-width:2px
+    linkStyle 11 stroke:#86BCB6,stroke-width:2px
+    linkStyle 12 stroke:#86BCB6,stroke-width:2px
+    linkStyle 13 stroke:#86BCB6,stroke-width:2px
+    linkStyle 14 stroke:#86BCB6,stroke-width:2px
+    linkStyle 15 stroke:#86BCB6,stroke-width:2px
+    linkStyle 16 stroke:#86BCB6,stroke-width:2px
+    linkStyle 17 stroke:#86BCB6,stroke-width:2px
+    linkStyle 18 stroke:#86BCB6,stroke-width:2px
+    linkStyle 19 stroke:#86BCB6,stroke-width:2px
 ```
 
 ### Trace
@@ -2550,6 +2678,7 @@ flowchart TB
         api-docs["api-docs 🟢"]
         asyncapi["asyncapi 🟢"]
         channels["channels 🟢🌐"]
+        testkit-vitest["testkit-vitest 🟢"]
     end
     subgraph Package[" "]
         websocket["websocket 🟢🌐"]
@@ -2568,6 +2697,7 @@ flowchart TB
     api-docs --> websocket
     asyncapi --> websocket
     channels --> websocket
+    testkit-vitest --> websocket
     websocket --> common
     websocket --> context
     websocket --> discovery
@@ -2581,6 +2711,7 @@ flowchart TB
     style api-docs fill:#4E79A7,stroke:#4E79A7,color:#fff
     style asyncapi fill:#F28E2B,stroke:#F28E2B,color:#fff
     style channels fill:#76B7B2,stroke:#76B7B2,color:#fff
+    style testkit-vitest fill:#86BCB6,stroke:#86BCB6,color:#fff
     style common fill:#EDC948,stroke:#EDC948,color:#fff
     style context fill:#9C755F,stroke:#9C755F,color:#fff
     style discovery fill:#499894,stroke:#499894,color:#fff
@@ -2593,7 +2724,7 @@ flowchart TB
     linkStyle 0 stroke:#4E79A7,stroke-width:2px
     linkStyle 1 stroke:#F28E2B,stroke-width:2px
     linkStyle 2 stroke:#76B7B2,stroke-width:2px
-    linkStyle 3 stroke:#499894,stroke-width:2px
+    linkStyle 3 stroke:#86BCB6,stroke-width:2px
     linkStyle 4 stroke:#499894,stroke-width:2px
     linkStyle 5 stroke:#499894,stroke-width:2px
     linkStyle 6 stroke:#499894,stroke-width:2px
@@ -2602,4 +2733,5 @@ flowchart TB
     linkStyle 9 stroke:#499894,stroke-width:2px
     linkStyle 10 stroke:#499894,stroke-width:2px
     linkStyle 11 stroke:#499894,stroke-width:2px
+    linkStyle 12 stroke:#499894,stroke-width:2px
 ```
