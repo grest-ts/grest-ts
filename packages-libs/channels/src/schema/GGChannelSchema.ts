@@ -1,0 +1,79 @@
+import type {GGTransportMiddleware} from "@grest-ts/context";
+import {
+    FORBIDDEN,
+    GG_NO_PERMISSIONS,
+    GGDuplexContract,
+    IsNumber,
+    IsObject,
+    IsString,
+    IsUnknown,
+    NOT_AUTHORIZED,
+    NOT_FOUND,
+    SERVER_ERROR,
+    VALIDATION_ERROR,
+} from "@grest-ts/schema";
+import {GGWebSocketSchema} from "@grest-ts/websocket";
+import {CHANNEL_NAME_PATTERN, IsChannelKey} from "../channel/frames";
+
+/** The channel protocol version a client announces in its connect query. */
+export const CHANNEL_PROTOCOL_VERSION = 1;
+
+export const IsChannelSubscribe = IsObject({
+    id: IsNumber,
+    channel: IsString.regex(CHANNEL_NAME_PATTERN),
+    params: IsUnknown,
+});
+
+const IsChannelId = IsObject({id: IsNumber});
+
+/**
+ * The framework-owned protocol between the browser and the socket server (docs/design/channels.md §8). Clients
+ * ignore frame types and fields they don't know; the server answers an unknown method with a typed error.
+ * Server-to-client frames are written pre-encoded, so their schemas only say "some object".
+ */
+export const GGChannelsContract = new GGDuplexContract("GGChannels", {
+    connect: {
+        input: IsObject({lv: IsNumber.orUndefined}).orUndefined,
+        errors: [NOT_AUTHORIZED, FORBIDDEN, SERVER_ERROR],
+    },
+    clientToServer: {
+        subscribe: {
+            input: IsChannelSubscribe,
+            success: IsObject({key: IsChannelKey}),
+            errors: [NOT_FOUND, NOT_AUTHORIZED, FORBIDDEN, VALIDATION_ERROR, SERVER_ERROR],
+            permission: GG_NO_PERMISSIONS,
+        },
+        unsubscribe: {input: IsChannelId, errors: [VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+        resync: {input: IsChannelId, errors: [VALIDATION_ERROR, SERVER_ERROR], permission: GG_NO_PERMISSIONS},
+    },
+    serverToClient: {
+        /** An event, shared by every connection with a synced subscription to its key: `{t, k, m, h?}`. */
+        e: {input: IsUnknown, permission: GG_NO_PERMISSIONS},
+        /** A snapshot for one subscription id: `{i, d?}`. */
+        s: {input: IsUnknown, permission: GG_NO_PERMISSIONS},
+        /** An event queued while subscription `i` was syncing, delivered after its snapshot: `{i, m, h?}`. */
+        q: {input: IsUnknown, permission: GG_NO_PERMISSIONS},
+        /** Subscription `i` failed: `{i, error, permanent}`. Permanent ends it; otherwise the client resyncs. */
+        x: {input: IsUnknown, permission: GG_NO_PERMISSIONS},
+    },
+});
+
+export interface GGChannelSchemaConfig {
+    path: string
+    /** Auth wires the handshake runs, as on any socket schema. */
+    use?: readonly GGTransportMiddleware[]
+}
+
+/** Where the browser connects to subscribe to channels: a path and the wires that authenticate the connection. */
+export class GGChannelSchema {
+
+    public readonly path: string
+    /** The socket schema underneath; the framework binds and connects it. */
+    public readonly ws: GGWebSocketSchema<typeof GGChannelsContract extends GGDuplexContract<infer D> ? D : never>
+
+    constructor(config: GGChannelSchemaConfig) {
+        this.path = config.path;
+        this.ws = new GGWebSocketSchema({contract: GGChannelsContract, path: config.path, use: config.use});
+        Object.freeze(this);
+    }
+}

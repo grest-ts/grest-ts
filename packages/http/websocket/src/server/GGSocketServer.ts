@@ -75,6 +75,11 @@ export interface GGSocketServerConfig<Query> {
     customClient?: boolean;
     /** Subprotocols to echo (customClient); first client-requested match wins. */
     protocols?: readonly string[];
+    /**
+     * On teardown, close the sockets spread evenly over this window instead of all at once, so the clients a
+     * deploy drops don't all reconnect in the same instant. Default 0 (all at once).
+     */
+    teardownSpreadMs?: number;
 }
 
 /** Anything the server tracks for graceful teardown — a schema socket or a raw stream. */
@@ -162,6 +167,12 @@ function detachUpgradeDispatch(httpServer: http.Server, path: string): void {
     registry.wssByPath.delete(path);
 }
 
+/** Runs `fn` for each item, the i-th after `i * windowMs / items.length`: a uniform spread over the window. */
+function spread<T>(items: T[], windowMs: number, fn: (item: T) => Promise<void>): Promise<void>[] {
+    if (windowMs <= 0) return items.map(fn);
+    return items.map((item, i) => new Promise<void>(resolve => setTimeout(resolve, i * windowMs / items.length)).then(() => fn(item)));
+}
+
 export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
 
     private readonly wss: WebSocketServer;
@@ -173,6 +184,7 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
     private readonly heartbeat: GGServerHeartbeatOption;
     private readonly raw: boolean;
     private readonly customClient: boolean;
+    private readonly teardownSpreadMs: number;
 
     private readonly activeSockets: Set<ServerSocket> = new Set();
     private readonly onConnectionHandlers: Array<(socket: TSocket, query: Query, upgrade: GGWsUpgrade) => Promise<void>> = [];
@@ -189,6 +201,7 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
         this.heartbeat = config.heartbeat ?? {};
         this.raw = config.raw ?? false;
         this.customClient = config.customClient ?? false;
+        this.teardownSpreadMs = config.teardownSpreadMs ?? 0;
         const protocols = config.protocols;
         this.wss = new WebSocketServer({
             noServer: true,
@@ -225,7 +238,7 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
                 } catch (error) {
                     GGLog.error(this, error instanceof Error ? error : new Error(String(error)));
                 }
-                await Promise.allSettled(Array.from(this.activeSockets).map(socket => socket.teardown()));
+                await Promise.allSettled(spread(Array.from(this.activeSockets), this.teardownSpreadMs, socket => socket.teardown()));
                 GGLog.info(this, "WebSocket server stopped");
             });
     }

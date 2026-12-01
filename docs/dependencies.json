@@ -46,11 +46,26 @@
         "implementation": false,
         "npm": true
       },
-      "layer": 2,
+      "layer": 1,
       "color": "#59A14F",
       "category": "libs",
       "group": "auth",
       "readme": "<!-- GREST-TS-BANNER-START -->\n> Part of the [grest-ts](https://github.com/grest-ts/grest-ts) framework.\n> [Documentation](https://github.com/grest-ts/grest-ts#readme) | [All packages](https://github.com/grest-ts/grest-ts#package-reference)\n<!-- GREST-TS-BANNER-END -->\n\n# @grest-ts/auth\n\nAccess + refresh token auth for grest-ts — **server and client, HTTP and WebSocket**. The server\nissues, verifies, and rotates JWTs; the client keeps them fresh and attaches them automatically.\nYou write no interceptors and no \"is my token expired?\" checks.\n\nThe design rests on the **smart wire**. A token is a `GGHeader` declared once in your api package.\nThe same wire is listed in a schema's `use` (so requests carry it), given server behaviour with\n`.define()` (verify + permission gate), and given client behaviour by the session (attach +\nkeep-fresh). There are no middleware chains, no `usePermissions`, no `scopeResolver` — the contract\nalready carries per-route permissions, and the wire carries the token.\n\n```\n                 api package (shared)\n                 ┌──────────────────────────────┐\n   GGHeader  →   │ USER_TOKEN_WIRE = new GGHeader│   ← schemas use:[it]\n                 └──────────────────────────────┘\n       server .define()  │              │  client (session) .defineClient()\n   verify token,         │              │  attach token, refresh when stale\n   set principal,        ▼              ▼\n   report permissions   GGAuthRefreshToken     GGAuthSession\n                        + GGAuthAccessToken     .withToken(...).addDerived(...)\n                        + HmacSigner + store\n```\n\nA runnable end-to-end app (user token + derived org token + sockets) lives in\n[`examples/auth`](../../../examples/auth) — every snippet below is drawn from it.\n\n---\n\n## 1. Define the token wire — once, shared by everyone\n\nA wire is a plain export in your api package, imported by contracts, the server, and the browser.\nAlongside it you declare two schemas: the **claims** that ride *inside* the token (the minimal\nauthz-relevant subset, sent on every request) and the full **identity** the auth endpoints return\nas response `data`.\n\n```ts\n// api/auth/UserAuth.ts\nimport {GGHeader} from \"@grest-ts/http\"\nimport {IsArray, IsEnum, IsObject, IsString} from \"@grest-ts/schema\"\n\nexport enum UserPermission {\n  CAN_UPDATE_RED_BANNER_COUNTER = \"CAN_UPDATE_RED_BANNER_COUNTER\",\n}\n\nexport const IsUserId = IsString.brand(\"UserId\")\n\n// Returned to the client as login/refresh `data`, and re-fetched server-side as the principal.\nexport const IsUser = IsObject({\n  id: IsUserId,\n  username: IsString,\n  email: IsString,\n  permissions: IsArray(IsEnum(UserPermission)),\n})\nexport type User = typeof IsUser.infer\n\n// What actually rides inside the access token — only the authz-relevant subset, never the profile.\nexport const IsUserClaims = IsObject({\n  id: IsUserId,\n  permissions: IsArray(IsEnum(UserPermission)),\n})\nexport type UserClaims = typeof IsUserClaims.infer\n\n// Smart wire: parses `Authorization: Bearer <jwt>`. The raw token is readable only inside the\n// server handler's process(). Behaviour is attached once on the server (.define) and on the\n// client (.defineClient, done by the session) — see below.\nexport const USER_TOKEN_WIRE = new GGHeader(\"authorization\", {scheme: \"bearer\"})\n```\n\n---\n\n## 2. Contracts — `use` the wire, declare per-route permissions\n\nA wire listed in a schema's `use` is **required-or-throw**: every route on that schema must\ncarry a valid token. Public routes (login/refresh/register) live on a schema with no `use` and\n`permission: GG_NO_PERMISSIONS`.\n\n```ts\n// api/AuthPublicApi.ts  — PUBLIC: no wire\nimport {IsGGAuthTokensResult} from \"@grest-ts/auth\"\n\nexport const IsAuthResponse = IsObject({tokens: IsGGAuthTokensResult, data: IsUser})\n\nexport const AuthPublicApi = new GGHttpSchema({                 // login/register/refresh\n  contract: AuthPublicApiContract,\n  pathPrefix: \"pub/auth\",                                       // no `use` → public\n  routes: {register: GGRpc.POST(\"register\"), login: GGRpc.POST(\"login\"), refresh: GGRpc.POST(\"refresh\")},\n})\n\n// api/UserApi.ts  — PROTECTED: every route carries + verifies the user token\nexport const UserApi = new GGHttpSchema({\n  contract: UserApiContract,\n  pathPrefix: \"api/users\",\n  use: [USER_TOKEN_WIRE],\n  routes: {me: GGRpc.GET(\"me\"), updateProfile: GGRpc.PUT(\"profile\")},\n})\n```\n\nIn the contract, each method declares its own `permission` (a value from your permission enum, or\n`GG_NO_PERMISSIONS` for \"any authenticated caller\"). The wire handler (§3) supplies the caller's\npermissions; the framework gates each route against them — no resolver wiring at the call site.\n\n`IsGGAuthTokensResult` is the canonical pair shape: `{access: {token, expiresAt}, refresh: {token, expiresAt}}`.\n\n---\n\n## 3. Server — token engine + wire handler\n\n### The token engine\n\nTwo composed objects own a token kind end-to-end:\n\n- **`GGAuthAccessToken`** — the stateless access JWT. `issue(subject, claims)` / `verify(token)`.\n  Claims are opaque: it validates them against `claimSchema` and signs the registered\n  `sub`/`iat`/`exp`/`aud` envelope.\n- **`GGAuthRefreshToken`** — wraps an access token with rotation, single-use reuse-detection, and\n  revocation, backed by a `RefreshTokenStore`. `issue` / `refresh(token, resolve)` / `revoke` /\n  `revokeAll`. Reach its access half via `.access` to verify.\n\n```ts\nimport {GGAuthAccessToken, GGAuthRefreshToken, HmacSigner, InMemoryRefreshTokenStore} from \"@grest-ts/auth\"\n\nconst userTokenEngine = new GGAuthRefreshToken({\n  store: new InMemoryRefreshTokenStore(),         // swap a DB-backed store in prod\n  refreshTtlMs: 7 * 24 * 60 * 60 * 1000,          // long-lived, revocable, single-use\n  access: new GGAuthAccessToken({\n    signer: new HmacSigner(SECRET),               // or any TokenSigner (below)\n    claimSchema: IsUserClaims,\n    audience: \"app-user\",                         // required; verify rejects tokens whose aud (a string or a list) doesn't name it\n    accessTtlMs: 60 * 60 * 1000,                  // short-lived, stateless\n  }),\n})\n```\n\n**Signing strategies.** `HmacSigner` (HS256) is one service signing and verifying its own tokens.\nFor tokens other services verify, sign asymmetrically and publish the public keys:\n- `JwsSigningStrategy(signer, published?)` signs with a `JwsSigner` (ES256 or EdDSA) and exposes\n  `publicJwks()` for the issuer's JWKS. `published` lists extra keys to publish during a rotation.\n- `JwsSigner` is one key behind `alg`/`kid`/`sign`/`publicJwk`, so the private key can stay in\n  KMS or an HSM. `SecretJwsSigner(privateJwk)` holds a private JWK from a secret; `KmsJwsSigner(kms)` signs ES256\n  with a KMS key behind `KmsSigningKey` (the app brings the KMS client); `kmsOrSecretJwsSigner` picks one per call.\n- `JwksVerifier({jwks})` only verifies, against the issuer's JWKS URL or pinned keys. If the URL\n  can't be fetched, the last fetched keys keep verifying for `maxStaleMs` (default 24 h); with none,\n  verify throws `SERVER_ERROR` rather than `NOT_AUTHORIZED`, so an issuer outage isn't read as a bad token.\n\nSigners implement `TokenSigner` (sign, verify, optional `publicJwks`); `JwksVerifier` implements only\n`TokenVerifier`. A token on a verifier is `GGAuthAccessToken<C, TokenVerifier>`: it verifies, and\ncalling `issue()` on it is a compile error. Code that only verifies should accept\n`GGAuthAccessToken<C, TokenVerifier>`, which takes a signing token too.\n\n`HmacSigner` derives its key with HKDF info `\"@kratt/auth hs256 signing key\"`, an app name left over\nin the framework. Changing it would invalidate every HMAC token, so it stays until a versioned\noption exists.\n\nSet `issuer` on `GGAuthAccessToken` so tokens carry `iss` and another issuer's token is rejected.\n\nThe service issues on login and rotates on refresh. `refresh`'s `resolve` callback re-derives the\nclaims from the subject, so a permission change takes effect on the next refresh — not just on\nre-login:\n\n```ts\nclass UserService {\n  constructor(private readonly tokenEngine: GGAuthRefreshToken<UserClaims>) {}\n\n  login = async ({username, password}: LoginRequest): Promise<AuthResponse> => {\n    const record = this.table.findByUsername(username)\n    if (!record || record.password !== password) throw new InvalidCredentialsError()\n    return {tokens: await this.tokenEngine.issue(record.id, record), data: record}\n  }\n\n  refresh = async ({refreshToken}: RefreshRequest): Promise<AuthResponse> => {\n    let user: User | undefined\n    const tokens = await this.tokenEngine.refresh(refreshToken, async (subject) => (user = this.table.get(subject)))\n    return {tokens, data: user!}\n  }\n\n  // called by the wire handler's process() to turn a raw bearer token into a verified payload\n  verifyAccessToken = async (token: string | undefined) => {\n    if (!token) throw new NOT_AUTHORIZED({debugMessage: \"Missing bearer token\"})\n    return await this.tokenEngine.access.verify(token)\n  }\n}\n```\n\n### The wire handler\n\n`WIRE.define(deps => ({process, permissions}))` attaches server behaviour to the wire. `process()`\nreads the raw token (`WIRE.get()`), verifies it, and sets a **server-only** principal on a\n`GGContextKey` (deep-frozen so a handler can't mutate it to escalate). `permissions()` returns that\nprincipal's permissions for the contract's per-route gates. Handlers read the principal straight off\nthe key — they never see JWT jargon.\n\n```ts\n// server/auth/UserAuthHandler.ts\nexport const USER_DATA = new GGContextKey(\"userData\", IsUser)   // server-only principal\n\nexport const USER_TOKEN_WIRE_HANDLER = USER_TOKEN_WIRE.define((users: UserService) => ({\n  process: async () => {\n    const payload = await users.verifyAccessToken(USER_TOKEN_WIRE.get())\n    const user = users.getUserById(payload.data.id)\n    if (!user) throw new NOT_AUTHORIZED({debugMessage: \"User not found\"})\n    USER_DATA.set(deepFreeze(user))\n  },\n  permissions: async () => USER_DATA.get()!.permissions,\n}))\n\n// a protected handler just reads the principal — no auth dependency\nclass UserService {\n  me = async (): Promise<User> => USER_DATA.get()!\n}\n```\n\n### Wiring in `compose()`\n\nNo middleware chains. Bind each wire handler's deps into the runtime once with `.create(deps)`, then\nregister the contracts. Startup refuses to serve a `use`d wire whose handler was never created.\n\n```ts\nexport class AppRuntime extends GGRuntime {\n  public static readonly NAME = \"auth\"\n\n  protected compose(): void {\n    const server = new GGHttpServer()\n\n    const userTokenEngine = new GGAuthRefreshToken({ /* …as above… */ })\n    const userService = new UserService(userTokenEngine)\n\n    USER_TOKEN_WIRE_HANDLER.create(userService)   // bind wire deps into this runtime's scope\n\n    new GGHttp(server)\n      .http(AuthPublicApi, userService)   // no wire → public\n      .http(UserApi, userService)         // USER_TOKEN_WIRE → verified + permission-gated\n  }\n}\n```\n\n> **Identity providers.** The example checks the password inline, but the package ships IdP\n> strategies that normalize a provider credential into an `ExternalIdentity` you map to your user:\n> `PasswordIdp` (bcrypt by default, via `@grest-ts/auth`'s password export), `GoogleIdp`, `OidcIdp`,\n> `OktaIdp`. Each exposes `authenticate(credential) → ExternalIdentity` ({provider, subject, email,\n> claims}); the issue tail is identical across providers.\n\n### Signing in with an OIDC identity provider (`@grest-ts/auth/oidc-rp`)\n\n`OidcRelyingParty` is the server side of \"Sign in with Okta / Entra / any OIDC IdP\": a confidential\nclient (authorization code + PKCE, nonce, ID token signature checked) on\n[openid-client](https://github.com/panva/openid-client). Its settings are getters, read at use. The client\nsecret goes as `client_secret_basic` unless `clientAuthMethod` returns `\"client_secret_post\"` — Okta needs\npost: openid-client percent-encodes Basic credentials (RFC 6749 §2.3.1), and Okta doesn't decode them.\n\n```ts\nimport {OidcRelyingParty} from \"@grest-ts/auth/oidc-rp\"\n\nconst idp = new OidcRelyingParty({\n    issuer: () => config.idp.issuer.get(), clientId: () => config.idp.clientId.get(),\n    clientSecret: () => config.idp.secret.reveal(), redirectUri: () => `${apiUrl}/auth/oidc/callback`,\n    scope: () => \"openid email profile offline_access\",\n})\nconst {url, checks} = await idp.authorize()            // keep `checks` server-side (a signed cookie), redirect to `url`\nconst {identity, refreshToken} = await idp.callback(callbackQuery, checks)   // identity: ExternalIdentity, claims included\nconst later = await idp.refresh(refreshToken, identity.subject)   // {ended: true, reason} once the IdP drops the session\n```\n\n- `authorize(extra)` adds authorization parameters (`prompt`, `login_hint`…); `extra.state` is used as the state.\n- `callback` rebuilds the callback URL from `redirectUri`, so a TLS-terminating proxy doesn't break the\n  `redirect_uri` match. It throws on any failed check (state, nonce, issuer, audience, signature, expiry).\n- `refresh` answers `{ended: false, refreshToken (rotated or the same), accessToken, claims}` (`claims`:\n  the refreshed ID token's, if the IdP sent one), `{ended: true, reason}` on `invalid_grant` or another\n  subject, and throws when the IdP can't be asked.\n- `userinfo(accessToken, subject)` reads the userinfo claims (undefined without the endpoint), e.g. for\n  groups an IdP leaves out of the ID token.\n- Groups, required groups and provisioning are your policy: read them from `identity.claims`.\n- `email_verified` sent as the string `\"true\"` (some IdPs do) counts as verified, here and in every IdP.\n\n---\n\n## 4. Client — keep it fresh, automatically\n\n`GGAuthSession` owns the whole client-side lifecycle: localStorage persistence, cross-tab refresh\ndedup, proactive scheduled refresh, status, and the derived-token selection. It also configures the\nwire itself — it holds `USER_TOKEN_WIRE` (via `withToken`) and calls its `.defineClient()` internally,\nso there is **nothing to wire per client**.\n\nSubclass it to add UX-only permission helpers over the identity `data` the server returns (the\nsession can't decode the opaque token, and the server re-checks every call anyway).\n\n```ts\n// client/src/api.ts\nimport {GGAuthSession} from \"@grest-ts/auth\"\n\nexport const api = {\n  authApi: AuthPublicApi.createClient({url: \"\"}),\n  userApi: UserApi.createClient({url: \"\"}),\n}\n\nclass AppSession extends GGAuthSession {\n  hasPermission(p: UserPermission): boolean {\n    return ((this.get() as User | undefined)?.permissions ?? []).includes(p)\n  }\n}\n\nexport const session = AppSession.withToken(USER_TOKEN_WIRE, {\n  refresh: api.authApi.refresh,     // (token) => AuthResponse — your AuthApi client's refresh\n  localStorageKey: \"auth\",\n}) as AppSession\n```\n\nThen just use your clients — nothing else to attach:\n\n```ts\nawait session.init()                              // restore from storage on startup (refresh if expired)\nsession.start(await api.authApi.login(creds))     // after your login screen: store {tokens, data}\n\nawait api.userApi.me()                            // token attached; if stale, the call waits for one refresh first\n\nsession.logout()                                  // clears here and in every other tab\n```\n\nBecause the session registers the token's freshness with the wire, a request never leaves with a\nstale token — and a `401`/`403` that does come back is a genuine authorization error, not an expiry\nartifact.\n\n### Session state & UI\n\n`getState()` → `{status, refreshing, degraded}`, `status ∈ anonymous | restoring | authenticated | expired`.\nIt's an external store:\n\n```ts\nconst s = useSyncExternalStore((cb) => session.subscribe(cb), () => session.getState())\nif (s.status === \"restoring\")      return <Splash/>   // cold load\nif (s.status !== \"authenticated\")  return <Login/>    // anonymous / expired\nreturn <App/>\n```\n\nOther methods: `isLoggedIn()`, `get()` (current identity `data`), `onRefreshed(cb)`, `onLogout(cb)`,\n`getAccessToken({awaitRefresh})` (only for a raw, non-grest-ts socket that needs the token in a URL).\n\n### Cookie mode\n\n`GGAuthSession.withCookie(wire, {refresh, logout})` instead of `withToken`: the refresh token lives\nin an httpOnly cookie scoped to the refresh endpoint, `refresh` is called with no argument, and\n`logout` calls your server to clear it. Everything else is identical. The access token always rides\nthe `Authorization` header in memory regardless of mode.\n\n`GGAuthSession.withOAuth(wire, {refresh, localStorageKey})` is for an OAuth server that decides\nwhere the refresh token lives (`@grest-ts/oauth`'s `GGOAuthClient`): a refresh token the server\nreturns is kept like `withToken`; without one, `refresh` gets no token and the server uses its cookie.\n\n---\n\n## 5. Sockets — same wire, same story\n\nList the same wire in the socket schema's `use`; per-message permissions are declared on the\ncontract. The handshake is gated to a fresh token, and every reconnect re-gates.\n\n```ts\n// authed socket → connect.errors = [NOT_AUTHORIZED, SERVER_ERROR]\nexport const LiveApiContract = new GGDuplexContract(\"LiveApi\", {\n  connect: {errors: [NOT_AUTHORIZED, SERVER_ERROR]},\n  clientToServer: {/* … per-message permissions … */},\n  serverToClient: {/* … */},\n})\n\nexport const LiveApi = new GGWebSocketSchema({contract: LiveApiContract, path: \"ws/live\", use: [USER_TOKEN_WIRE]})\n\nconst socket = LiveApi.createClient({url: WS_URL})\nawait socket.connect()        // handshake auto-gated to a fresh token; reconnects too\n```\n\n---\n\n## 6. Scoped (\"derived\") tokens — e.g. a tenant/org token\n\nA second token kind, **access-only**, minted *behind* the user token. On the server it's a plain\n`GGAuthAccessToken` (no refresh store) with its own signer/audience, its own wire, and its own\nprincipal. On the client the session keeps a **per-tab** active selection (different tabs → different\norgs), and switch-back is cached.\n\n```ts\n// api/auth/OrgAuth.ts — own wire (custom header, no bearer scheme) + its own claims/principal\nexport const ORG_TOKEN_WIRE = new GGHeader(\"x-org-token\", {})\nexport const IsOrgUser = IsObject({orgId: IsOrgId, permissions: IsArray(IsEnum(OrgPermission))})\n\n// api/OrgApi.ts — one schema to MINT the org token (user-authed only), one for org-scoped reads.\n// A wire is required-or-throw, so the route that hands out the org token can't also require it.\nexport const OrgApi = new GGHttpSchema({\n  contract: OrgApiContract,\n  pathPrefix: \"api/orgs\",\n  use: [USER_TOKEN_WIRE],                                      // mint behind the user token\n  routes: {listOrgs: GGRpc.GET(\"list\"), selectOrg: GGRpc.POST(\"select\")},\n})\n\nexport const OrgScopedApi = new GGHttpSchema({\n  contract: OrgScopedApiContract,\n  pathPrefix: \"api/org\",\n  use: [USER_TOKEN_WIRE, ORG_TOKEN_WIRE],                     // both tokens; AND across sources\n  routes: {orgInfo: GGRpc.GET(\"info\")},                       // permission: OrgPermission.ORG_MEMBER\n})\n```\n\n```ts\n// server — a second, store-less engine; selectOrg issues it behind the user guard\nconst orgTokenEngine = new GGAuthAccessToken({signer: new HmacSigner(SECRET + \"-org\"), claimSchema: IsOrgUser, audience: \"app-org\", accessTtlMs: 8 * 60 * 60 * 1000})\n\nclass OrgService {\n  selectOrg = async ({orgId}: SelectOrgRequest): Promise<SelectOrgResponse> => {\n    const user = USER_DATA.get()!                              // verified by the user wire\n    if (!this.table.getMemberOrgIds(user.username).includes(orgId)) throw new FORBIDDEN()\n    const org = this.table.get(orgId)!\n    const orgUser = {orgId: org.id, permissions: [OrgPermission.ORG_MEMBER]}\n    return {access: await this.orgTokenEngine.issue(user.id, orgUser), data: org}   // access-only\n  }\n}\n// in compose(): ORG_TOKEN_WIRE_HANDLER.create(orgService), then register OrgApi + OrgScopedApi\n```\n\n```ts\n// client — register the derived token, point mint at selectOrg, then select per-tab\nclass AppSession extends GGAuthSession<{org: DerivedConfig<SelectOrgRequest, Org>}> { /* … */ }\n\nexport const session = AppSession\n  .withToken(USER_TOKEN_WIRE, {refresh: api.authApi.refresh, localStorageKey: \"auth\"})\n  .addDerived(\"org\", ORG_TOKEN_WIRE, {mint: api.orgApi.selectOrg}) as AppSession   // mint → {access, data}\n\nawait session.derived.org.select({orgId})   // mints + attaches; typed from mint; per-tab; switch-back cached\nsession.derived.org.clear()\n```\n\nThe `mint` function must return `{access: {token, expiresAt}, data}` — exactly the `selectOrg`\nresponse shape.\n\n---\n\n## 7. How rotation & freshness work\n\n**Refresh tokens are rotated and single-use.** A login starts a `familyId`; every rotation carries\nit to the child. The store keys records by `SHA-256(token)` — the raw token is never persisted, so a\nstore leak can't be replayed. Redeeming a refresh token marks it *spent* (not deleted) via an atomic\n`markSpent` single-winner gate; re-presenting a spent token, or two concurrent redemptions of the\nsame token, is treated as **reuse** and revokes the whole family. `revokeAll(subject)` is \"log out\neverywhere\".\n\n**Access tokens never go out stale.** The session registers `isStale`/`recover` on the wire via\n`defineClient`. Before the framework reads the token to build a request or handshake, it gates on\nfreshness: a no-op when fresh, a single coalesced refresh when stale (one refresh for N tabs,\nserialized by a Web Lock so a single-use refresh token is never replayed).\n\n---\n\n## Reference\n\n**Server (`@grest-ts/auth`, node entry)** — `GGAuthAccessToken` (`issue`/`verify`),\n`GGAuthRefreshToken` (`issue`/`refresh`/`revoke`/`revokeAll`, `.access`), `HmacSigner` /\n`JwsSigningStrategy` + `JwsSigner` / `SecretJwsSigner` / `JwksVerifier` / `TokenSigner` / `TokenVerifier`, `RefreshTokenStore` / `InMemoryRefreshTokenStore`, IdPs (`PasswordIdp` +\n`BcryptHasher`/`PasswordHasher`, `GoogleIdp`, `OidcIdp`, `OktaIdp`, `identityFromClaims`,\n`ExternalIdentity` / `IdpStrategy`). Node-only (`jose`, `node:crypto`; `bcrypt` peer dep for\npasswords). `OidcRelyingParty` from `@grest-ts/auth/oidc-rp` (`openid-client`).\n\n**Client (`@grest-ts/auth`, browser entry)** — `GGAuthSession.withToken(wire, {refresh, localStorageKey})`\n/ `.withCookie(wire, {refresh, logout})` / `.withOAuth(wire, {refresh, localStorageKey})` / `.addDerived(name, wire, {mint})`; instance methods\n`init`, `start`, `logout`, `getState`, `isLoggedIn`, `get`, `subscribe`, `onRefreshed`, `onLogout`,\n`getAccessToken`, `derived.<name>.select/clear`.\n\n**Shared** — `IsGGAuthTokensResult` (the `{access, refresh}` pair), `IsGGAccessTokenData`,\n`IsGGRefreshTokenData` and their inferred types.\n\nSee [`examples/auth`](../../../examples/auth) for the complete working app, and\n[`server/test/auth.test.ts`](../../../examples/auth/server/test/auth.test.ts) for the flow exercised\nend-to-end with `@grest-ts/testkit`.\n"
+    },
+    {
+      "name": "channels",
+      "description": "Typed, keyed server-to-browser push across instances: subscribe to a channel key, get a snapshot, then updates",
+      "flags": {
+        "node": true,
+        "browser": true,
+        "testkit": true,
+        "hidden": false,
+        "implementation": false,
+        "npm": true
+      },
+      "layer": 0,
+      "color": "#59A14F",
+      "category": "libs"
     },
     {
       "name": "cli",
@@ -95,7 +110,7 @@
         "implementation": false,
         "npm": true
       },
-      "layer": 3,
+      "layer": 2,
       "color": "#4E79A7",
       "category": "core",
       "group": "config",
@@ -161,7 +176,7 @@
         "implementation": false,
         "npm": true
       },
-      "layer": 2,
+      "layer": 1,
       "color": "#59A14F",
       "category": "libs",
       "group": "db",
@@ -178,7 +193,7 @@
         "implementation": false,
         "npm": true
       },
-      "layer": 1,
+      "layer": 0,
       "color": "#59A14F",
       "category": "libs",
       "group": "db",
@@ -195,7 +210,7 @@
         "implementation": false,
         "npm": true
       },
-      "layer": 1,
+      "layer": 0,
       "color": "#59A14F",
       "category": "libs",
       "group": "db",
@@ -365,7 +380,7 @@
         "implementation": false,
         "npm": true
       },
-      "layer": 3,
+      "layer": 2,
       "color": "#4E79A7",
       "category": "core",
       "group": "http",
@@ -432,7 +447,7 @@
         "implementation": false,
         "npm": true
       },
-      "layer": 1,
+      "layer": 0,
       "color": "#59A14F",
       "category": "libs",
       "group": "job",
@@ -465,7 +480,7 @@
         "implementation": false,
         "npm": true
       },
-      "layer": 2,
+      "layer": 1,
       "color": "#59A14F",
       "category": "libs",
       "group": "lock",
@@ -533,7 +548,7 @@
         "implementation": false,
         "npm": true
       },
-      "layer": 1,
+      "layer": 0,
       "color": "#4E79A7",
       "category": "core",
       "group": "http",
@@ -550,7 +565,7 @@
         "implementation": false,
         "npm": true
       },
-      "layer": 4,
+      "layer": 3,
       "color": "#4E79A7",
       "category": "core",
       "readme": "<!-- GREST-TS-BANNER-START -->\n> Part of the [grest-ts](https://github.com/grest-ts/grest-ts) framework.\n> [Documentation](https://github.com/grest-ts/grest-ts#readme) | [All packages](https://github.com/grest-ts/grest-ts#package-reference)\n<!-- GREST-TS-BANNER-END -->\n\n# @grest-ts/metrics\n\nType-safe metrics collection library for Grest Framework.\n\n## Features\n\nType-safe metrics collection library with support for counters, gauges, and histograms.\n\nProvides a structured way to define, collect, and export application metrics with:\n\n- Prometheus-style metrics (Counter, Gauge, Histogram)\n- Type-safe labels\n- Centralized metric definitions\n- Multiple export formats\n\nType-safe metrics collection library with support for counters, gauges, and histograms.\n\n## Quick usage example\n\n```typescript\n// Define metric keys.\n// This additionally acts as documentation of metrics provided by the application.\nexport const AppMetrics = GGMetrics.define('/app/', () => ({\n    actions: new GGCounterKey('actions_total', {\n        help: 'Total number of actions',\n        labelNames: ['type']\n    }),\n    // ... add more metrics here. All well documented and type safe.\n}));\n\n// Usage in the runtime.\nAppMetrics.actions.inc(1, {type: \"read\"}); // labels are typesafe (values are always strings)\n\n```\n\n## Documentation\n\n- [Usage](./README-usage.md) - How to define and collect metrics\n- [Testing](./README-testkit.md) - How to test metric changes with testkit\n- [Extending](./README-extending.md) - How to add custom exporters\n"
@@ -566,7 +581,7 @@
         "implementation": false,
         "npm": true
       },
-      "layer": 1,
+      "layer": 0,
       "color": "#59A14F",
       "category": "libs",
       "group": "auth",
@@ -583,7 +598,7 @@
         "implementation": false,
         "npm": true
       },
-      "layer": 2,
+      "layer": 1,
       "color": "#59A14F",
       "category": "libs",
       "group": "docs",
@@ -682,7 +697,7 @@
         "implementation": false,
         "npm": true
       },
-      "layer": 2,
+      "layer": 1,
       "color": "#59A14F",
       "category": "libs",
       "group": "auth",
@@ -871,6 +886,34 @@
     {
       "from": "auth",
       "to": "schema"
+    },
+    {
+      "from": "channels",
+      "to": "context"
+    },
+    {
+      "from": "channels",
+      "to": "http"
+    },
+    {
+      "from": "channels",
+      "to": "locator"
+    },
+    {
+      "from": "channels",
+      "to": "logger"
+    },
+    {
+      "from": "channels",
+      "to": "metrics"
+    },
+    {
+      "from": "channels",
+      "to": "schema"
+    },
+    {
+      "from": "channels",
+      "to": "websocket"
     },
     {
       "from": "config",
@@ -1450,22 +1493,6 @@
     },
     {
       "from": "testkit-vitest",
-      "to": "config"
-    },
-    {
-      "from": "testkit-vitest",
-      "to": "db-dynamodb"
-    },
-    {
-      "from": "testkit-vitest",
-      "to": "db-mysql"
-    },
-    {
-      "from": "testkit-vitest",
-      "to": "db-postgre"
-    },
-    {
-      "from": "testkit-vitest",
       "to": "discovery"
     },
     {
@@ -1474,15 +1501,7 @@
     },
     {
       "from": "testkit-vitest",
-      "to": "http"
-    },
-    {
-      "from": "testkit-vitest",
       "to": "ipc"
-    },
-    {
-      "from": "testkit-vitest",
-      "to": "job"
     },
     {
       "from": "testkit-vitest",
@@ -1498,27 +1517,7 @@
     },
     {
       "from": "testkit-vitest",
-      "to": "mcp"
-    },
-    {
-      "from": "testkit-vitest",
-      "to": "metrics"
-    },
-    {
-      "from": "testkit-vitest",
-      "to": "oauth"
-    },
-    {
-      "from": "testkit-vitest",
-      "to": "schema-file"
-    },
-    {
-      "from": "testkit-vitest",
       "to": "testkit"
-    },
-    {
-      "from": "testkit-vitest",
-      "to": "websocket"
     },
     {
       "from": "trace",

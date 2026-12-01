@@ -71,6 +71,11 @@ export class Message {
         return type + DELIMITER + String(path) + DELIMITER + (id || "") + DELIMITER + dataStr;
     }
 
+    /** A fire-and-forget frame whose data is already JSON, so it is not encoded again. */
+    public static createEncoded(path: string, json: string): string {
+        return MessageType.MSG + DELIMITER + path + DELIMITER + DELIMITER + json;
+    }
+
     /** Build a pathless control frame (handshake, ping/pong). */
     public static createControl(type: MessageType, data?: any): string {
         return Message.create(type, "", "", data);
