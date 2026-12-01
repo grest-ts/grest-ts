@@ -26,7 +26,7 @@ export const NOTES_AUTHORITY = new GGAuthority("notes")
 
 const REQ_ERRORS = [NOT_AUTHORIZED, FORBIDDEN] as const
 const may = (action: string): GGRequirement<string, typeof REQ_ERRORS[number]> =>
-    Object.freeze({__permission: "requirement", action, resource: {type: "notes:note", id: {field: "id"}}, errors: REQ_ERRORS})
+    Object.freeze({__permission: "requirement", action, reads: ["id"], errors: REQ_ERRORS, describe: () => `${action} on input.id`})
 
 export const TOO_LONG = ERROR.badRequest("TOO_LONG", IsObject({max: IsNumber}))
 

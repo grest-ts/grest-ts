@@ -51,11 +51,11 @@ describe("requirements — HTTP end-to-end", () => {
         expect(AUTHORITY_SEEN.splice(0)).toEqual([])
     })
 
-    test("upsert: an id checks the resource, no id checks the parent", async () => {
+    test("a create is decided on its folder, an update on the doc", async () => {
         scope = as("alice")
-        expect(await callOn(RequirementDocsApi, scope).save({docId: "d1", folderId: "f9"})).toBe("updated:d1")
-        expect(await callOn(RequirementDocsApi, scope).save({folderId: "f1"})).toBe("created-in:f1")
-        await callOn(RequirementDocsApi, scope).save({folderId: "f9"}).toBeError(FORBIDDEN)
+        expect(await callOn(RequirementDocsApi, scope).update({docId: "d1"})).toBe("updated:d1")
+        expect(await callOn(RequirementDocsApi, scope).create({folderId: "f1"})).toBe("created-in:f1")
+        await callOn(RequirementDocsApi, scope).create({folderId: "f9"}).toBeError(FORBIDDEN)
     })
 
     test("in: decided on the parent the input names", async () => {

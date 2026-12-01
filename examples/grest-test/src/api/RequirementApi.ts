@@ -1,16 +1,22 @@
 import {GGAuthority, GGHttpSchema, GGRpc} from "@grest-ts/http"
 import {GGWebSocketSchema} from "@grest-ts/websocket"
-import {FORBIDDEN, GG_NO_PERMISSIONS, GGContractClass, GGDuplexContract, type GGRequirement, type GGRequirementResource, IsArray, IsLiteral, IsObject, IsString, NOT_AUTHORIZED, NOT_FOUND} from "@grest-ts/schema"
+import {FORBIDDEN, GG_NO_PERMISSIONS, GGContractClass, GGDuplexContract, type GGRequirement, IsArray, IsLiteral, IsObject, IsString, NOT_AUTHORIZED, NOT_FOUND} from "@grest-ts/schema"
 import {USER_TOKEN_WIRE, WirePermission} from "./WireAuthApi"
 
-// What a model library's builders would produce: data only, so the contract stays browser-safe.
+// An authority's own requirement: grest-ts reads `reads`, `errors` and `describe`; `target` is this authority's.
 const ERRORS = [NOT_AUTHORIZED, FORBIDDEN, NOT_FOUND] as const
 type Errors = typeof ERRORS[number]
-const on = <const F extends string>(action: string, type: string, field: F, extra?: {hidden?: true, createOn?: GGRequirementResource<F>}): GGRequirement<F, Errors> =>
-    Object.freeze({__permission: "requirement", action, resource: {type, id: {field}}, errors: ERRORS, ...extra})
-const within = <const F extends string>(action: string, type: string, field: F, types: string[]): GGRequirement<F, Errors> =>
-    Object.freeze({__permission: "requirement", action, resource: {type, in: {field, types}}, errors: ERRORS})
-const list = (action: string): GGRequirement<string, Errors> => Object.freeze({__permission: "requirement", action, list: true, errors: ERRORS})
+export type DocsTarget = {type: string, field: string, hidden?: true} | {parent: string} | {list: true}
+export interface DocsRequirement<F extends string = string> extends GGRequirement<F, Errors> {
+    readonly target: DocsTarget
+}
+const requirement = <const F extends string>(action: string, reads: F[], target: DocsTarget, describe: string): DocsRequirement<F> =>
+    Object.freeze({__permission: "requirement", action, reads, errors: ERRORS, target, describe: () => `${action} ${describe}`})
+const on = <const F extends string>(action: string, type: string, field: F, hidden?: true): DocsRequirement<F> =>
+    requirement(action, [field], {type, field, hidden}, `on ${type} from input.${field}`)
+const within = <const F extends string>(action: string, field: F): DocsRequirement<F> =>
+    requirement(action, [field], {parent: field}, `in input.${field}`)
+const list = (action: string): DocsRequirement<never> => requirement(action, [], {list: true}, "(lists what the caller may see)")
 
 export const DOCS_AUTHORITY = new GGAuthority("docs")
 
@@ -20,22 +26,27 @@ export const RequirementDocsApiContract = new GGContractClass("RequirementDocsAp
     read: {
         input: IsObject({docId: IsString}),
         success: IsString,
-        permission: on("docs:Read", "docs:doc", "docId", {hidden: true}),
+        permission: on("docs:Read", "docs:doc", "docId", true),
     },
     publish: {
         input: IsObject({docId: IsString, text: IsString.nonEmpty}),
         success: IsString,
         permission: {allOf: [WirePermission.ADMIN, on("docs:Write", "docs:doc", "docId")]},
     },
-    save: {
-        input: IsObject({docId: IsString.orUndefined, folderId: IsString}),
+    create: {
+        input: IsObject({folderId: IsString}),
         success: IsString,
-        permission: on("docs:Write", "docs:doc", "docId", {createOn: {type: "docs:folder", id: {field: "folderId"}}}),
+        permission: on("docs:Write", "docs:folder", "folderId"),
+    },
+    update: {
+        input: IsObject({docId: IsString}),
+        success: IsString,
+        permission: on("docs:Write", "docs:doc", "docId"),
     },
     file: {
         input: IsObject({docId: IsString, place: IsPlace}),
         success: IsString,
-        permission: {allOf: [on("docs:Write", "docs:doc", "docId"), within("docs:Write", "docs:doc", "place", ["docs:desk", "docs:folder"])]},
+        permission: {allOf: [on("docs:Write", "docs:doc", "docId"), within("docs:Write", "place")]},
     },
     refused: {success: IsString, permission: GG_NO_PERMISSIONS},
     list: {
@@ -51,7 +62,8 @@ export const RequirementDocsApi = new GGHttpSchema({
     routes: {
         read: GGRpc.GET("read"),
         publish: GGRpc.POST("publish"),
-        save: GGRpc.POST("save"),
+        create: GGRpc.POST("create"),
+        update: GGRpc.POST("update"),
         file: GGRpc.POST("file"),
         list: GGRpc.GET("list"),
         refused: GGRpc.GET("refused"),
@@ -64,7 +76,7 @@ export const RequirementDocsLiveApiContract = new GGDuplexContract("RequirementD
         read: {
             input: IsObject({docId: IsString}),
             success: IsString,
-            permission: on("docs:Read", "docs:doc", "docId", {hidden: true}),
+            permission: on("docs:Read", "docs:doc", "docId", true),
         },
         publish: {
             input: IsObject({docId: IsString, text: IsString.nonEmpty}),

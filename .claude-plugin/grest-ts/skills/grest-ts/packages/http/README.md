@@ -217,20 +217,18 @@ The coverage check is per-server (HTTP routes + WS schemas on the same `GGHttpSe
 
 ### Resource requirements and authorities
 
-A **requirement** (`GGRequirement`, from `@grest-ts/schema`) says "the caller must be allowed *action* on *this resource*", where the resource id comes from an input field. It is plain data in `permission:`, so the contract stays shareable with the browser. Build requirements with your model library's helpers; the shape is:
+A **requirement** (`GGRequirement`, from `@grest-ts/schema`) is a permission the schema's authority decides once the
+input is validated, e.g. "the caller may edit *this* post". It is plain data in `permission:`, so the contract stays
+shareable with the browser, and it means what its authority says: build them with the authority's helpers. grest-ts
+reads only these:
 
-```typescript
-{__permission: "requirement", action: "posts:Edit", resource: {type: "blog:post", id: {field: "postId"}}, errors: [NOT_AUTHORIZED, FORBIDDEN]}
-```
-
-| Option | Meaning |
+| Field | Meaning |
 |---|---|
-| `resource.id: {field}` | The id is that input field, or a path into it (`"scope.projectId"`). It must exist in the input and be required; checked at compile time and when the contract is built. |
-| `resource.id: {context}` / no `id` | The authority resolves the resource from the request (e.g. the caller's own workspace, or their tenant). |
-| `createOn` | An upsert: when the id field is absent, check this resource (the parent) instead. |
-| `hidden` | The authority should refuse with `NOT_FOUND`, so the resource's existence doesn't leak. |
-| `list` | No resource; the handler filters what it returns. |
+| `action` | What the authority decides, by its own name (docs show it). |
+| `reads` | The input fields it reads, or paths into them (`"scope.projectId"`): each must exist and be required, checked at compile time and when the contract is built. |
 | `errors` | What the authority may throw. Added to the method's `errors`, values and types alike, so you don't list them per method. |
+| `describe()` | One line for docs and reviews. |
+| `check(method, at)` | Optional: the authority's own rules for the method it sits on, run when the contract is built; a throw refuses the contract. `requiredInputField(input, path, at)` gives it a field's schema. |
 
 A requirement is decided by the schema's **authority**, which is listed in `use:` like a wire:
 
@@ -247,9 +245,6 @@ DOCS_AUTHORITY_HANDLER.create(engine)                                     // in 
 
 - **Order:** wires authenticate → scope strings are checked (before the input is read) → the input is validated → the call and its requirements (none, too) go to the authority → the handler runs. Invalid input never reaches the authority.
 - **Mixing:** `{allOf: ["admin", requirement]}` needs both. A requirement can't sit inside `anyOf`.
-- **Inside a parent:** a requirement whose resource has `in: {field, types}` reads a `{type, id}` from that input
-  field and is decided on that parent (e.g. a create or a list in a project). Contract construction checks the field is
-  a required `{type, id}` whose `type` can only be one of `types`.
 - **Startup:** a schema (HTTP, MCP or WebSocket) whose methods declare requirements must `use:` exactly one authority, and that authority must be created in the runtime; otherwise the server refuses to start. A requirement-only method needs no permission-resolving wire.
 - **Sockets:** a WebSocket `clientToServer` method takes requirements too, decided on every message (see `@grest-ts/websocket` → "Requirements"). A socket's `connect`, its `serverToClient` methods and raw socket contracts refuse them.
 - The handler still loads data through its own tenancy-checked queries: the authority decides access, not existence.
