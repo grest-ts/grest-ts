@@ -436,6 +436,30 @@ describe("GGChannelServer", () => {
         expect(error.getDebugContext().debugData).toMatchObject({accepted: 1});
     });
 
+    test("watch: the first subscriber of a key starts it, the last to leave stops it, and a throwing hook breaks nothing", async () => {
+        const bus = new TestBus();
+        const calls: string[] = [];
+        const {server: s} = server(bus, {
+            watch: (_channel, key) => {
+                calls.push("watch " + key);
+                if (key === Items.keyOf({list: "boom"})) throw new Error("producer failed");
+                return () => calls.push("unwatch " + key);
+            },
+        });
+        const a = connect(s), b = connect(s);
+        await a.subscribe(1);
+        await b.subscribe(1);
+        await a.subscribe(2, "boom");
+        await tick();
+        expect(calls).toEqual(["watch " + KEY, "watch " + Items.keyOf({list: "boom"})]);
+        expect(a.types()).toEqual(["s", "s"]);
+        a.unsubscribe(1);
+        expect(calls).toHaveLength(2);
+        b.close();
+        a.close();
+        expect(calls).toEqual(["watch " + KEY, "watch " + Items.keyOf({list: "boom"}), "unwatch " + KEY]);
+    });
+
     test("a closed connection leaves nothing behind", async () => {
         const bus = new TestBus();
         const read = deferred<GGChannelSnapshot>();

@@ -272,6 +272,26 @@ describe("GGChannelClient", () => {
         expect(notes).toEqual(["synced", "hi"]);
     });
 
+    test("a listener without snapshot data joining a live subscription is synced locally, with no resync", async () => {
+        const Notes = Items.extend("notes", {events: new GGContractClass("NoteEvents", {noted: {input: IsObject({text: IsString})}})});
+        const f = fakeSocket();
+        f.client.subscribe(Items, {list: "a"}, {});
+        await flush();
+        await f.frame("s", {i: f.lastId(), k: KEY, d: {count: 0}});
+        const notes: unknown[] = [];
+        const sub = f.client.subscribe(Notes, {list: "a"}, {snapshot: s => notes.push(s ?? "synced"), noted: e => notes.push(e.text)});
+        expect(notes).toEqual([]);
+        await flush();
+        expect(sub.state).toBe("live");
+        await f.frame("e", {t: "items", k: KEY, m: {e: "notes:noted", d: {text: "hi"}}});
+        expect(notes).toEqual(["synced", "hi"]);
+        expect(f.sent.map(s => s.method)).toEqual(["subscribe"]);
+
+        // A listener that needs snapshot data still asks for its own.
+        f.client.subscribe(Items, {list: "a"}, {});
+        expect(f.sent.at(-1)).toEqual({method: "resync", data: {id: f.lastId()}});
+    });
+
     test("resync() asks for a fresh snapshot; resyncEveryMs does so on a timer", async () => {
         vi.useFakeTimers();
         try {

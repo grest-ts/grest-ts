@@ -782,3 +782,11 @@ Round 4 (a review of the above, a randomized test, Redis fault injection in CI):
 | Randomized test | `simulation.test.ts` drives two servers and three clients through random subscribes, publishes (out of order), lost messages and outages, revokes, resyncs, slow and dropped connections; once settled every listener holds the stored state or is closed for lack of access, and nothing leaks. 200 seeds, about 3 s; `GG_CHANNELS_SIM_SEEDS` runs more. |
 | Redis fault injection | CI starts a 6-node Valkey cluster (`scripts/valkey-cluster.sh`). Cluster tests kill a subscriber or publisher connection, move a slot and fail over, and check a gap followed by recovery. |
 | Known limits | A mock held by a test subscribe expects one call by default: `.atLeastOnce()` for feeds that resync. Feeds opened in a nested describe's `beforeAll` close when the top-level suite ends. |
+
+From kratt's migration cleanup (kratt#2484):
+
+| Gap | Change |
+|---|---|
+| Redis only where scaled out | `GGChannelRedisConfig(name, {optional: true})`: the host resource is optional; `newBus()` returns a `GGChannelOptionalRedisBus` that picks Redis or the memory bus at `start()` and moves earlier subscriptions to it. The resource schemas are exported. |
+| A producer per watched key | `watch(key)` on a channel handler (and `watch(channel, key)` on the remote config, `router.watch`): called when the server opens a key's subject on this instance, its result when the subject closes. Per instance, best effort, errors logged. |
+| Late listeners without snapshot data | A listener of an extension, or of a channel without a snapshot, that joins a live subscription is synced locally: its `snapshot` handler fires without data and no resync goes to the server. |

@@ -54,6 +54,12 @@ export interface GGChannelHandler<TKey, TParams, TSnapshot, TPrincipal> {
     resolve(params: TParams, principal: TPrincipal): GGChannelGrant<TKey> | Promise<GGChannelGrant<TKey>>
     /** The key's current state, read strongly consistent with what publishers commit. Required when the channel has a snapshot schema. */
     snapshot?(key: TKey): TSnapshot | Promise<TSnapshot>
+    /**
+     * The key got its first subscriber on this socket-server instance, e.g. to start a producer that only runs while
+     * someone listens; the function returned runs when its last subscriber there leaves. Per instance and best
+     * effort: errors are logged, and a process that dies never calls the returned function.
+     */
+    watch?(key: TKey): (() => void) | void
 }
 
 /** A channel bound to its handler, untyped at the edges the socket server and backchannels see. */
@@ -61,6 +67,7 @@ export interface GGChannelHandled<TPrincipal> {
     readonly name: string
     resolve(params: unknown, principal: TPrincipal): Promise<{key: GGChannelKey, tags?: Record<string, string>}>
     snapshot(key: GGChannelKey): Promise<GGChannelSnapshot>
+    watch(key: GGChannelKey): (() => void) | void
 }
 
 export type GGChannelEventData<M> = M extends {input: {infer: infer I}} ? I : void;
@@ -232,6 +239,7 @@ export class GGChannel<
                 if (!handler.snapshot) return GGChannelSnapshot.none;
                 return this.snapshotOf(await handler.snapshot(this.parseKey(key)));
             },
+            watch: (key) => handler.watch?.(this.parseKey(key)),
         };
     }
 
@@ -272,6 +280,11 @@ export class GGChannelRouter<TPrincipal> {
 
     public async snapshot(channel: string, key: GGChannelKey): Promise<GGChannelSnapshot> {
         return this.get(channel).snapshot(key);
+    }
+
+    /** The channel's `watch` for this key; nothing for a channel this router doesn't handle. */
+    public watch(channel: string, key: GGChannelKey): (() => void) | void {
+        return this.byName.get(channel)?.watch(key);
     }
 
     private get(channel: string): GGChannelHandled<TPrincipal> {

@@ -37,6 +37,11 @@ protected compose(): void {
 
 - `new GGChannelRedisConfig(name, {withUser: true})` adds a secret `{username?, password?}`. Credentials in the URL
   work too.
+- `new GGChannelRedisConfig(name, {optional: true})` makes the resource optional: `newBus()` uses Redis when it is
+  set and the in-process `GGChannelMemoryBus` when it isn't (one instance: development, small deployments; under
+  GGTest the runner shares it between runtimes). Subscriptions made before `start()` move to whichever it chose.
+  Without GGConfig: `new GGChannelOptionalRedisBus(() => configOrUndefined)`.
+- `IsChannelRedisResource` and `IsChannelRedisUserData` are the config schemas, for apps that hold them elsewhere.
 - Without GGConfig: `new GGChannelRedisBus({url, cluster})`, then call `start()` yourself and `close()` at the end.
   Subscriptions made before `start()` go live once it connects.
 - The bus never adds a prefix of its own: subjects come from `GGChannelServer`, which prefixes them with

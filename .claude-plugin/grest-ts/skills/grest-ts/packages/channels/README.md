@@ -77,6 +77,10 @@ How each piece behaves:
   - `snapshot(key)` returns the state. It gets no principal: everything published to a key reaches every subscriber
     of it, so per-user views need per-user keys.
   - Params are validated before `resolve` runs. A refused or unknown channel creates no bus subscription.
+  - `watch(key)` (optional) runs when a key gets its first subscriber on this socket-server instance, e.g. to start a
+    producer that only runs while someone listens; the function it returns runs when the last subscriber there
+    leaves. Per instance and best effort: errors are logged, and a process that dies never calls the stop function.
+    With the socket server in its own service, the remote config takes `watch(channel, key)`.
 - **`frame(key).event(data)`** validates and encodes where the data is produced; `publish(frames)` sends them.
 - **A channel without `key`** has one audience: `Channel.frame().changed()`, `client.subscribe(Channel, handlers)`.
 - **A channel without `snapshot`** is a "ping" channel. Its `snapshot()` handler fires with no data at every sync
@@ -130,7 +134,9 @@ Several instances of the service that holds the sockets need a shared bus.
 const channels = new GGChannelServer({bus: AppConfig.channelsRedis.newBus(), ...})
 ```
 
-`GGChannelMemoryBus` serves one instance only: a publish never reaches subscribers on another one.
+`GGChannelMemoryBus` serves one instance only: a publish never reaches subscribers on another one. To configure Redis
+only where you scale out, use `new GGChannelRedisConfig("channels-redis", {optional: true})`: `newBus()` is Redis when
+the resource is set and the memory bus when it isn't (development, a single instance).
 
 When the sockets live in their own service and the data elsewhere, wire the two legs with your own internal contracts.
 Make both internal only, because anyone who can call them can push to or read for every subscriber:
@@ -202,7 +208,9 @@ client.subscribe(OrderNotesChannel, {listId}, {snapshot: () => refetchNotes(), n
 
 - It shares the channel's key, params, `resolve` and wire subscription: no handler of its own, and no extra
   subscription per key.
-- Its `snapshot` handler fires without data whenever the subscription (re)synced: refetch there what may be stale.
+- Its `snapshot` handler fires without data whenever the subscription (re)synced: refetch there what may be stale. A
+  listener that joins a live subscription is synced on the spot, with no request to the server; so is a later
+  listener of any channel without a snapshot.
 - The channel's listeners never see its events, nor it theirs. Extension names must be unique per channel.
 
 ## Ordering: why nothing is lost

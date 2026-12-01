@@ -158,9 +158,19 @@ export class GGChannelClient {
             else this.ensureConnected();
         } else {
             wire.listeners.add(listener);
-            // The new listener waits for its own snapshot; the others keep getting events meanwhile. One request
-            // serves every listener added before its snapshot arrives.
-            if (wire.synced && !wire.listenerResyncPending && this.outgoing) {
+            if (wire.synced && channel.snapshot === undefined) {
+                // Its snapshot carries no data: it is synced from the next event on, with no round trip. Deferred, so
+                // its snapshot handler doesn't run inside subscribe().
+                const live = wire;
+                queueMicrotask(() => {
+                    if (!live.synced || listener.state === "closed" || !listener.awaitingSnapshot) return;
+                    listener.awaitingSnapshot = false;
+                    call(live, listener, "snapshot", undefined);
+                    listener.setState("live");
+                });
+            } else if (wire.synced && !wire.listenerResyncPending && this.outgoing) {
+                // The new listener waits for its own snapshot; the others keep getting events meanwhile. One request
+                // serves every listener added before its snapshot arrives.
                 wire.listenerResyncPending = true;
                 void this.outgoing.resync({id: wire.id});
             }

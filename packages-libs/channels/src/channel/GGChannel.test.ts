@@ -106,6 +106,23 @@ describe("frames", () => {
         expect(() => ListChannel.handle({resolve: () => ({key: {tenant: "t", listId: 1}})})).toThrow(/needs snapshot/);
     });
 
+    test("handle(): watch gets the typed key, through a router too", () => {
+        const watched: unknown[] = [];
+        const router = new GGChannelRouter([ListChannel.handle<{tenant: string}>({
+            resolve: ({listId}, {tenant}) => ({key: {tenant, listId}}),
+            snapshot: () => ({items: []}),
+            watch: (key) => {
+                watched.push(key);
+                return () => watched.push("stop");
+            },
+        })]);
+        const stop = router.watch("orders.list", ListChannel.keyOf({tenant: "t1", listId: 7}));
+        expect(watched).toEqual([{tenant: "t1", listId: 7}]);
+        if (typeof stop === "function") stop();
+        expect(watched).toEqual([{tenant: "t1", listId: 7}, "stop"]);
+        expect(router.watch("unknown", "" as never)).toBeUndefined();
+    });
+
     test("a router sends each channel to its handler; an unknown one is NOT_FOUND", async () => {
         const router = new GGChannelRouter([ListChannel.handle<{tenant: string}>({
             resolve: ({listId}, user) => ({key: {tenant: user.tenant, listId}}),

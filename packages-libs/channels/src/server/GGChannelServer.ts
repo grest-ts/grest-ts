@@ -96,6 +96,8 @@ export interface GGChannelServerRemoteConfig extends GGChannelServerBaseConfig {
     resolve(channel: string, params: unknown): GGChannelResolved | GGChannelKey | Promise<GGChannelResolved | GGChannelKey>
     /** The current state for a key, read strongly consistent with what publishers commit. */
     snapshot(channel: string, key: GGChannelKey): GGChannelSnapshot | Promise<GGChannelSnapshot>
+    /** As a channel handler's `watch`: the key got its first subscriber on this instance; the function returned runs when the last leaves. */
+    watch?(channel: string, key: GGChannelKey): (() => void) | void
 }
 
 export type GGChannelServerConfig<TPrincipal = unknown> = GGChannelServerLocalConfig<TPrincipal> | GGChannelServerRemoteConfig;
@@ -156,6 +158,7 @@ class Subject {
     public readonly name: string;
     public readonly channel: string;
     public readonly key: GGChannelKey;
+    public unwatch?: () => void;
 
     constructor(name: string, channel: string, key: GGChannelKey, subscribe: (subject: Subject) => GGChannelBusSubscription) {
         this.name = name;
@@ -194,6 +197,7 @@ export class GGChannelServer<TPrincipal = unknown> {
     private readonly config: GGChannelServerConfig<TPrincipal>;
     private readonly resolveHook: (channel: string, params: unknown) => Promise<GGChannelResolved | GGChannelKey> | GGChannelResolved | GGChannelKey;
     private readonly snapshotHook: (channel: string, key: GGChannelKey) => Promise<GGChannelSnapshot> | GGChannelSnapshot;
+    private readonly watchHook?: (channel: string, key: GGChannelKey) => (() => void) | void;
     private readonly revokeSub: GGChannelBusSubscription;
     private readonly limits: GGChannelServerLimits;
     private readonly prefix: string;
@@ -216,9 +220,11 @@ export class GGChannelServer<TPrincipal = unknown> {
             const router = new GGChannelRouter(config.channels);
             this.resolveHook = (channel, params) => router.resolve(channel, params, config.principal());
             this.snapshotHook = (channel, key) => router.snapshot(channel, key);
+            this.watchHook = (channel, key) => router.watch(channel, key);
         } else {
             this.resolveHook = config.resolve;
             this.snapshotHook = config.snapshot;
+            this.watchHook = config.watch;
         }
         // Revokes go to every instance, not only those holding the key: a subscribe still in `resolve` must see them.
         this.revokeSub = config.bus.subscribe(this.revokeSubject(), {
@@ -428,6 +434,11 @@ export class GGChannelServer<TPrincipal = unknown> {
         }));
         this.subjects.set(name, created);
         if (GG_METRICS.has()) GGChannelMetrics.subjectsActive.inc(1);
+        if (this.watchHook) {
+            const watch = this.watchHook;
+            const unwatch = guarded(`watch of ${channel}`, () => watch(channel, key));
+            if (typeof unwatch === "function") created.unwatch = unwatch;
+        }
         return created;
     }
 
@@ -440,6 +451,8 @@ export class GGChannelServer<TPrincipal = unknown> {
         subject.sub.close();
         this.subjects.delete(subject.name);
         if (GG_METRICS.has()) GGChannelMetrics.subjectsActive.dec(1);
+        const unwatch = subject.unwatch;
+        if (unwatch) guarded(`unwatch of ${subject.channel}`, unwatch);
     }
 
     private onBusMessage(subject: Subject, message: GGChannelBusMessage): void {
@@ -750,6 +763,16 @@ class HookLimiter {
     private busy(hook: string): ERROR<any, any> {
         if (GG_METRICS.has()) GGChannelMetrics.hookCalls.inc(1, {hook, result: "BUSY"});
         return new SERVER_ERROR({displayMessage: "The channel server is busy; retry"});
+    }
+}
+
+/** Runs an app hook whose failure must not break the subscription that triggered it: logged, undefined. */
+function guarded<T>(what: string, fn: () => T): T | undefined {
+    try {
+        return fn();
+    } catch (error) {
+        GGLog.error("GGChannelServer", `The channel ${what} threw`, error instanceof Error ? error : new Error(String(error)));
+        return undefined;
     }
 }
 
