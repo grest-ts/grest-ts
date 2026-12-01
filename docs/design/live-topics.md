@@ -63,7 +63,7 @@ service X ──(app's HTTP: NotifyApi.publish {frames})──> socket service �
 | Publish transport (service X → socket service) | **app**: its own HTTP contract carrying `IsLiveFrame[]` | no (opaque envelope) |
 | Key resolution, authorization, snapshot | **app**: hooks on `.live()`, in-process or over its own backchannel | the side that answers does |
 | `.live()`: keyed fan-out, bus subscription on first join, snapshot-then-delta ordering, gap and slow-consumer resync | grest-ts | **no** |
-| Bus between socket instances: memory, Redis/Valkey | grest-ts, private to the socket service | no |
+| Bus between socket instances: memory in v1 (a Redis bus can be added later) | grest-ts, private to the socket service | no |
 | `live.subscribe(Topic, params, handlers)`: refcount, reconnect, resubscribe, validation | grest-ts (browser) | yes |
 
 What grest-ts does **not** do: define a service, a publish endpoint, a backchannel contract or a principal type, or
@@ -241,7 +241,7 @@ does with `GGPoint`. grest-ts offers no registry (Q3).
 ```ts
 // Same shape as `.http(Api, impl)`: build the server object, bind it, keep it to publish.
 const live = new GGLiveServer({
-    bus: SocketConfig.redis.get() ? SocketConfig.live.newRedisBus() : new GGLiveMemoryBus(),
+    bus: new GGLiveMemoryBus(),            // one instance; a Redis bus (not in v1) would go here for N instances
     // Runs in the connection's context (its wires ran at the handshake), so it reads the session itself.
     resolve: (topic, params) => backchannel.resolve({
         topic,
@@ -258,8 +258,8 @@ new GGHttp(server)
     .http(NotifyApi, {publish: async ({frames}) => live.publish(frames)})
 ```
 
-`live.publish(frames)` puts each frame on the bus in order. The memory bus delivers in-process. The Redis bus reaches
-every socket instance, including this one. It resolves once the bus accepted the frames. A batch stops at the first
+`live.publish(frames)` puts each frame on the bus in order. The memory bus delivers in-process. A shared bus (not in v1)
+would reach every socket instance, including this one. It resolves once the bus accepted the frames. A batch stops at the first
 failure and rejects with how many frames were accepted, so the app knows which keys to send `resync()` for.
 
 `live.revoke(topic, key, filter?)` ends matching subscriptions on every socket instance: it travels over the bus as
@@ -342,11 +342,14 @@ export interface GGLiveBus {
 - **At most once, with gap detection.** `whenLive()` resolves once every publish accepted from then on is delivered,
   and rejects after 5 s.
 - Messages are objects, not bare strings, so a third-party bus doesn't break when metadata or positions are added.
-- **Channel format**: `{prefix}:v1:{topic}:{key}`. The `prefix` is **required** in the Redis config, so apps or
-  environments sharing one Valkey can't receive each other's frames; kratt uses `kratt:ws:` today. `v1` lets a
+- **Channel format**: `{prefix}:v1:{topic}:{key}`. A shared bus must require a `prefix`, so apps or environments
+  sharing one Valkey can't receive each other's frames; kratt uses `kratt:ws:` today. `v1` lets a
   rolling deploy change the format deliberately rather than by accident.
-- `GGLiveMemoryBus`: one process.
-- `GGLiveRedisBus` (`@grest-ts/live-redis`, `iovalkey` peer dependency):
+- `GGLiveMemoryBus`: one process. **v1 ships only this adapter** (owner's decision): one socket instance needs
+  nothing more, and tests with several instances use the runner-brokered bus (§9).
+- **A Redis/Valkey bus is not in v1.** `GGLiveBus` is public, so it can be added later, as a grest-ts package or as
+  app code, without any other change. Whoever builds it must meet these requirements, learned from kratt's
+  `ValkeyPubSub` and the reviews:
   - one publisher connection and one subscriber connection per instance, or **one subscriber connection per shard**
     in sharded mode;
   - `whenLive` = the `SUBSCRIBE`/`SSUBSCRIBE` reply;
@@ -356,14 +359,12 @@ export interface GGLiveBus {
     silently for hours;
   - kratt's hard-won settings (no offline queue, no auto-resubscribe, bounded command timeouts);
   - subscribe batches of ≤ 1000 channels.
-- **Cluster mode needs sharded pub/sub** (`SPUBLISH`/`SSUBSCRIBE`). Classic `PUBLISH` in a cluster goes to any node
-  and is relayed to the others over separate links. That breaks per-publisher FIFO, and with it the ordering argument
-  in §5. A server-pushed `sunsubscribe` (the slot moved) is a gap.
-  - If phase 2 finds ElastiCache Serverless lacks sharded pub/sub, the fallback is classic pub/sub with every
-    publish pinned to one node, and the README says so.
-  - Single-node Redis uses classic pub/sub as is.
-- The interface is public, so an app *could* give every service its own bus and publish directly. That is not the
-  default, and the docs don't recommend it: it makes every service depend on a shared Redis.
+  - **cluster mode needs sharded pub/sub** (`SPUBLISH`/`SSUBSCRIBE`). Classic `PUBLISH` in a cluster goes to any node
+    and is relayed to the others over separate links. That breaks per-publisher FIFO, and with it the ordering
+    argument in §5. A server-pushed `sunsubscribe` (the slot moved) is a gap. Without sharded pub/sub (verify
+    ElastiCache Serverless), pin every publish to one node. Single-node Redis uses classic pub/sub as is.
+- The interface being public also means an app *could* give every service its own bus and publish directly. That is
+  not the default, and the docs don't recommend it: it makes every service depend on a shared Redis.
 
 Not built on `@grest-ts/events`: that package has queue semantics (each queue gets each message once, kept and
 retried), but here every socket instance must see every message for the keys it holds, with nothing kept.
@@ -447,7 +448,7 @@ one was accepted, or in one batch. Two parallel HTTP requests can overtake each 
 | Publish fails or times out (outcome unknown) | Don't retry the frame blindly: a late original plus a retry can arrive out of order. Send `Topic.frame(key).resync()` once the socket service is reachable, so every subscriber re-fetches. | app log, HTTP client metrics |
 | Socket service down when service X publishes | As above; subscribers also resync when they reconnect | app log |
 | Service X crashes between commit and publish | Delta never sent; repaired at the next resync of K. Live is a dual write: must-deliver updates publish from a `@grest-ts/events` outbox (one example topic does) | — |
-| Redis subscriber connection half-open | Ping times out → gap → resubscribe → resync | `live_bus_gaps_total{reason="ping"}` |
+| (Future Redis bus) subscriber connection half-open | Ping times out → gap → resubscribe → resync | `live_bus_gaps_total{reason="ping"}` |
 | Gap while a member is seeding | Epoch changed → discard that read, wait for the new `whenLive`, read again | `live_resyncs_total{reason="gap"}` |
 | Bus down at subscribe | `whenLive` rejects → `SERVER_ERROR` → client retries with backoff | `live_subscribe_total{result}` |
 | Bus connection drops | gap → resubscribe → spread resync of each channel's members | `live_bus_gaps_total`, `live_resyncs_total{reason}` |
@@ -491,7 +492,7 @@ doesn't cut off everyone else on list 42.
 | Fan-out | 200–500k frames/s per core | one shared string, `ws.send` per member |
 | Hot key | M local members × r msg/s sends | coalesce at the publisher |
 | HTTP publish | thousands of frames/s per publisher | batching amortizes the hop |
-| Redis | 0.5–1M publishes/s per shard | sharded pub/sub scales with shards |
+| Redis (future bus) | 0.5–1M publishes/s per shard | sharded pub/sub scales with shards |
 
 **Not in v1, and none of them needs a breaking change to add later:**
 - **Resume from a per-key position** (Centrifugo/Ably style). The client would resubscribe with its position and get
@@ -582,7 +583,6 @@ test("nothing reaches another list", async () => {
 
 - The feed has `.snapshot`, `.received` (events in order), `.expect.<event>` (an `IGGTestWith` for `.waitFor`, with
   `toMatchObject`/`times`) and `.settle()`.
-- The Redis adapter is tested against a real Valkey (a CI service): gap, resubscribe, `whenLive`.
 - Ordering test: a mocked snapshot that publishes a delta before returning. The subscriber must get it after the
   snapshot.
 - Gap test: `GGTest.live.gap()` while a member is seeding. It must still get every delta.
@@ -604,8 +604,8 @@ packages-libs/live/live/            @grest-ts/live
   src/GGLiveMetrics.ts
   testkit/        broker bus, callOn(LiveSocket) feed
   README.md
-packages-libs/live/live-redis/      @grest-ts/live-redis: GGLiveRedisBus, GGLiveRedisConfig, README
-packages/http/websocket/            sendFrame/bufferedAmount (internal), push-failure log + metric, teardown spread
+packages/http/websocket/            sendFrame/bufferedAmount (internal), push-failure log + metric, teardown spread;
+                                    GGSocketBroadcast + README-broadcast.md deleted, migration recipe in the README
 examples/live/                      the acceptance app: single-runtime + separate socket service ×2, tests
 .claude-plugin/grest-ts/skills/     live package docs, websocket sync, SKILL.md table, scalability-review line
 ```
@@ -620,9 +620,11 @@ cross-instance push.
 
 ## 11. Existing pieces
 
-- **`GGSocketBroadcast`: kept for now** (Q1). It covers the one-process, one-audience case inside an app's own duplex
-  contract, and kratt's ~10 VM-relay plugins use it without problems. Its README points at `@grest-ts/live` for keys
-  and multiple instances.
+- **`GGSocketBroadcast`: deleted in this PR** (owner's decision): one way to push to an audience. Its use case is a
+  topic without a key, an in-process `GGLiveServer` with the memory bus, and local hooks. The websocket README gets a
+  migration recipe, and `examples/grest-test`'s `BroadcastSocketService` is migrated. kratt's ~10 VM-relay plugins
+  migrate when kratt bumps grest-ts: one keyless topic per plugin and one `.live()` per relay, which also means one
+  socket per relay instead of one per plugin.
 - **Extendable contracts: unchanged.** A standalone socket service no longer needs to forward typed frames it has no
   contract for, because audience push goes through topics. The "relay pre-validated frames" idea is not built.
 - **Typed duplex `serverToClient`: unchanged**, for per-connection messages in the process holding the connection.
@@ -638,11 +640,13 @@ cross-instance push.
 | `orgTopic {plugin, key, event: IsUnknown}` + per-plugin hand-parsing | Typed topics per plugin (`flows.run`, `approvals.mine`, …). The envelope disappears. |
 | Init broadcast to every subscriber (N² across a user's tabs) | Snapshot to the asking connection only |
 | `SocketClient.ts`: refcount, replay, generations, re-seed, 5-min heartbeat | `KrattLive.createClient(...)` + `live.subscribe(...)`. Ping topics' `snapshot()` replaces `onReconnect`. |
-| `ValkeyPubSub` | `GGLiveRedisBus` from the same `valkey` resource (`{url, cluster}`) |
+| `ValkeyPubSub` | The memory bus (kratt runs one socket-server instance). Running N instances again needs a Redis `GGLiveBus` (§4 lists its requirements): a later grest-ts package, or kratt porting `ValkeyPubSub` to the interface. |
+| VM-relay plugins' `GGSocketBroadcast` sockets + `onRequestSnapshot` | Keyless topics on one in-process `.live()` per relay (required: `GGSocketBroadcast` is deleted) |
 
 **Deployment: unchanged.**
-- socket-server is still its own environment: 1 instance with an in-memory bus by default.
-- Valkey is still created only when `eb_scaling.ws.max > 1`, and only the ws instances may reach it.
+- socket-server is still its own environment: 1 instance with an in-memory bus.
+- **Until a Redis bus exists, socket-server must stay at 1 instance** (`eb_scaling.ws.max = 1`). Today's code can
+  run N instances through Valkey; this temporarily removes that option.
 - hub and cron still talk only HTTP to socket-server, with the same internal token and hosts.
 - No new secrets, tables or infra. The one-time cost: socket-server, hub and the UI ship together, and open tabs
   reload once.
@@ -661,42 +665,36 @@ owner's answers:
 
 Applied from the reviews without needing a decision:
 - per-channel epochs, so a join or resync during a gap can't lose events;
-- pinging the Redis subscriber connection;
+- requirements for a future Redis bus (pinging, prefix, sharded pub/sub, per-shard connections);
 - membership per subscription id;
 - re-checking after every await;
 - defined error paths;
 - byte-bounded queues and a snapshot pre-check;
 - an exact canonical-key spec with golden vectors;
-- a required Redis prefix and a versioned channel format;
-- sharded pub/sub required in cluster mode;
+- a versioned channel format;
 - versioned frames with pass-through headers;
 - forward-compatibility rules;
 - a per-listener snapshot on listener add;
 - subscription state;
 - the strong-consistency and dual-write rules.
 
-Still open, with a recommendation (unchanged from revision 3):
+Owner's decisions on the remaining questions:
 
-1. **Keep `GGSocketBroadcast` for now?** *Recommended: yes*, and point its README at live. Deleting it would force
-   kratt's relay plugins to migrate for little gain (one socket instead of about ten). Revisit when those plugins
-   change for another reason.
-2. **Static `permission` on a topic: dropped.** The socket service doesn't know topics, so the app checks access in
-   `resolve`, where it has both the session and the topic. *Recommended: drop.* The alternative is passing a
-   permission back from `resolve` for the socket service to check with its wires, which adds machinery for something
-   `resolve` already does.
-3. **No grest-ts topic registry or dispatch helper for `resolve`/`snapshot`.** *Recommended: none in v1.* The switch
-   in §2.3 is short, and kratt's plugin registry is app-specific. If the example and kratt both end up writing the
-   same dispatch, extract a small `GGLiveTopicSet` later.
-4. **`iovalkey` as a peer dependency of `@grest-ts/live-redis`** (a new dependency; CONTRIBUTING.md asks for
-   discussion). *Recommended: yes*: kratt already uses it, and its API is ioredis-compatible.
-5. **Memory bus brokered across runtimes under `GGTest`.** *Recommended: yes*, so multi-instance tests need no Redis.
+| Question | Decision |
+|---|---|
+| `GGSocketBroadcast` | Deleted in this PR, with a migration recipe |
+| Static `permission` on topics | Dropped; access is checked in `resolve` |
+| Topic registry or dispatch helper | None in v1; extract one later if the example and kratt write the same dispatch |
+| Tests with several socket instances | The test runner acts as the bus |
+| Redis/Valkey adapter | **Not in v1.** Memory bus only; `GGLiveBus` stays public with documented requirements (§4) |
+| Package name | Open (see the PR thread) |
 
 ## 14. Phase 2 work list
 
 1. websocket: `sendFrame`/`bufferedAmount` (internal), push-failure log + metric, teardown spread.
 2. `@grest-ts/live`: topic + frames, client, schema, server, memory bus, metrics, README.
-3. `@grest-ts/live-redis` + CI Valkey + adapter tests (gap, ping-detected dead connection, resubscribe, `whenLive`,
-   prefix, sharded pub/sub check on ElastiCache Serverless).
+3. Delete `GGSocketBroadcast`; migrate `examples/grest-test`'s `BroadcastSocketService`; add a README migration
+   recipe.
 4. Testkit: broker bus, `callOn(LiveSocket)` feed.
 5. Unit tests: canonical keys and frames, the server state machine (seeding/live/stale, coalescing, overflow, slow
    consumer), client refcount/resync/backoff.
