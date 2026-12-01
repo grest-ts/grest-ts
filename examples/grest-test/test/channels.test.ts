@@ -41,7 +41,18 @@ describe("channels: a separate socket service, two instances", () => {
     })
 
     test("a list the user may not read is NOT_FOUND", async () => {
-        await expect(alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 99})).rejects.toBeInstanceOf(NOT_FOUND)
+        await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 99}).toBeError(NOT_FOUND)
+    })
+
+    test("toBeError checks the refusal's type and context, and fails a subscribe that succeeds", async () => {
+        await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 99})
+            .with(ChannelBackchannelApi.mock.resolve.andReturn(new FORBIDDEN({displayMessage: "Not your list"})))
+            .toBeError(FORBIDDEN)
+            .withContext({displayMessage: "Not your list"})
+        await expect(alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 99}).toBeError(FORBIDDEN))
+            .rejects.toThrow(/Expected error 'FORBIDDEN', but got 'NOT_FOUND'/)
+        await expect(alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 1}).toBeError(NOT_FOUND))
+            .rejects.toThrow(/succeeded/)
     })
 
     test("revoked access ends the user's subscriptions on every instance, and nobody else's", async () => {
@@ -57,7 +68,7 @@ describe("channels: a separate socket service, two instances", () => {
         await alice.orders.create({listId: 3, title: "after"})
             .waitFor(other.expect.upserted.toMatchObject({title: "after"}))
         expect(other.error).toBeUndefined()
-        await expect(alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 3})).rejects.toBeInstanceOf(NOT_FOUND)
+        await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 3}).toBeError(NOT_FOUND)
     })
 
     test("a subscribe takes mocks, and they answer its later resyncs too", async () => {
@@ -151,7 +162,7 @@ describe("channels: one runtime does everything", () => {
         await list.settle()
         expect(notes.received).toEqual([{event: "noted", data: {text: "hi"}}])
         expect(list.received).toEqual([])
-        await expect(alice.callOn(ChannelSocket).subscribe(OrderNotesChannel, {listId: 99})).rejects.toBeInstanceOf(NOT_FOUND)
+        await alice.callOn(ChannelSocket).subscribe(OrderNotesChannel, {listId: 99}).toBeError(NOT_FOUND)
     })
 
     test("a browser client subscribes to a channel without key or params with handlers only", async () => {

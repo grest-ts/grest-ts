@@ -1,6 +1,6 @@
 import {GGLog} from "@grest-ts/logger";
 import type {GGContext} from "@grest-ts/context";
-import type {ERROR} from "@grest-ts/schema";
+import {ERROR, type GGErrorData} from "@grest-ts/schema";
 import {
     CALL_ON_FACTORY,
     GG_TEST_RUNNER,
@@ -11,13 +11,14 @@ import {
     GGTestAction,
     GGTestRunner,
     GGTestRuntime,
+    checkError,
     singleRuntime,
     type IGGTestInterceptor,
     type IGGTestWith,
     type tActionRawData,
 } from "@grest-ts/testkit";
 import type {GGChannel, GGChannelEventData} from "../src/channel/GGChannel";
-import {withTimeout} from "@grest-ts/common";
+import {type ConstructorOf, withTimeout} from "@grest-ts/common";
 import {GGChannelClient, GGChannelParams} from "../src/client/GGChannelClient";
 import {GGChannelSchema} from "../src/schema/GGChannelSchema";
 import {GGChannelsIPC} from "./GGChannelsIPC";
@@ -59,7 +60,8 @@ export interface GGChannelFeed<C extends GGChannel<any, any, any, any>> {
 export interface GGChannelCallOn {
     /**
      * Subscribe like a browser, with this test context's wires. Resolves after the snapshot; rejects with a refusal.
-     * Mocks attached with `.with()` stay until the feed closes, so they also answer its later resyncs.
+     * Mocks attached with `.with()` stay until the feed closes, so they also answer its later resyncs: give those
+     * `.atLeastOnce()`, as a mock expects one call by default.
      */
     subscribe<C extends GGChannel<any, any, any, any>>(channel: C, ...params: GGChannelParams<C> extends undefined ? [] : [GGChannelParams<C>]): GGChannelSubscribeAction<C>
     /** Connect to this socket-server instance instead of the one discovery picks. */
@@ -83,6 +85,12 @@ function callOn(schema: GGChannelSchema, ctx: GGContext, target: GGTestRuntime |
     };
 }
 
+/** A subscribe expected to be refused: resolves to the error. */
+export interface GGChannelSubscribeRefusal<E extends ERROR<any, any>> extends GGTestAction<E> {
+    /** Matched like `toMatchObject` against the error's context, e.g. `{displayMessage: expect.stringContaining("…")}`. */
+    withContext(context: Partial<GGErrorData>): this
+}
+
 export class GGChannelSubscribeAction<C extends GGChannel<any, any, any, any>> extends GGTestAction<GGChannelFeed<C>> {
     private readonly schema: GGChannelSchema;
     private readonly target: GGTestRuntime | undefined;
@@ -90,6 +98,8 @@ export class GGChannelSubscribeAction<C extends GGChannel<any, any, any, any>> e
     private readonly params: unknown;
     /** `.with()` mocks: released when the feed closes, not when the subscribe returns. */
     private readonly held: IGGTestInterceptor[] = [];
+    private expectError?: ConstructorOf<ERROR<any, any>>;
+    private expectContext?: Partial<GGErrorData>;
 
     constructor(schema: GGChannelSchema, ctx: GGContext, target: GGTestRuntime | undefined, channel: C, params: unknown) {
         super(ctx, {noResponse: false, logData: {message: `[subscribe ${channel.name}]`, request: params}});
@@ -97,6 +107,19 @@ export class GGChannelSubscribeAction<C extends GGChannel<any, any, any, any>> e
         this.target = target;
         this.channel = channel;
         this.params = params;
+    }
+
+    /** The subscribe is refused with this error, e.g. `.toBeError(NOT_FOUND)`; the action resolves to it. */
+    public toBeError<T extends ConstructorOf<ERROR<any, any>>>(type: T): GGChannelSubscribeRefusal<InstanceType<T>> {
+        this.expectError = type;
+        return this as unknown as GGChannelSubscribeRefusal<InstanceType<T>>;
+    }
+
+    /** After `.toBeError()`: matched like `toMatchObject` against the error's context. */
+    public withContext(context: Partial<GGErrorData>): this {
+        if (!this.expectError) throw new Error(".withContext() checks the error's context: call .toBeError() first.");
+        this.expectContext = context;
+        return this;
     }
 
     public override with(...expectations: IGGTestWith[]): this {
@@ -131,11 +154,20 @@ export class GGChannelSubscribeAction<C extends GGChannel<any, any, any, any>> e
             return Object.defineProperty({snapshot: feed.snapshot}, "feed", {value: feed, enumerable: false}) as tActionRawData;
         } catch (error) {
             await release();
+            if (this.expectError && error instanceof ERROR) return {error} as tActionRawData;
             throw error;
         }
     }
 
     protected override async processRawResponse(result: tActionRawData): Promise<GGChannelFeed<C>> {
+        if (result.error) {
+            checkError(result.error, this.expectError, this.expectContext);
+            return result.error;
+        }
+        if (this.expectError) {
+            result.feed.close();
+            throw new Error(`Expected the subscribe to be refused with '${this.expectError.name}', but it succeeded`);
+        }
         return result.feed;
     }
 }
