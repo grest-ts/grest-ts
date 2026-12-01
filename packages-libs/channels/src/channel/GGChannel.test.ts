@@ -33,6 +33,11 @@ describe("canonical key", () => {
         expect(canonicalJson(value)).toBe(expected);
     });
 
+    test("field names are normalized before they are sorted", () => {
+        expect(canonicalJson({"e\u0301": 1, f: 2})).toBe(canonicalJson({"\u00e9": 1, f: 2}));
+        expect(canonicalJson({"\u00e9": 1, f: 2})).toBe('{"f":2,"é":1}');
+    });
+
     test("NaN and Infinity have no key form", () => {
         expect(() => canonicalJson({n: NaN})).toThrow();
         expect(() => canonicalJson({n: Infinity})).toThrow();

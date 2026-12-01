@@ -35,9 +35,11 @@ export const OrderListEvents = new GGContractClass("OrderListEvents", {
     removed: {input: IsObject({id: IsNumber})},
 })
 
+export const IsOrderListParams = IsObject({listId: IsNumber})
+
 export const OrderListChannel = new GGChannel("orders.list", {
     events: OrderListEvents,                                  // an ordinary contract; methods have `input` only
-    params: IsObject({listId: IsNumber}),                     // what the browser names (defaults to `key`)
+    params: IsOrderListParams,                                // what the browser names (defaults to `key`)
     key: IsObject({tenant: IsString, listId: IsNumber}),      // what publishers address
     snapshot: IsObject({orders: IsArray(IsOrder)}),           // optional: the state a subscriber gets first
 })
@@ -82,7 +84,7 @@ const hooks = {
     resolve: async (channel: string, params: unknown, user: User): Promise<GGChannelResolved> => {
         switch (channel) {
             case OrderListChannel.name: {
-                const {listId} = OrderListChannel.params!.parse(params)
+                const {listId} = IsOrderListParams.parse(params)   // the channel's params schema
                 if (!await lists.canRead(user, listId)) throw new NOT_FOUND()
                 return {key: OrderListChannel.keyOf({tenant: user.tenant, listId}), tags: {user: user.id}}
             }

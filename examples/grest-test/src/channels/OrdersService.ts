@@ -1,7 +1,7 @@
 import {GGChannelFrame, GGChannelKey, GGChannelResolved, GGChannelSnapshot} from "@grest-ts/channels"
 import {GGLog} from "@grest-ts/logger"
 import {NOT_FOUND} from "@grest-ts/schema"
-import {ChannelUser, MyNoticesChannel, Order, OrderListChannel} from "../api/ChannelsExampleApi"
+import {ChannelUser, IsOrderListParams, MyNoticesChannel, Order, OrderListChannel} from "../api/ChannelsExampleApi"
 
 /** In-memory orders per tenant list. List 99 is nobody's. */
 export class OrderStore {
@@ -23,8 +23,9 @@ export class OrderStore {
     public remove(tenant: string, listId: number, id: number): boolean {
         const key = tenant + ":" + listId
         const before = this.lists.get(key) ?? []
-        this.lists.set(key, before.filter(o => o.id !== id))
-        return before.length !== this.lists.get(key)!.length
+        const after = before.filter(o => o.id !== id)
+        this.lists.set(key, after)
+        return before.length !== after.length
     }
 
     public canRead(user: ChannelUser, listId: number): boolean {
@@ -47,7 +48,7 @@ export class OrderChannelHooks {
     public resolve = async (channel: string, params: unknown, user: ChannelUser): Promise<GGChannelResolved> => {
         switch (channel) {
             case OrderListChannel.name: {
-                const {listId} = OrderListChannel.params!.parse(params)
+                const {listId} = IsOrderListParams.parse(params)
                 if (!this.store.canRead(user, listId)) throw new NOT_FOUND()
                 return {key: OrderListChannel.keyOf({tenant: user.tenant, listId}), tags: {user: user.user}}
             }

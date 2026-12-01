@@ -79,7 +79,12 @@ export interface GGChannelServerConfig {
 
 const PERMANENT_ERRORS: ReadonlySet<string> = new Set([NOT_FOUND.TYPE, FORBIDDEN.TYPE, NOT_AUTHORIZED.TYPE, VALIDATION_ERROR.TYPE]);
 const DRAIN_POLL_MS = 250;
+/** Bus meta keys starting with this are the framework's own; frames may not carry such headers. */
+const RESERVED_META = "gg-";
 const CONTROL = "gg-c";
+const REVOKED_SUBJECT = "gg-s";
+/** Revokes seen recently, to check subscribes whose resolve was running while one arrived. */
+const REVOKE_LOG_SIZE = 1000;
 
 type MemberState = "syncing" | "live" | "stale";
 
@@ -111,16 +116,17 @@ class Subject {
     public readonly members = new Set<Member>();
     public epoch = 0;
     public read?: {started: boolean, promise: Promise<GGChannelSnapshot>};
-    public sub!: GGChannelBusSubscription;
+    public readonly sub: GGChannelBusSubscription;
     public readonly prefix: string;
     public readonly name: string;
     public readonly channel: string;
     public readonly key: GGChannelKey;
 
-    constructor(name: string, channel: string, key: GGChannelKey) {
+    constructor(name: string, channel: string, key: GGChannelKey, subscribe: (subject: Subject) => GGChannelBusSubscription) {
         this.name = name;
         this.channel = channel;
         this.key = key;
+        this.sub = subscribe(this);
         this.prefix = '"t":' + JSON.stringify(channel) + ',"k":' + JSON.stringify(key);
     }
 }
@@ -152,6 +158,8 @@ export class GGChannelServer {
     private readonly prefix: string;
     private readonly subjects = new Map<string, Subject>();
     private readonly hooks: HookLimiter;
+    private readonly revokeLog: Array<{seq: number, subject: string, filter: Record<string, string>}> = [];
+    private revokeSeq = 0;
     private scope?: GGLocatorScope;
 
     constructor(config: GGChannelServerConfig) {
@@ -159,6 +167,11 @@ export class GGChannelServer {
         this.limits = {...DEFAULT_CHANNEL_LIMITS, ...config.limits};
         this.prefix = config.subjectPrefix ?? "gg-channels";
         this.hooks = new HookLimiter(this.limits);
+        // Revokes go to every instance, not only those holding the key: a subscribe still in `resolve` must see them.
+        config.bus.subscribe(this.revokeSubject(), {
+            message: message => this.onRevoke(message),
+            gap: () => GGLog.warn(this, "Channel revokes may have been lost; affected subscriptions end at their next resync"),
+        });
     }
 
     /**
@@ -168,13 +181,16 @@ export class GGChannelServer {
     public async publish(frames: readonly GGChannelFrame[]): Promise<void> {
         for (let i = 0; i < frames.length; i++) {
             const frame = frames[i];
-            if (frame.m === undefined && frame.c === undefined) {
-                throw new VALIDATION_ERROR([], {displayMessage: `Frame ${i} has neither an event nor a control`});
-            }
+            assertFrame(frame, i);
             const meta: Record<string, string> = {...frame.h};
+            let subject = this.subjectName(frame.t, frame.k);
             if (frame.c) meta[CONTROL] = frame.c;
+            if (frame.c === "revoke") {
+                meta[REVOKED_SUBJECT] = subject;
+                subject = this.revokeSubject();
+            }
             try {
-                await this.config.bus.publish(this.subjectName(frame.t, frame.k), {data: frame.m ?? "", meta});
+                await this.config.bus.publish(subject, {data: frame.m ?? "", meta});
                 if (GG_METRICS.has()) GGChannelMetrics.published.inc(1, {channel: frame.t, result: "OK"});
             } catch (error) {
                 if (GG_METRICS.has()) GGChannelMetrics.published.inc(1, {channel: frame.t, result: "ERROR"});
@@ -188,7 +204,14 @@ export class GGChannelServer {
 
     /** End the subscriptions of a key whose resolve tags match `tags` (all when omitted), on every instance. */
     public async revoke(channel: string, key: GGChannelKey, tags?: Record<string, string>): Promise<void> {
-        await this.publish([{v: 1, t: channel, k: key, c: "revoke", h: tags} as GGChannelFrame]);
+        const frame = {
+            v: 1,
+            t: channel,
+            k: key,
+            c: "revoke",
+            h: tags,
+        };
+        await this.publish([frame as GGChannelFrame]);
     }
 
     /** @internal Called by `GGHttp.channels()`. */
@@ -205,6 +228,11 @@ export class GGChannelServer {
 
     private subjectName(channel: string, key: string): string {
         return `${this.prefix}:v1:${channel}:${key}`;
+    }
+
+    /** Channel names can't start with "~", so this never collides with a channel's subject. */
+    private revokeSubject(): string {
+        return `${this.prefix}:v1:~revoke`;
     }
 
     // ------------------------------------------------------------------------------------------------------------
@@ -251,6 +279,7 @@ export class GGChannelServer {
         }
         const token = {cancelled: false};
         conn.pending.set(id, token);
+        const revokesBefore = this.revokeSeq;
         let resolved: GGChannelResolved;
         try {
             resolved = await this.resolve(channel, params);
@@ -260,6 +289,12 @@ export class GGChannelServer {
             throw err;
         } finally {
             conn.pending.delete(id);
+        }
+        // A revoke that arrived while resolve ran may have been decided on the access resolve read before it.
+        const revoked = this.revokedSince(revokesBefore, this.subjectName(channel, resolved.key), resolved.tags);
+        if (revoked) {
+            if (GG_METRICS.has()) GGChannelMetrics.subscribes.inc(1, {channel, result: revoked.type});
+            throw revoked;
         }
         if (GG_METRICS.has()) GGChannelMetrics.subscribes.inc(1, {channel, result: "OK"});
         if (token.cancelled || conn.closed) return {key: resolved.key};
@@ -326,11 +361,10 @@ export class GGChannelServer {
         const name = this.subjectName(channel, key);
         let subject = this.subjects.get(name);
         if (subject) return subject;
-        const created = new Subject(name, channel, key);
-        created.sub = this.config.bus.subscribe(name, {
-            message: message => this.onBusMessage(created, message),
-            gap: () => this.onBusGap(created),
-        });
+        const created = new Subject(name, channel, key, subject => this.config.bus.subscribe(name, {
+            message: message => this.onBusMessage(subject, message),
+            gap: () => this.onBusGap(subject),
+        }));
         this.subjects.set(name, created);
         if (GG_METRICS.has()) GGChannelMetrics.subjectsActive.inc(1);
         return created;
@@ -351,10 +385,6 @@ export class GGChannelServer {
         const control = message.meta?.[CONTROL];
         if (control === "resync") {
             for (const member of subject.members) this.requestSync(member, "publisher");
-            return;
-        }
-        if (control === "revoke") {
-            this.revokeMembers(subject, message.meta);
             return;
         }
         let part = '"m":' + message.data;
@@ -383,14 +413,30 @@ export class GGChannelServer {
         }
     }
 
-    private revokeMembers(subject: Subject, meta: Record<string, string> | undefined): void {
-        const filter = headersOf(meta) ?? {};
+    private onRevoke(message: GGChannelBusMessage): void {
+        const name = message.meta?.[REVOKED_SUBJECT];
+        if (!name) return;
+        const filter = headersOf(message.meta) ?? {};
+        this.revokeLog.push({seq: ++this.revokeSeq, subject: name, filter});
+        if (this.revokeLog.length > REVOKE_LOG_SIZE) this.revokeLog.shift();
+        const subject = this.subjects.get(name);
+        if (!subject) return;
         for (const member of [...subject.members]) {
-            if (!Object.entries(filter).every(([k, v]) => member.tags?.[k] === v)) continue;
+            if (!matches(filter, member.tags)) continue;
             this.removeMember(member);
             this.sendError(member.conn, member.id, new FORBIDDEN({displayMessage: "Access to this channel was revoked"}), true);
             if (GG_METRICS.has()) GGChannelMetrics.revokes.inc(1, {channel: subject.channel});
         }
+    }
+
+    /** The error for a subscribe a revoke since `seq` applies to; transient when the log no longer reaches back. */
+    private revokedSince(seq: number, subject: string, tags: Record<string, string> | undefined): ERROR<any, any> | undefined {
+        if (this.revokeSeq === seq) return undefined;
+        if (this.revokeLog.length === 0 || this.revokeLog[0].seq > seq + 1) {
+            return new SERVER_ERROR({displayMessage: "Access changed while subscribing; retry"});
+        }
+        const hit = this.revokeLog.some(r => r.seq > seq && r.subject === subject && matches(r.filter, tags));
+        return hit ? new FORBIDDEN({displayMessage: "Access to this channel was revoked"}) : undefined;
     }
 
     private onBusGap(subject: Subject): void {
@@ -449,8 +495,11 @@ export class GGChannelServer {
                 snapshot = await this.readSnapshot(subject);
             } catch (error) {
                 if (!alive()) return;
-                member.state = "stale";
-                this.sendError(conn, member.id, asError(error), false);
+                const err = asError(error);
+                const permanent = PERMANENT_ERRORS.has(err.type);
+                if (permanent) this.removeMember(member);
+                else member.state = "stale";
+                this.sendError(conn, member.id, err, permanent);
                 return;
             }
             if (!alive()) return;
@@ -460,6 +509,8 @@ export class GGChannelServer {
             const body = '{"i":' + member.id + ',"k":' + JSON.stringify(subject.key) + (member.forAll ? ',"a":1' : "") + (snapshot.d === undefined ? "" : ',"d":' + snapshot.d) + "}";
             member.forAll = false;
             if (!await this.drained(conn, body.length) || !alive()) return;
+            // Waiting for the buffer to drain takes time: a gap or a resync request meanwhile makes this read stale too.
+            if (subject.epoch !== epoch || member.overflow || member.syncAgain) continue;
             this.send(conn, Message.createEncoded("GGChannels.s", body));
             for (const part of member.queue) this.send(conn, Message.createEncoded("GGChannels.q", '{"i":' + member.id + "," + part + "}"));
             member.queue = [];
@@ -486,6 +537,9 @@ export class GGChannelServer {
             }
         }));
         subject.read = read;
+        // A read refused before it started (the hook queue is full) must not be handed to later syncs.
+        const settled = () => { if (subject.read === read) subject.read = undefined; };
+        read.promise.then(settled, settled);
         return read.promise;
     }
 
@@ -551,6 +605,7 @@ class HookLimiter {
     public async run<T>(hook: string, fn: () => T | Promise<T>): Promise<Awaited<T>> {
         if (this.running >= this.limits.hookConcurrency) {
             if (this.queue.length >= this.limits.hookQueueSize) throw this.busy(hook);
+            // A queued call is handed the finishing call's slot: `running` stays as it is, so nothing can take it first.
             await new Promise<void>((resolve, reject) => {
                 const entry = {
                     start: resolve,
@@ -561,8 +616,9 @@ class HookLimiter {
                 };
                 this.queue.push(entry);
             });
+        } else {
+            this.running++;
         }
-        this.running++;
         try {
             const result = await fn();
             if (GG_METRICS.has()) GGChannelMetrics.hookCalls.inc(1, {hook, result: "OK"});
@@ -571,11 +627,12 @@ class HookLimiter {
             if (GG_METRICS.has()) GGChannelMetrics.hookCalls.inc(1, {hook, result: asError(error).type});
             throw error;
         } finally {
-            this.running--;
             const next = this.queue.shift();
             if (next) {
                 clearTimeout(next.timer);
                 next.start();
+            } else {
+                this.running--;
             }
         }
     }
@@ -596,10 +653,22 @@ function headersOf(meta: Record<string, string> | undefined): Record<string, str
     if (!meta) return undefined;
     let headers: Record<string, string> | undefined;
     for (const [k, v] of Object.entries(meta)) {
-        if (k === CONTROL) continue;
+        if (k.startsWith(RESERVED_META)) continue;
         (headers ??= {})[k] = v;
     }
     return headers;
+}
+
+function matches(filter: Record<string, string>, tags: Record<string, string> | undefined): boolean {
+    return Object.entries(filter).every(([k, v]) => tags?.[k] === v);
+}
+
+/** What IsChannelFrame can't say: an event is a JSON object (it is spliced into frames as is), headers aren't ours. */
+function assertFrame(frame: GGChannelFrame, i: number): void {
+    const invalid = (why: string) => new VALIDATION_ERROR([], {displayMessage: `Frame ${i}: ${why}`});
+    if (frame.m === undefined && frame.c === undefined) throw invalid("it has neither an event nor a control");
+    if (frame.m !== undefined && (frame.m[0] !== "{" || frame.m[frame.m.length - 1] !== "}")) throw invalid("the event is not an encoded object");
+    if (frame.h && Object.keys(frame.h).some(k => k.startsWith(RESERVED_META))) throw invalid(`header names starting with "${RESERVED_META}" are reserved`);
 }
 
 function delay(ms: number): Promise<void> {

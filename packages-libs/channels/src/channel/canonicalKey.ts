@@ -20,11 +20,15 @@ export function canonicalJson(value: unknown): string {
             return value ? "true" : "false";
         case "object": {
             if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
-            const fields = Object.keys(value as object)
-                .filter(k => (value as Record<string, unknown>)[k] !== undefined)
-                .sort()
-                .map(k => JSON.stringify(k.normalize("NFC")) + ":" + canonicalJson((value as Record<string, unknown>)[k]));
-            return "{" + fields.join(",") + "}";
+            const fields = new Map<string, unknown>();
+            for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+                if (v === undefined) continue;
+                const name = k.normalize("NFC");
+                if (fields.has(name)) throw new Error(`Channel key: fields "${name}" collide once normalized to NFC`);
+                fields.set(name, v);
+            }
+            // Sorted after normalizing, so NFC and NFD spellings of a field name land in the same place.
+            return "{" + [...fields.keys()].sort().map(k => JSON.stringify(k) + ":" + canonicalJson(fields.get(k))).join(",") + "}";
         }
         default:
             throw new Error(`Channel key: a ${typeof value} has no JSON form`);

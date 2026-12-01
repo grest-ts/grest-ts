@@ -61,6 +61,7 @@ class Wire {
     public retryAttempt = 0;
     public retryTimer?: ReturnType<typeof setTimeout>;
     public lastValidationResync = 0;
+    public listenerResyncPending = false;
     public readonly listeners = new Set<Listener>();
     public readonly wireKey: string;
     public readonly channel: GGChannel<any, any, any, any>;
@@ -92,8 +93,9 @@ export class GGChannelClient {
             ? false
             : {retryInitialConnect: true, ...(config.reconnect === true || config.reconnect === undefined ? {} : config.reconnect)};
         const query = {lv: CHANNEL_PROTOCOL_VERSION};
-        const source = "beforeConnect" in config && config.beforeConnect
-            ? {beforeConnect: async () => ({...await config.beforeConnect!(), query})}
+        const beforeConnect = "beforeConnect" in config ? config.beforeConnect : undefined;
+        const source = beforeConnect
+            ? {beforeConnect: async () => ({...await beforeConnect(), query})}
             : {...config, query};
         this.socket = schema.ws.createClient({...source, timeout: config.timeout, logMode: config.logMode, reconnect} as any) as any;
         this.socket.onDisconnect(() => {
@@ -123,9 +125,10 @@ export class GGChannelClient {
             else this.ensureConnected();
         } else {
             wire.listeners.add(listener);
-            // A synced wire would hand the new listener events with no state under them: ask for its own snapshot.
-            if (wire.synced && this.outgoing) {
-                wire.synced = false;
+            // The new listener waits for its own snapshot; the others keep getting events meanwhile. One request
+            // serves every listener added before its snapshot arrives.
+            if (wire.synced && !wire.listenerResyncPending && this.outgoing) {
+                wire.listenerResyncPending = true;
                 void this.outgoing.resync({id: wire.id});
             }
         }
@@ -187,6 +190,7 @@ export class GGChannelClient {
         const id = ++this.nextId;
         wire.id = id;
         wire.synced = false;
+        wire.listenerResyncPending = false;
         wire.key = undefined;
         this.byId.set(id, wire);
         outgoing.subscribe({id, channel: wire.channel.name, params: wire.params}).asResult().then((result: any) => {
@@ -215,6 +219,7 @@ export class GGChannelClient {
             return;
         }
         wire.synced = true;
+        wire.listenerResyncPending = false;
         wire.retryAttempt = 0;
         wire.lastVersion = undefined;
         for (const listener of [...wire.listeners]) {

@@ -75,6 +75,7 @@ function connect(server: GGChannelServer) {
 }
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+const subjectOf = (bus: TestBus) => [...bus.subs.keys()].find(k => !k.endsWith("~revoke")) as string;
 
 function server(bus: TestBus, overrides: Partial<GGChannelServerConfig> = {}) {
     let state = 0;
@@ -123,7 +124,7 @@ describe("GGChannelServer", () => {
         await c.subscribe(1);
         await tick();
         expect(snapshot).not.toHaveBeenCalled();
-        bus.subs.get([...bus.subs.keys()][0])!.live.resolve();
+        bus.subs.get(subjectOf(bus))!.live.resolve();
         await tick();
         await tick();
         expect(snapshot).toHaveBeenCalledTimes(1);
@@ -137,7 +138,7 @@ describe("GGChannelServer", () => {
         const c = connect(s);
         await c.subscribe(1);
         await tick();
-        const subject = [...bus.subs.keys()][0];
+        const subject = subjectOf(bus);
         bus.gap(subject);
         reads[0].resolve(Items.snapshotOf({ids: 1}));
         await tick();
@@ -181,7 +182,7 @@ describe("GGChannelServer", () => {
         const a = connect(s), b = connect(s);
         await a.subscribe(1);
         await b.subscribe(1);
-        const sub = bus.subs.get([...bus.subs.keys()][0])!;
+        const sub = bus.subs.get(subjectOf(bus))!;
         a.unsubscribe(1);
         expect(sub.closed).toBe(false);
         b.close();
@@ -192,7 +193,7 @@ describe("GGChannelServer", () => {
         const bus = new TestBus();
         const {server: s} = server(bus, {resolve: async () => { throw new FORBIDDEN(); }});
         await expect(connect(s).subscribe(1)).rejects.toBeInstanceOf(FORBIDDEN);
-        expect(bus.subs.size).toBe(0);
+        expect(subjectOf(bus)).toBeUndefined();
     });
 
     test("ids must increase", async () => {
@@ -220,6 +221,42 @@ describe("GGChannelServer", () => {
         expect(b.types()).toEqual(["s", "e"]);
     });
 
+    test("a revoke that arrives while resolve runs refuses the subscribe", async () => {
+        const bus = new TestBus();
+        const resolving = deferred<void>();
+        const {server: s} = server(bus, {
+            resolve: async (_c, params: any) => {
+                await resolving.promise;
+                return {key: Items.keyOf(params), tags: {user: "u1"}};
+            },
+        });
+        const pending = connect(s).subscribe(1).catch((e: unknown) => e);
+        await tick();
+        await s.publish([Items.frame({list: "a"}).revoke({user: "u1"})]);
+        resolving.resolve();
+        expect(await pending).toBeInstanceOf(FORBIDDEN);
+        expect([...bus.subs.keys()].filter(k => !k.endsWith("~revoke"))).toEqual([]);
+    });
+
+    test("a snapshot read refused as busy doesn't stick to the key", async () => {
+        const bus = new TestBus();
+        const {server: s} = server(bus, {limits: {hookConcurrency: 1, hookQueueSize: 0, resyncSpreadMs: 0}});
+        const blocker = deferred<void>();
+        const c = connect(s);
+        await c.subscribe(1);
+        // The read starts a tick later; take the only hook slot before it does, so it is refused as busy.
+        void (s as any).hooks.run("block", () => blocker.promise);
+        await tick();
+        await tick();
+        expect(c.frames.at(-1)).toMatchObject({type: "x", data: {permanent: false}});
+        blocker.resolve();
+        await tick();
+        await c.resync(1);
+        await tick();
+        await tick();
+        expect(c.frames.at(-1)).toMatchObject({type: "s"});
+    });
+
     test("a client resync re-runs resolve, so removed access ends the subscription", async () => {
         const bus = new TestBus();
         let allowed = true;
@@ -235,7 +272,7 @@ describe("GGChannelServer", () => {
         allowed = false;
         await c.resync(1);
         expect(c.frames.at(-1)).toMatchObject({type: "x", data: {i: 1, permanent: true}});
-        expect(bus.subs.get([...bus.subs.keys()][0])!.closed).toBe(true);
+        expect(bus.subs.get(subjectOf(bus))!.closed).toBe(true);
     });
 
     test("a publisher's resync sends every subscriber a fresh snapshot", async () => {
@@ -256,7 +293,7 @@ describe("GGChannelServer", () => {
         const c = connect(s);
         await c.subscribe(1);
         await tick();
-        const subject = [...bus.subs.keys()][0];
+        const subject = subjectOf(bus);
         setState(4);
         bus.gap(subject);
         await tick();
@@ -322,6 +359,6 @@ describe("GGChannelServer", () => {
         read.resolve(Items.snapshotOf({ids: 1}));
         await tick();
         expect(c.frames).toEqual([]);
-        expect(bus.subs.get([...bus.subs.keys()][0])!.closed).toBe(true);
+        expect(bus.subs.get(subjectOf(bus))!.closed).toBe(true);
     });
 });

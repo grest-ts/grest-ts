@@ -54,9 +54,11 @@ export const OrderListEvents = new GGContractClass("OrderListEvents", {
     removed: {input: IsObject({id: IsNumber})},
 })
 
+export const IsOrderListParams = IsObject({listId: IsNumber})
+
 export const OrderListChannel = new GGChannel("orders.list", {
     events: OrderListEvents,
-    params: IsObject({listId: IsNumber}),
+    params: IsOrderListParams,
     key: IsObject({tenant: IsString, listId: IsNumber}),
     snapshot: IsObject({orders: IsArray(IsOrder)}),
 })
