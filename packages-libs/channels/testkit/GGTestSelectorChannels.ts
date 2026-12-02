@@ -25,8 +25,10 @@ export class GGTestSelectorChannels extends GGTestSelectorExtension {
      * (`gap(OrderListChannel)`); or one key's (`gap(OrderListChannel, {tenant, listId})`). Fails if none was reached.
      */
     public gap<C extends GGChannel<any, any, any, any>>(channel?: C, ...key: Parameters<C["keyOf"]>): GGChannelsTestAction {
-        const keyOf = channel?.keyOf.bind(channel) as ((...args: unknown[]) => GGChannelKey) | undefined;
-        const target = channel && keyOf && {channel: channel.name, key: key.length || channel.key === undefined ? keyOf(...key) : undefined};
+        const target = channel && {
+            channel: channel.name,
+            key: key.length || channel.key === undefined ? (channel.keyOf as (...args: unknown[]) => GGChannelKey).apply(channel, key) : undefined,
+        };
         return new GGChannelsTestAction("[Channels gap]", target, async () => {
             const signalled = await Promise.all(this.runtimes.map(runtime => this.send(runtime, GGChannelsIPC.worker.gap, target ?? {})));
             if (signalled.every(count => count === 0)) {
@@ -44,8 +46,8 @@ export class GGChannelsTestAction extends GGTestActionWithoutResponse {
 
     private readonly run: () => Promise<void>;
 
-    constructor(message: string, request: unknown, run: () => Promise<void>) {
-        super(new GGContext("GGTestChannels"), {message, request});
+    constructor(message: string, request: unknown, run: () => Promise<void>, ctx = new GGContext("GGTestChannels")) {
+        super(ctx, {message, request});
         this.run = run;
     }
 
