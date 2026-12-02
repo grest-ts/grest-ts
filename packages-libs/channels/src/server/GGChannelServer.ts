@@ -227,8 +227,9 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
             // A setting can't be read before the config store starts (after compose), nor outside the runtime's scope.
             const scope = GGLocator.tryGetScope();
             const follow = (): GGChannelServerLimits => {
-                this.unwatchLimits = limits.watch(value => { this.current = {...DEFAULT_CHANNEL_LIMITS, ...value}; });
-                return {...DEFAULT_CHANNEL_LIMITS, ...limits.get()};
+                const first = fitLimits(limits.get(), DEFAULT_CHANNEL_LIMITS);
+                this.unwatchLimits ??= limits.watch(value => { this.current = fitLimits(value, this.current ?? first); });
+                return first;
             };
             this.readLimits = () => scope ? scope.run(follow) : follow();
         } else {
@@ -884,4 +885,14 @@ function withDeadline<T>(promise: Promise<T>, ms: number, message: string, timeo
 function fitsSnapshot(settings: {highWaterBytes?: number, maxQueuedBytes?: number}): boolean {
     const {highWaterBytes, maxQueuedBytes} = {...DEFAULT_CHANNEL_LIMITS, ...settings};
     return highWaterBytes >= MAX_SNAPSHOT_CHARS + maxQueuedBytes;
+}
+
+/** A setting's value, checked: one that doesn't fit the schema is logged and the previous limits stay. */
+function fitLimits(value: unknown, previous: GGChannelServerLimits): GGChannelServerLimits {
+    try {
+        return {...DEFAULT_CHANNEL_LIMITS, ...IsGGChannelServerLimits.parse(value)};
+    } catch (error) {
+        GGLog.error("GGChannelServer", "Ignoring channel limits that don't fit IsGGChannelServerLimits", error instanceof Error ? error : new Error(String(error)));
+        return previous;
+    }
 }

@@ -326,7 +326,7 @@ describe("GGChannelServer", () => {
         ]);
     });
 
-    test("limits from a setting are read on first use and followed live", async () => {
+    test("limits from a setting are read on first use and followed live; a value that doesn't fit is ignored", async () => {
         const bus = new TestBus();
         let value: GGChannelServerLimitsSettings = {maxSubscriptionsPerConnection: 1, resyncSpreadMs: 0};
         const listeners: Array<(value: GGChannelServerLimitsSettings) => void> = [];
@@ -339,7 +339,10 @@ describe("GGChannelServer", () => {
         value = {maxSubscriptionsPerConnection: 2, resyncSpreadMs: 0};
         listeners.forEach(listener => listener(value));
         await expect(c.subscribe(3, "b")).resolves.toBeDefined();
+        listeners.forEach(listener => listener({maxSubscriptionsPerConnection: 3, maxQueuedBytes: 8 * 1024 * 1024}));
+        await expect(c.subscribe(4, "c")).rejects.toBeInstanceOf(SERVER_ERROR);
         expect(get).toHaveBeenCalledTimes(1);
+        expect(listeners).toHaveLength(1);
     });
 
     test("limits that don't fit are refused by the schema", () => {

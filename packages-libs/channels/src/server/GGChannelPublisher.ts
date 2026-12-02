@@ -61,7 +61,12 @@ export class GGChannelPublishPromise implements Promise<void> {
         } catch (error) {
             GGLog.warn("GGChannelPublisher", "Channel publish failed; asking its keys to resync", asError(error));
             const keys = new Map<string, GGChannelFrame>();
-            for (const {t, k} of this.frames) keys.set(t + "\u0000" + k, {v: 1, t, k, c: "resync"} as GGChannelFrame);
+            for (const {t, k} of this.frames) keys.set(t + "\u0000" + k, {
+                v: 1,
+                t,
+                k,
+                c: "resync",
+            } as GGChannelFrame);
             try {
                 await this.send([...keys.values()]);
             } catch (resyncError) {
