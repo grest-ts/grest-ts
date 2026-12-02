@@ -346,7 +346,7 @@ describe("GGChannelServer", () => {
     });
 
     test("limits that don't fit are refused by the schema", () => {
-        expect(() => server(new TestBus(), {limits: {maxQueuedBytes: 8 * 1024 * 1024}})).toThrow();
+        expect(() => server(new TestBus(), {limits: {maxQueuedBytes: 8 * 1024 * 1024}})).toThrow(/highWaterBytes/);
         expect(IsGGChannelServerLimits.safeParse({maxQueuedBytes: 8 * 1024 * 1024}).success).toBe(false);
         expect(IsGGChannelServerLimits.safeParse({hookConcurrency: 0}).success).toBe(false);
         expect(IsGGChannelServerLimits.safeParse({hookConcurrency: 4}).success).toBe(true);
@@ -413,7 +413,16 @@ describe("GGChannelServer", () => {
         await tick();
         expect(c.types()).toEqual(["s"]);
         bus.subs.get(subject)!.live.resolve();
-        await vi.waitFor(() => expect(c.frames.at(-1)).toEqual({type: "s", data: {i: 1, k: KEY, a: 1, d: {ids: 4}}}));
+        // Under load the gap can land during the first sync, which then retries with backoff.
+        await vi.waitFor(() => expect(c.frames.at(-1)).toEqual({
+            type: "s",
+            data: {
+                i: 1,
+                k: KEY,
+                a: 1,
+                d: {ids: 4},
+            },
+        }), {timeout: 5_000});
     });
 
     test("a slow connection stops getting events and resyncs once it drains", async () => {

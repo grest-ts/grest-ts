@@ -57,7 +57,6 @@ export const IsGGChannelServerLimits = IsObject({
 export type GGChannelServerLimitsSettings = typeof IsGGChannelServerLimits.infer;
 /** What `limits` needs of a `GGSetting`. */
 export type GGChannelServerLimitsSetting = {get(): GGChannelServerLimitsSettings, watch(listener: (value: GGChannelServerLimitsSettings) => void): () => void};
-type Timeout = (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
 export type GGChannelServerLimits = {[K in keyof GGChannelServerLimitsSettings]-?: Exclude<GGChannelServerLimitsSettings[K], undefined>};
 
 export const DEFAULT_CHANNEL_LIMITS: GGChannelServerLimits = {
@@ -231,7 +230,10 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
                 this.unwatchLimits ??= limits.watch(value => { this.current = fitLimits(value, this.current ?? first); });
                 return first;
             };
-            this.readLimits = () => scope ? scope.run(follow) : follow();
+            this.readLimits = () => {
+                const runIn = scope ?? this.scope;
+                return runIn ? runIn.run(follow) : follow();
+            };
         } else {
             const fixed = {...DEFAULT_CHANNEL_LIMITS, ...IsGGChannelServerLimits.parse(limits ?? {})};
             this.readLimits = () => fixed;
@@ -304,6 +306,7 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
         http.onTeardown(() => {
             this.revokeSub.close();
             this.unwatchLimits?.();
+            this.unwatchLimits = () => undefined; // A read after teardown must not watch again.
         });
         startWebSocketServer(schema.ws, (incoming: any, outgoing: any) => this.onConnection(incoming, outgoing), {
             http,
@@ -752,6 +755,8 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
         return this.scope ? this.scope.setTimeout(fn, ms) : GGLocator.setTimeout(fn, ms);
     };
 }
+
+type Timeout = (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
 
 /** Concurrency for resolve/snapshot hooks, with a bounded queue whose waiters give up after a deadline. */
 class HookLimiter {
