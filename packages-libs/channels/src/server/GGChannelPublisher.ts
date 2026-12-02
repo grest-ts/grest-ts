@@ -24,7 +24,9 @@ export class GGChannelRemotePublisher implements GGChannelPublisher {
  * A publish, already sent. Awaiting it rejects when the publish failed; `.orResync()` never fails the operation that
  * committed the change: an unknown outcome asks each key in the batch to resync instead (and that failing is logged).
  */
-export class GGChannelPublishPromise implements PromiseLike<void> {
+export class GGChannelPublishPromise implements Promise<void> {
+
+    public readonly [Symbol.toStringTag] = "GGChannelPublishPromise";
 
     private readonly frames: readonly GGChannelFrame[];
     private readonly send: (frames: readonly GGChannelFrame[]) => PromiseLike<void>;
@@ -41,6 +43,14 @@ export class GGChannelPublishPromise implements PromiseLike<void> {
         onrejected?: ((reason: any) => T2 | PromiseLike<T2>) | null,
     ): Promise<T1 | T2> {
         return this.sent.then(onfulfilled, onrejected);
+    }
+
+    public catch<T = never>(onrejected?: ((reason: any) => T | PromiseLike<T>) | null): Promise<void | T> {
+        return this.sent.catch(onrejected);
+    }
+
+    public finally(onfinally?: (() => void) | null): Promise<void> {
+        return this.sent.finally(onfinally);
     }
 
     /** For events and resyncs. A batch with a revoke still fails as it is: a resync doesn't end a subscription. */

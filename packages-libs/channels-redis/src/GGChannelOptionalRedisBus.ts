@@ -5,8 +5,8 @@ import {
     type GGChannelBusMessage,
     type GGChannelBusSubscription,
 } from "@grest-ts/channels";
-import {GGLocator, GGLocatorServiceType} from "@grest-ts/locator";
 import {GGChannelRedisBus, type GGChannelRedisBusConfig} from "./GGChannelRedisBus";
+import {registerBus} from "./registerBus";
 import type {GGChannelRedisConfig} from "./GGChannelRedisConfig";
 
 /**
@@ -27,11 +27,7 @@ export class GGChannelOptionalRedisBus implements GGChannelBus {
             this.config = config;
         } else {
             this.config = () => config.connection();
-            GGLocator.getScope().setWithLifecycle(config.token, this, {
-                type: GGLocatorServiceType.DATABASE,
-                start: () => this.start(),
-                teardown: () => this.close(),
-            });
+            registerBus(config, this);
         }
         let chosen = () => undefined as void;
         this.ready = new Promise<void>(resolve => { chosen = resolve; });

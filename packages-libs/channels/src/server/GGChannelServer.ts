@@ -4,7 +4,7 @@ import {GGLocator, GGLocatorScope} from "@grest-ts/locator";
 import {GGLog} from "@grest-ts/logger";
 import {GG_METRICS} from "@grest-ts/metrics";
 import {sleep} from "@grest-ts/common";
-import {ERROR, FORBIDDEN, IsNumber, IsObject, NOT_FOUND, SERVER_ERROR, VALIDATION_ERROR} from "@grest-ts/schema";
+import {ERROR, FORBIDDEN, GGIssueInvalid, IsNumber, IsObject, NOT_FOUND, SERVER_ERROR, VALIDATION_ERROR} from "@grest-ts/schema";
 import {GG_WS_SOCKET, Message, startWebSocketServer, type GGSocket} from "@grest-ts/websocket/internal";
 import type {GGChannelBus, GGChannelBusMessage, GGChannelBusSubscription} from "../bus/GGChannelBus";
 import type {GGChannelHandled} from "../channel/GGChannel";
@@ -30,7 +30,7 @@ export interface GGChannelConnection {
 
 const count = (min: number) => IsNumber.min(min).multipleOf(1).orUndefined;
 
-/** `GGChannelServer` limits, every field optional (the default applies): for a `GGSetting`, read live. */
+/** `GGChannelServer` limits, every field optional (the default applies): an object, or a `GGSetting` followed live. */
 export const IsGGChannelServerLimits = IsObject({
     maxSubscriptionsPerConnection: count(1),
     maxPendingPerConnection: count(1),
@@ -53,8 +53,11 @@ export const IsGGChannelServerLimits = IsObject({
     resyncSpreadMs: count(0),
     clientResyncsPerSecond: count(1),
     syncAttempts: count(1),
-});
+}).refine(fitsSnapshot, new GGIssueInvalid("channels.highWaterBytes", "highWaterBytes must hold a full snapshot plus maxQueuedBytes"));
 export type GGChannelServerLimitsSettings = typeof IsGGChannelServerLimits.infer;
+/** What `limits` needs of a `GGSetting`. */
+export type GGChannelServerLimitsSetting = {get(): GGChannelServerLimitsSettings, watch(listener: (value: GGChannelServerLimitsSettings) => void): () => void};
+type Timeout = (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
 export type GGChannelServerLimits = {[K in keyof GGChannelServerLimitsSettings]-?: Exclude<GGChannelServerLimitsSettings[K], undefined>};
 
 export const DEFAULT_CHANNEL_LIMITS: GGChannelServerLimits = {
@@ -82,8 +85,8 @@ interface GGChannelServerBaseConfig {
     subjectPrefix?: string
     /** On teardown, spread socket closes over this window so clients don't all reconnect at once. Default 0. */
     teardownSpreadMs?: number
-    /** Overrides of the defaults: an object, or a `GGSetting` with `IsGGChannelServerLimits`, read live. */
-    limits?: GGChannelServerLimitsSettings | {get(): GGChannelServerLimitsSettings}
+    /** Overrides of the defaults: an object, or a `GGSetting` with `IsGGChannelServerLimits`, followed live. */
+    limits?: GGChannelServerLimitsSettings | GGChannelServerLimitsSetting
 }
 
 /** The socket server runs where the data is: each channel's typed handler answers directly. */
@@ -206,8 +209,9 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
     private readonly snapshotHook: (channel: string, key: GGChannelKey) => Promise<GGChannelSnapshot> | GGChannelSnapshot;
     private readonly watchHook?: (channel: string, key: GGChannelKey) => (() => void) | void;
     private readonly revokeSub: GGChannelBusSubscription;
-    private readonly limitsSource: () => GGChannelServerLimitsSettings | undefined;
-    private limitsRead: {source: GGChannelServerLimitsSettings | undefined, limits: GGChannelServerLimits};
+    private readonly readLimits: () => GGChannelServerLimits;
+    private current?: GGChannelServerLimits;
+    private unwatchLimits?: () => void;
     private readonly prefix: string;
     private readonly subjects = new Map<string, Subject>();
     private readonly hooks: HookLimiter;
@@ -219,13 +223,20 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
     constructor(config: GGChannelServerConfig<TPrincipal>) {
         this.config = config;
         const limits = config.limits;
-        this.limitsSource = limits && "get" in limits ? () => limits.get() : () => limits;
-        const source = this.limitsSource();
-        const invalid = limitsProblem(source);
-        if (invalid) throw new Error(`GGChannelServer: ${invalid}`);
-        this.limitsRead = {source, limits: {...DEFAULT_CHANNEL_LIMITS, ...source}};
+        if (limits && "get" in limits) {
+            // A setting can't be read before the config store starts (after compose), nor outside the runtime's scope.
+            const scope = GGLocator.tryGetScope();
+            const follow = (): GGChannelServerLimits => {
+                this.unwatchLimits = limits.watch(value => { this.current = {...DEFAULT_CHANNEL_LIMITS, ...value}; });
+                return {...DEFAULT_CHANNEL_LIMITS, ...limits.get()};
+            };
+            this.readLimits = () => scope ? scope.run(follow) : follow();
+        } else {
+            const fixed = {...DEFAULT_CHANNEL_LIMITS, ...IsGGChannelServerLimits.parse(limits ?? {})};
+            this.readLimits = () => fixed;
+        }
         this.prefix = config.subjectPrefix ?? "gg-channels";
-        this.hooks = new HookLimiter(() => this.limits, (fn, ms) => this.timeout(fn, ms));
+        this.hooks = new HookLimiter(() => this.limits, this.timeout);
         if ("channels" in config) {
             const router = new GGChannelRouter(config.channels);
             this.resolveHook = (channel, params) => router.resolve(channel, params, config.principal());
@@ -243,15 +254,9 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
         });
     }
 
-    /** The limits now: a setting's new value applies from its next read; one that doesn't fit is logged and ignored. */
     private get limits(): GGChannelServerLimits {
-        const source = this.limitsSource();
-        if (this.limitsRead.source !== source) {
-            const invalid = limitsProblem(source);
-            if (invalid) GGLog.error("GGChannelServer", `Ignoring channel limits: ${invalid}`);
-            this.limitsRead = {source, limits: invalid ? this.limitsRead.limits : {...DEFAULT_CHANNEL_LIMITS, ...source}};
-        }
-        return this.limitsRead.limits;
+        this.current ??= this.readLimits();
+        return this.current;
     }
 
     /**
@@ -295,7 +300,10 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
         if (this.scope) throw new Error("A GGChannelServer is bound to one socket schema");
         this.scope = GGLocator.getScope();
         registerBoundServer(this.scope, {http, publish: frames => this.sendFrames(frames)});
-        http.onTeardown(() => this.revokeSub.close());
+        http.onTeardown(() => {
+            this.revokeSub.close();
+            this.unwatchLimits?.();
+        });
         startWebSocketServer(schema.ws, (incoming: any, outgoing: any) => this.onConnection(incoming, outgoing), {
             http,
             middlewares,
@@ -368,7 +376,7 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
         let revokesBefore: number;
         try {
             // Revokes are only seen once their subscription is live; a resolve before that could miss one.
-            await withDeadline(this.revokeSub.whenLive(), this.limits.liveTimeoutMs, "The channel bus is not live", (fn, ms) => this.timeout(fn, ms));
+            await this.whenLive(this.revokeSub);
             revokesBefore = this.revokeSeq;
             resolved = await this.resolve(channel, params);
         } catch (error) {
@@ -419,7 +427,7 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
         let resolved: GGChannelResolved;
         let revokesBefore: number;
         try {
-            await withDeadline(this.revokeSub.whenLive(), this.limits.liveTimeoutMs, "The channel bus is not live", (fn, ms) => this.timeout(fn, ms));
+            await this.whenLive(this.revokeSub);
             revokesBefore = this.revokeSeq;
             resolved = await this.resolve(member.subject.channel, member.params);
         } catch (error) {
@@ -631,7 +639,7 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
             let snapshot: GGChannelSnapshot;
             let generation: number;
             try {
-                await withDeadline(subject.sub.whenLive(), this.limits.liveTimeoutMs, "The channel bus is not live", (fn, ms) => this.timeout(fn, ms));
+                await this.whenLive(subject.sub);
                 if (!alive()) return;
                 generation = member.invalidated;
                 snapshot = await this.readSnapshot(subject);
@@ -735,32 +743,30 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
         this.send(conn, Message.createEncoded("GGChannels.x", JSON.stringify({i: id, error: error.toJSON(), permanent})));
     }
 
-    private timeout(fn: () => void, ms: number): ReturnType<typeof setTimeout> {
-        return this.scope ? this.scope.setTimeout(fn, ms) : GGLocator.setTimeout(fn, ms);
+    private whenLive(sub: GGChannelBusSubscription): Promise<void> {
+        return withDeadline(sub.whenLive(), this.limits.liveTimeoutMs, "The channel bus is not live", this.timeout);
     }
-}
 
-type Timeout = (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+    private readonly timeout: Timeout = (fn, ms) => {
+        return this.scope ? this.scope.setTimeout(fn, ms) : GGLocator.setTimeout(fn, ms);
+    };
+}
 
 /** Concurrency for resolve/snapshot hooks, with a bounded queue whose waiters give up after a deadline. */
 class HookLimiter {
     private running = 0;
     private readonly queue: Array<{start(): void, timer: ReturnType<typeof setTimeout>}> = [];
-    private readonly limitsNow: () => GGChannelServerLimits;
+    private readonly limits: () => GGChannelServerLimits;
     private readonly timeout: Timeout;
 
     constructor(limits: () => GGChannelServerLimits, timeout: Timeout) {
-        this.limitsNow = limits;
+        this.limits = limits;
         this.timeout = timeout;
     }
 
-    private get limits(): GGChannelServerLimits {
-        return this.limitsNow();
-    }
-
     public async run<T>(hook: string, fn: () => T | Promise<T>): Promise<Awaited<T>> {
-        if (this.running >= this.limits.hookConcurrency) {
-            if (this.queue.length >= this.limits.hookQueueSize) throw this.busy(hook);
+        if (this.running >= this.limits().hookConcurrency) {
+            if (this.queue.length >= this.limits().hookQueueSize) throw this.busy(hook);
             // A queued call is handed the finishing call's slot: `running` stays as it is, so nothing can take it first.
             await new Promise<void>((resolve, reject) => {
                 const entry = {
@@ -768,7 +774,7 @@ class HookLimiter {
                     timer: this.timeout(() => {
                         this.queue.splice(this.queue.indexOf(entry), 1);
                         reject(this.busy(hook));
-                    }, this.limits.hookQueueTimeoutMs),
+                    }, this.limits().hookQueueTimeoutMs),
                 };
                 this.queue.push(entry);
             });
@@ -776,7 +782,7 @@ class HookLimiter {
             this.running++;
         }
         try {
-            const result = await withDeadline(Promise.resolve(fn()), this.limits.hookTimeoutMs, `The ${hook} hook didn't answer in time`, this.timeout);
+            const result = await withDeadline(Promise.resolve(fn()), this.limits().hookTimeoutMs, `The ${hook} hook didn't answer in time`, this.timeout);
             if (GG_METRICS.has()) GGChannelMetrics.hookCalls.inc(1, {hook, result: "OK"});
             return result;
         } catch (error) {
@@ -875,8 +881,7 @@ function withDeadline<T>(promise: Promise<T>, ms: number, message: string, timeo
     return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
 }
 
-function limitsProblem(source: GGChannelServerLimitsSettings | undefined): string | undefined {
-    const limits = {...DEFAULT_CHANNEL_LIMITS, ...source};
-    if (limits.highWaterBytes < MAX_SNAPSHOT_CHARS + limits.maxQueuedBytes) return "limits.highWaterBytes must hold a full snapshot plus maxQueuedBytes";
-    return undefined;
+function fitsSnapshot(settings: {highWaterBytes?: number, maxQueuedBytes?: number}): boolean {
+    const {highWaterBytes, maxQueuedBytes} = {...DEFAULT_CHANNEL_LIMITS, ...settings};
+    return highWaterBytes >= MAX_SNAPSHOT_CHARS + maxQueuedBytes;
 }

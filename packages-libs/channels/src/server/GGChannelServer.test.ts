@@ -326,21 +326,25 @@ describe("GGChannelServer", () => {
         ]);
     });
 
-    test("limits from a setting apply from their next read; a value that doesn't fit is logged and ignored", async () => {
+    test("limits from a setting are read on first use and followed live", async () => {
         const bus = new TestBus();
         let value: GGChannelServerLimitsSettings = {maxSubscriptionsPerConnection: 1, resyncSpreadMs: 0};
-        const {server: s} = server(bus, {limits: {get: () => value}});
+        const listeners: Array<(value: GGChannelServerLimitsSettings) => void> = [];
+        const get = vi.fn(() => value);
+        const {server: s} = server(bus, {limits: {get, watch: listener => { listeners.push(listener); return () => undefined; }}});
+        expect(get).not.toHaveBeenCalled();
         const c = connect(s);
         await c.subscribe(1, "a");
         await expect(c.subscribe(2, "b")).rejects.toBeInstanceOf(SERVER_ERROR);
         value = {maxSubscriptionsPerConnection: 2, resyncSpreadMs: 0};
+        listeners.forEach(listener => listener(value));
         await expect(c.subscribe(3, "b")).resolves.toBeDefined();
-        value = {maxSubscriptionsPerConnection: 3, maxQueuedBytes: 8 * 1024 * 1024, resyncSpreadMs: 0};
-        await expect(c.subscribe(4, "c")).rejects.toBeInstanceOf(SERVER_ERROR);
+        expect(get).toHaveBeenCalledTimes(1);
     });
 
-    test("limits that don't fit fail at construction; the schema checks each field", () => {
-        expect(() => server(new TestBus(), {limits: {maxQueuedBytes: 8 * 1024 * 1024}})).toThrow(/highWaterBytes/);
+    test("limits that don't fit are refused by the schema", () => {
+        expect(() => server(new TestBus(), {limits: {maxQueuedBytes: 8 * 1024 * 1024}})).toThrow();
+        expect(IsGGChannelServerLimits.safeParse({maxQueuedBytes: 8 * 1024 * 1024}).success).toBe(false);
         expect(IsGGChannelServerLimits.safeParse({hookConcurrency: 0}).success).toBe(false);
         expect(IsGGChannelServerLimits.safeParse({hookConcurrency: 4}).success).toBe(true);
     });
@@ -406,8 +410,7 @@ describe("GGChannelServer", () => {
         await tick();
         expect(c.types()).toEqual(["s"]);
         bus.subs.get(subject)!.live.resolve();
-        await new Promise(r => setTimeout(r, 20));
-        expect(c.frames.at(-1)).toEqual({type: "s", data: {i: 1, k: KEY, a: 1, d: {ids: 4}}});
+        await vi.waitFor(() => expect(c.frames.at(-1)).toEqual({type: "s", data: {i: 1, k: KEY, a: 1, d: {ids: 4}}}));
     });
 
     test("a slow connection stops getting events and resyncs once it drains", async () => {
@@ -449,7 +452,7 @@ describe("GGChannelServer", () => {
         const bus = new TestBus();
         bus.failPublishAt = 1;
         const {server: s} = server(bus);
-        const error = await s.publish([added(1), added(2), added(3)]).then(() => undefined, e => e);
+        const error = await s.publish([added(1), added(2), added(3)]).catch(e => e);
         expect(error).toBeInstanceOf(SERVER_ERROR);
         expect(error.context.displayMessage).toContain("after 1 of 3");
         expect(error.getDebugContext().debugData).toMatchObject({accepted: 1});

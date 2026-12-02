@@ -1,10 +1,10 @@
 import calculateSlot from "cluster-key-slot";
 import {Cluster, Redis, ReplyError, type RedisOptions} from "iovalkey";
 import {withTimeout} from "@grest-ts/common";
-import {GGLocator, GGLocatorServiceType} from "@grest-ts/locator";
 import {GGLog} from "@grest-ts/logger";
 import type {GGChannelBus, GGChannelBusHandlers, GGChannelBusMessage, GGChannelBusSubscription} from "@grest-ts/channels";
 import type {GGChannelRedisConfig} from "./GGChannelRedisConfig";
+import {registerBus} from "./registerBus";
 
 export interface GGChannelRedisBusConfig {
     /** `redis://` or `rediss://` (TLS); credentials in the URL work too. In cluster mode, any node or the configuration endpoint. */
@@ -313,11 +313,7 @@ export class GGChannelRedisBus implements GGChannelBus {
             if (!connection) throw new Error(`${config.name}/host is not set`);
             return connection;
         };
-        GGLocator.getScope().setWithLifecycle(config.token, this, {
-            type: GGLocatorServiceType.DATABASE,
-            start: () => this.start(),
-            teardown: () => this.close(),
-        });
+        registerBus(config, this);
     }
 
     public async start(): Promise<void> {

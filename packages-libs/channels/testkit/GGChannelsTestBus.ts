@@ -1,6 +1,5 @@
 import {GGLog} from "@grest-ts/logger";
 import {GGTestComponent, GGTestRunner} from "@grest-ts/testkit";
-import type {GGChannelFrame} from "../src/channel/frames";
 import {GGChannelsIPC} from "./GGChannelsIPC";
 
 /**
@@ -9,7 +8,6 @@ import {GGChannelsIPC} from "./GGChannelsIPC";
  */
 export class GGChannelsTestBus implements GGTestComponent {
 
-    private readonly runner: GGTestRunner;
     private readonly subscribers = new Map<string, Set<string>>();
     private inFlight = 0;
     private readonly idle: Array<() => void> = [];
@@ -19,7 +17,6 @@ export class GGChannelsTestBus implements GGTestComponent {
     private inTest = false;
 
     constructor(runner: GGTestRunner) {
-        this.runner = runner;
         const ipc = runner.ipcServer;
         ipc.onFrameworkMessage(GGChannelsIPC.test.subscribe, async ({runtimeId, subject}) => {
             let set = this.subscribers.get(subject);
@@ -55,27 +52,6 @@ export class GGChannelsTestBus implements GGTestComponent {
     public settle(): Promise<void> {
         if (this.inFlight === 0) return Promise.resolve();
         return new Promise(resolve => this.idle.push(resolve));
-    }
-
-    /** As if the bus lost messages: the runtimes' subscriptions of `subject` (all when omitted) get a gap, then are live again. */
-    public async gap(subject: string | undefined, among: ReadonlySet<string>): Promise<void> {
-        const runtimes = new Set<string>();
-        for (const [s, set] of this.subscribers) if (subject === undefined || s === subject) set.forEach(r => runtimes.add(r));
-        for (const runtimeId of runtimes) {
-            if (!among.has(runtimeId)) continue;
-            await this.runner.ipcServer.sendFrameworkMessage(runtimeId, GGChannelsIPC.worker.gap, {subject});
-        }
-    }
-
-    /** Publish through a channel server of the runtimes (the first one that answers), as a service would. */
-    public async publish(frames: GGChannelFrame[], among: ReadonlySet<string>): Promise<void> {
-        const servers = new Set<string>();
-        for (const [subject, set] of this.subscribers) if (subject.endsWith(":v1:~revoke")) set.forEach(r => servers.add(r));
-        for (const runtimeId of servers) {
-            if (!among.has(runtimeId)) continue;
-            if (await this.runner.ipcServer.sendFrameworkMessage(runtimeId, GGChannelsIPC.worker.publish, {frames})) return;
-        }
-        throw new Error("t.channels.publish: no selected runtime serves channels");
     }
 
     public track(feed: {close(): void}): void {

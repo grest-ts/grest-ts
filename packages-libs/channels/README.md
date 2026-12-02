@@ -246,8 +246,8 @@ subscription was live, so it is queued or delivered.
 - **`teardownSpreadMs`:** on shutdown, close sockets spread over this window so clients don't all reconnect at once.
   Default 0; set a few seconds in production.
 - **`limits`:** the table above. An object, or a `GGSetting` with `IsGGChannelServerLimits` (every field optional)
-  to change them without a deploy: a new value applies from its next read; one that doesn't fit (`highWaterBytes`
-  below a full snapshot plus `maxQueuedBytes`) is logged and ignored.
+  to change them without a deploy: the server reads it on first use and follows its changes. The schema refuses
+  `highWaterBytes` below a full snapshot plus `maxQueuedBytes`.
 
 **Metrics (`/channels/`):**
 - `subscriptions_active`, `subjects_active`;
