@@ -1,11 +1,13 @@
 import type {GGHttpServer} from "@grest-ts/http";
 import type {GGLocatorScope} from "@grest-ts/locator";
-import type {GGChannelFrame} from "../channel/frames";
+import type {GGChannelFrame, GGChannelKey} from "../channel/frames";
 
 /** What the testkit needs of a bound channel server: where it listens, and a way to publish through it. */
 export interface BoundChannelServer {
     http: GGHttpServer
     publish(frames: readonly GGChannelFrame[]): Promise<void>
+    /** Which bus subjects carry a channel's keys (all subjects without a channel; one key's with a key). */
+    subjects(channel?: string, key?: GGChannelKey): (subject: string) => boolean
 }
 
 const bound = new WeakMap<GGLocatorScope, BoundChannelServer[]>();

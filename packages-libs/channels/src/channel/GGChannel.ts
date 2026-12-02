@@ -1,6 +1,7 @@
 import {GGContractApiDefinition, GGContractClass, GGContractExecutor, GGSchema, NOT_FOUND} from "@grest-ts/schema";
 import {assertKeySize, canonicalJson} from "./canonicalKey";
 import {
+    channelFrame,
     CHANNEL_NAME_PATTERN,
     ChannelMessage,
     GGChannelFrame,
@@ -250,12 +251,7 @@ export class GGChannel<
         c: "resync" | "revoke" | undefined,
         r: Record<string, string> | undefined,
     ): GGChannelFrame {
-        const frame: Record<string, unknown> = {v: 1, t: this.name, k};
-        if (m !== undefined) frame.m = m;
-        if (c) frame.c = c;
-        if (h) frame.h = h;
-        if (r) frame.r = r;
-        return frame as GGChannelFrame;
+        return channelFrame(this.name, k, {m, c, h, r});
     }
 }
 

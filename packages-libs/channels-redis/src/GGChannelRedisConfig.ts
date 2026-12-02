@@ -1,9 +1,9 @@
 import {GGResource, GGSecret} from "@grest-ts/config";
-import {GGLocator, GGLocatorKey, GGLocatorServiceType} from "@grest-ts/locator";
+import {GGLocatorKey} from "@grest-ts/locator";
 import {IsBoolean, IsObject, IsString} from "@grest-ts/schema";
 import type {GGChannelBus} from "@grest-ts/channels";
 import {GGChannelOptionalRedisBus} from "./GGChannelOptionalRedisBus";
-import {GGChannelRedisBus} from "./GGChannelRedisBus";
+import {GGChannelRedisBus, type GGChannelRedisBusConfig} from "./GGChannelRedisBus";
 
 export const IsChannelRedisResource = IsObject({
     url: IsString,
@@ -51,28 +51,12 @@ export class GGChannelRedisConfig {
      * Redis when the host resource is set and the memory bus otherwise.
      */
     public newBus(): GGChannelBus {
-        if (this.optional) {
-            const optional = new GGChannelOptionalRedisBus(() => {
-                const host = this.host.get();
-                return host ? {...host, ...this.user?.reveal()} : undefined;
-            });
-            GGLocator.getScope().setWithLifecycle(this.token, optional, {
-                type: GGLocatorServiceType.DATABASE,
-                start: () => optional.start(),
-                teardown: () => optional.close(),
-            });
-            return optional;
-        }
-        const bus = new GGChannelRedisBus(() => {
-            const host = this.host.get();
-            if (!host) throw new Error(`${this.name}/host is not set`);
-            return {...host, ...this.user?.reveal()};
-        });
-        GGLocator.getScope().setWithLifecycle(this.token, bus, {
-            type: GGLocatorServiceType.DATABASE,
-            start: () => bus.start(),
-            teardown: () => bus.close(),
-        });
-        return bus;
+        return this.optional ? new GGChannelOptionalRedisBus(this) : new GGChannelRedisBus(this);
+    }
+
+    /** The bus config from the resource and secret; undefined while the host resource is unset. */
+    public connection(): GGChannelRedisBusConfig | undefined {
+        const host = this.host.get();
+        return host ? {...host, ...this.user?.reveal()} : undefined;
     }
 }

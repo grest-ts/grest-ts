@@ -1,6 +1,5 @@
 import {GGLog} from "@grest-ts/logger";
-import {GG_TEST_RUNNER, GGTestComponent, GGTestRunner} from "@grest-ts/testkit";
-import type {GGChannelFrame} from "../src/channel/frames";
+import {GGTestComponent, GGTestRunner} from "@grest-ts/testkit";
 import {GGChannelsIPC} from "./GGChannelsIPC";
 
 /**
@@ -9,7 +8,6 @@ import {GGChannelsIPC} from "./GGChannelsIPC";
  */
 export class GGChannelsTestBus implements GGTestComponent {
 
-    private readonly runner: GGTestRunner;
     private readonly subscribers = new Map<string, Set<string>>();
     private inFlight = 0;
     private readonly idle: Array<() => void> = [];
@@ -19,7 +17,6 @@ export class GGChannelsTestBus implements GGTestComponent {
     private inTest = false;
 
     constructor(runner: GGTestRunner) {
-        this.runner = runner;
         const ipc = runner.ipcServer;
         ipc.onFrameworkMessage(GGChannelsIPC.test.subscribe, async ({runtimeId, subject}) => {
             let set = this.subscribers.get(subject);
@@ -57,25 +54,6 @@ export class GGChannelsTestBus implements GGTestComponent {
         return new Promise(resolve => this.idle.push(resolve));
     }
 
-    /** As if the bus lost messages: every subscription of `subject` (all when omitted) gets a gap, then is live again. */
-    public async gap(subject?: string): Promise<void> {
-        const runtimes = new Set<string>();
-        for (const [s, set] of this.subscribers) if (subject === undefined || s === subject) set.forEach(r => runtimes.add(r));
-        for (const runtimeId of runtimes) {
-            await this.runner.ipcServer.sendFrameworkMessage(runtimeId, GGChannelsIPC.worker.gap, {subject});
-        }
-    }
-
-    /** Publish through a channel server of the test (the first one that answers), as a service would. */
-    public async publish(frames: GGChannelFrame[]): Promise<void> {
-        const servers = new Set<string>();
-        for (const [subject, set] of this.subscribers) if (subject.endsWith(":v1:~revoke")) set.forEach(r => servers.add(r));
-        for (const runtimeId of servers) {
-            if (await this.runner.ipcServer.sendFrameworkMessage(runtimeId, GGChannelsIPC.worker.publish, {frames})) return;
-        }
-        throw new Error("GGChannelsTest.publish: no runtime of this test serves channels");
-    }
-
     public track(feed: {close(): void}): void {
         (this.inTest ? this.testFeeds : this.suiteFeeds).add(feed);
     }
@@ -103,12 +81,3 @@ function closeAll(feeds: Set<{close(): void}>): void {
 
 GGTestRunner.registerExtension(GGChannelsTestBus);
 
-/** Test controls for channels. */
-export const GGChannelsTest = {
-    /** Make every bus subscription (or one subject's) report lost messages; subscribers resync. */
-    gap: (subject?: string): Promise<void> => GG_TEST_RUNNER.get().getExtensionInstance(GGChannelsTestBus).gap(subject),
-    /** Resolves once everything published so far reached every socket-server runtime. */
-    settle: (): Promise<void> => GG_TEST_RUNNER.get().getExtensionInstance(GGChannelsTestBus).settle(),
-    /** Publish frames from the test, through a channel server of the test: `GGChannelsTest.publish([Channel.frame(key).event(data)])`. */
-    publish: (frames: GGChannelFrame[]): Promise<void> => GG_TEST_RUNNER.get().getExtensionInstance(GGChannelsTestBus).publish(frames),
-};

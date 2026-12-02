@@ -48,9 +48,12 @@ GGTestRuntimeWorker.onBeforeRuntimeStart(() => {
             for (const bus of busesByWorker.get(worker) ?? []) bus.deliver(subject, message);
         });
     });
-    worker.ipcClient.onFrameworkRequest(GGChannelsIPC.worker.gap, async ({subject}) => {
-        worker.runtime.scope.run(() => {
-            for (const bus of busesByWorker.get(worker) ?? []) bus.signalGap(subject);
+    worker.ipcClient.onFrameworkRequest(GGChannelsIPC.worker.gap, async ({channel, key}) => {
+        const matchers = boundServers(worker.runtime.scope).map(server => server.subjects(channel, key));
+        return worker.runtime.scope.run(() => {
+            let signalled = 0;
+            for (const bus of busesByWorker.get(worker) ?? []) signalled += bus.signalGap(subject => matchers.some(matches => matches(subject)));
+            return signalled;
         });
     });
     worker.ipcClient.onFrameworkRequest(GGChannelsIPC.worker.address, async () =>

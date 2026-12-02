@@ -17,7 +17,7 @@ export class ChannelsSingleRuntime extends GGRuntime {
         })
         new GGHttp(new GGHttpServer())
             .channels(ChannelSocket, channels)
-            .http(OrdersApi, new OrdersApiImpl(store, frames => channels.publish(frames)))
+            .http(OrdersApi, new OrdersApiImpl(store, channels))
     }
 }
 

@@ -6,7 +6,7 @@ import {canonicalJson} from "../channel/canonicalKey";
 import {CHANNEL_PROTOCOL_VERSION, GGChannelSchema, PERMANENT_CHANNEL_ERRORS} from "../schema/GGChannelSchema";
 
 /** A snapshot that doesn't match the channel's schema: the page runs an older or newer build than the server. */
-export const CHANNEL_INCOMPATIBLE = ERROR.define("CHANNEL_INCOMPATIBLE", 500);
+export const CHANNEL_INCOMPATIBLE = ERROR.define("CHANNEL_INCOMPATIBLE", 409);
 
 export type GGChannelHandlers<C> = C extends GGChannel<infer E extends GGContractApiDefinition, any, any, infer S>
     ? {snapshot?: (data: S) => void} & {[K in keyof E]?: (data: GGChannelEventData<E[K]>) => void}

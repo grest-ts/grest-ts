@@ -46,9 +46,9 @@ export abstract class GGCallInterceptor implements IGGTestInterceptor {
     protected readonly test: GGTestRunner;
     private readonly definedInSourceFile: string;
     private readonly _sleep: number;
-    private readonly times: GGCallTimes;
+    protected readonly times: GGCallTimes;
     public readonly passThrough: boolean;
-    private readonly inputExpectations?: GGExpectations<any>;
+    protected readonly inputExpectations?: GGExpectations<any>;
     private readonly outputExpectations?: GGExpectations<any>;
     private readonly returnData?: any;
     protected readonly expectError?: ConstructorOf<ERROR<any, any>>;

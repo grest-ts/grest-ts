@@ -6,6 +6,8 @@ import {
     type GGChannelBusSubscription,
 } from "@grest-ts/channels";
 import {GGChannelRedisBus, type GGChannelRedisBusConfig} from "./GGChannelRedisBus";
+import {registerBus} from "./registerBus";
+import type {GGChannelRedisConfig} from "./GGChannelRedisConfig";
 
 /**
  * Redis when it is configured, otherwise the in-process memory bus: chosen at `start()`, when config has loaded.
@@ -19,9 +21,14 @@ export class GGChannelOptionalRedisBus implements GGChannelBus {
     private readonly ready: Promise<void>;
     private readonly chosen: () => void;
 
-    /** @param config Read at `start()`; undefined means no Redis: one instance, in memory. */
-    constructor(config: () => GGChannelRedisBusConfig | undefined) {
-        this.config = config;
+    /** A `GGChannelRedisConfig` (the runtime starts and closes the bus), or a function read at `start()`; undefined means no Redis. */
+    constructor(config: GGChannelRedisConfig | (() => GGChannelRedisBusConfig | undefined)) {
+        if (typeof config === "function") {
+            this.config = config;
+        } else {
+            this.config = () => config.connection();
+            registerBus(config, this);
+        }
         let chosen = () => undefined as void;
         this.ready = new Promise<void>(resolve => { chosen = resolve; });
         this.chosen = chosen;

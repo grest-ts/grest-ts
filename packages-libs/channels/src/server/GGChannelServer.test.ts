@@ -3,7 +3,7 @@ import {GG_WS_SOCKET, Message} from "@grest-ts/websocket/internal";
 import type {GGChannelBus, GGChannelBusHandlers, GGChannelBusMessage} from "../bus/GGChannelBus";
 import {GGChannel} from "../channel/GGChannel";
 import {GGChannelSnapshot} from "../channel/frames";
-import {GGChannelServer, GGChannelServerConfig} from "./GGChannelServer";
+import {GGChannelServer, GGChannelServerConfig, IsGGChannelServerLimits, type GGChannelServerLimits} from "./GGChannelServer";
 
 const Items = new GGChannel("items", {
     events: new GGContractClass("ItemEvents", {added: {input: IsObject({id: IsNumber})}}),
@@ -326,6 +326,32 @@ describe("GGChannelServer", () => {
         ]);
     });
 
+    test("limits from a setting are read on first use and followed live; a value that doesn't fit is ignored", async () => {
+        const bus = new TestBus();
+        let value: GGChannelServerLimits = {maxSubscriptionsPerConnection: 1, resyncSpreadMs: 0};
+        const listeners: Array<(value: GGChannelServerLimits) => void> = [];
+        const get = vi.fn(() => value);
+        const {server: s} = server(bus, {limits: {get, watch: listener => { listeners.push(listener); return () => undefined; }}});
+        expect(get).not.toHaveBeenCalled();
+        const c = connect(s);
+        await c.subscribe(1, "a");
+        await expect(c.subscribe(2, "b")).rejects.toBeInstanceOf(SERVER_ERROR);
+        value = {maxSubscriptionsPerConnection: 2, resyncSpreadMs: 0};
+        listeners.forEach(listener => listener(value));
+        await expect(c.subscribe(3, "b")).resolves.toBeDefined();
+        listeners.forEach(listener => listener({maxSubscriptionsPerConnection: 3, maxQueuedBytes: 8 * 1024 * 1024}));
+        await expect(c.subscribe(4, "c")).rejects.toBeInstanceOf(SERVER_ERROR);
+        expect(get).toHaveBeenCalledTimes(1);
+        expect(listeners).toHaveLength(1);
+    });
+
+    test("limits that don't fit are refused by the schema", () => {
+        expect(() => server(new TestBus(), {limits: {maxQueuedBytes: 8 * 1024 * 1024}})).toThrow(/highWaterBytes/);
+        expect(IsGGChannelServerLimits.safeParse({maxQueuedBytes: 8 * 1024 * 1024}).success).toBe(false);
+        expect(IsGGChannelServerLimits.safeParse({hookConcurrency: 0}).success).toBe(false);
+        expect(IsGGChannelServerLimits.safeParse({hookConcurrency: 4}).success).toBe(true);
+    });
+
     test("a snapshot read refused as busy doesn't stick to the key", async () => {
         const bus = new TestBus();
         const {server: s} = server(bus, {limits: {hookConcurrency: 1, hookQueueSize: 0, resyncSpreadMs: 0}});
@@ -387,8 +413,16 @@ describe("GGChannelServer", () => {
         await tick();
         expect(c.types()).toEqual(["s"]);
         bus.subs.get(subject)!.live.resolve();
-        await new Promise(r => setTimeout(r, 20));
-        expect(c.frames.at(-1)).toEqual({type: "s", data: {i: 1, k: KEY, a: 1, d: {ids: 4}}});
+        // Under load the gap can land during the first sync, which then retries with backoff.
+        await vi.waitFor(() => expect(c.frames.at(-1)).toEqual({
+            type: "s",
+            data: {
+                i: 1,
+                k: KEY,
+                a: 1,
+                d: {ids: 4},
+            },
+        }), {timeout: 5_000});
     });
 
     test("a slow connection stops getting events and resyncs once it drains", async () => {
