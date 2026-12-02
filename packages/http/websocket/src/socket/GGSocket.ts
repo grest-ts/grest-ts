@@ -274,6 +274,21 @@ export class GGSocket {
         }
     }
 
+    /**
+     * Write a frame already encoded with `Message.createEncoded`, unchanged: one string can go to many sockets.
+     * Returns false if the socket is closed.
+     */
+    public sendFrame(frame: string): boolean {
+        if (!this.isActive) return false;
+        this.socket.send(frame);
+        return true;
+    }
+
+    /** Bytes queued for sending but not yet written to the network; 0 where the adapter can't tell (browser). */
+    public bufferedAmount(): number {
+        return this.socket.bufferedAmount?.() ?? 0;
+    }
+
     // --------------------------------------------------------------------------------------
     // Metrics helpers
     // --------------------------------------------------------------------------------------

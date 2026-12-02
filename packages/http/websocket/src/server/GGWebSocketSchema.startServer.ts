@@ -10,6 +10,9 @@ import {GGConnectQuery, GGContractClient, GGContractExecutor, GGContractImplemen
 import {contractMethodCall, isUnlistedRefusal} from "@grest-ts/http";
 import {GGLog} from "@grest-ts/logger";
 import {SocketServerConfig, prepareSocketServer} from "./prepareSocketServer";
+import {GG_METRICS} from "@grest-ts/metrics";
+import {GGWebSocketMetrics} from "./GGWebSocketMetrics";
+import {GG_WS_SOCKET} from "./GG_WS_SOCKET";
 
 export type GGWebSocketHandler<TDef extends GGDuplexContractDefinition> = (
     incoming: WebSocketIncoming<GGContractImplementation<TDef["clientToServer"]>>,
@@ -57,6 +60,7 @@ export function startWebSocketServer(
         middlewares,
         queryValidator,
         heartbeat: config.heartbeat,
+        teardownSpreadMs: config.teardownSpreadMs,
     }));
 
     socketServer.onConnection(async (socket: GGSocket, queryArgs: any): Promise<void> => {
@@ -112,6 +116,20 @@ export function startWebSocketServer(
         }
 
         const outgoingInstance = serverToClientContract.implement(impl, {skipLocatorRegistration: true});
+        for (const methodName of Object.keys(serverToClientContract.methods)) {
+            const push = (outgoingInstance as any)[methodName];
+            (outgoingInstance as any)[methodName] = (data: any) => {
+                const result = push(data);
+                // A push nobody awaits would drop its error silently.
+                void result.asResult().then((res: any) => {
+                    if (res.success) return;
+                    GGLog.warn("GGWebSocket", "Push to client failed", {api: schemaName, method: methodName, error: res.type});
+                    if (GG_METRICS.has()) GGWebSocketMetrics.pushFailures.inc(1, {api: schemaName, method: methodName, reason: res.type});
+                });
+                return result;
+            };
+        }
+        (outgoingInstance as any)[GG_WS_SOCKET] = socket;
         (outgoingInstance as any).onClose = (callback: () => void) => {
             socket.onClose(callback)
         };

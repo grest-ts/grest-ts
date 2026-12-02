@@ -7,6 +7,7 @@ export interface SocketServerConfig {
     http: GGHttpServer;
     middlewares?: GGTransportMiddleware[];
     heartbeat?: GGServerHeartbeatOption;
+    teardownSpreadMs?: number;
 }
 
 interface SocketSchemaLike {

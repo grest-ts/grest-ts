@@ -476,23 +476,44 @@ protected compose(): void {
 `.wsRaw(schema, handler)` registers byte-stream sockets (see "Byte-stream sockets"). Both
 chain off the same `GGHttp` instance as `.http(...)`.
 
-### Broadcasting
+### Pushing to an audience
 
-For live views of shared server state: `GGSocketBroadcast` pushes one `serverToClient` message to
-every joined connection of this process, with an optional per-connection snapshot sent first:
+A socket's `serverToClient` methods reach one connection, in the process that holds it. To push the same update to
+everyone watching something (a list, a user's notifications), across server instances, with the current state first,
+use [`@grest-ts/channels`](../../../packages-libs/channels/README.md).
+
+**Migrating from `GGSocketBroadcast`** (removed): one broadcast becomes one channel without a `key`.
 
 ```typescript
-const orderEvents = new GGSocketBroadcast(OrderEventsSocket)
+// before: a duplex contract with requestSnapshot / onSnapshot / onOrder, and
+//   const orderEvents = new GGSocketBroadcast(OrderEventsSocket)
+//   requestSnapshot: () => orderEvents.join(outgoing, o => o.onSnapshot({orders: orders.list()}))
+//   orderEvents.out.onOrder({order})
 
-new GGHttp(httpServer)
-    .ws(OrderEventsSocket, (incoming, outgoing) => incoming.on({
-        requestSnapshot: () => orderEvents.join(outgoing, async o => o.onSnapshot({orders: await orders.list()})),
-    }))
+// after
+export const OrdersChannel = new GGChannel("orders", {
+    events: new GGContractClass("OrderEvents", {order: {input: IsOrder}}),
+    snapshot: IsObject({orders: IsArray(IsOrder)}),
+})
+export const OrdersSocket = new GGChannelSchema({path: "/orders"})
 
-orderEvents.out.onOrder({order})   // every joined connection
+const channels = new GGChannelServer({
+    bus: new GGChannelMemoryBus(),
+    principal: () => undefined,
+    channels: [OrdersChannel.handle({
+        resolve: () => ({key: undefined}),
+        snapshot: async () => ({orders: await orders.list()}),
+    })],
+})
+new GGHttp(httpServer).channels(OrdersSocket, channels)
+await channels.publish([OrdersChannel.frame().order(order)])
+
+// client
+OrdersSocket.createClient({url: ""}).subscribe(OrdersChannel, {
+    snapshot: ({orders}) => store.replaceAll(orders),
+    order: (order) => store.upsert(order),
+})
 ```
-
-See [Broadcast](./README-broadcast.md) for snapshot ordering and scope.
 
 ## Client
 

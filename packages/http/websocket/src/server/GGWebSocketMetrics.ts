@@ -29,6 +29,11 @@ export const GGWebSocketMetrics = GGMetrics.define('/websocket/', () => ({
         labelNames: ['api', 'path', 'result'],
         groupBy: {labels: ["api"]}
     }),
+    pushFailures: new GGCounterKey<{ api: string, method: string, reason: string }>('push_failures_total', {
+        help: 'Server-to-client pushes that failed (validation, closed socket), awaited or not',
+        labelNames: ['api', 'method', 'reason'],
+        groupBy: {labels: ["api", "method"], template: "{api}.{method}"}
+    }),
     heartbeatTimeouts: new GGCounterKey<{ api: string, path: string }>('heartbeat_timeouts_total', {
         help: 'Connections closed because no heartbeat response arrived within the deadline',
         labelNames: ['api', 'path'],
