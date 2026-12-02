@@ -303,14 +303,37 @@ test("nothing reaches another tenant", async () => {
   `.with(BackchannelApi.mock.resolve.andReturn(...))` answers its `resolve` and `snapshot`. Those mocks stay until the
   feed closes, so they answer its later resyncs and resubscribes too. A mock expects one call by default: add
   `.atLeastOnce()` when the test resyncs, reconnects or gaps the feed, or the second call fails.
+- **The socket service alone:** with only the socket runtime started (no service behind its backchannel), mock the
+  backchannel and the subscribe succeeds, for its resubscribes too:
+  ```ts
+  const feed = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 1}).with(
+      BackchannelApi.mock.resolve.andReturn({key, tags: {user: "alice"}}).atLeastOnce(),
+      BackchannelApi.mock.snapshot.andReturn({snapshot: OrderListChannel.snapshotOf({orders: []})}).atLeastOnce(),
+  )
+  ```
 - **A feed has:**
-  - `snapshot`, `snapshots`, `received`, `error`;
-  - `expect.<event>`, for `.with()` / `.waitFor()`;
-  - `reconnect()`, which drops the socket like a network blip;
+  - `snapshot`, `snapshots`, `error`;
+  - `received`: every event, typed by name (`if (e.event === "upserted") e.data.title`);
+  - `connections`: the socket's states in order, `"connected"`, `"disconnected"`, `"closed"`;
+  - `expect.<event>`, for `.with()` / `.waitFor()` / `GGTest.waitFor()`;
+  - `nextSnapshot()`: a test action for the first snapshot after the call (a reconnect, a resync, the server
+    closing the socket), e.g. `await feed.nextSnapshot().toMatchObject({...})`. One that arrives before the await
+    still counts; if the subscription ends instead, it fails with the error (`.toBeError(NOT_AUTHORIZED)`);
+  - `reconnect()`: drops the socket like a network blip, right away, and returns `nextSnapshot()`:
+    `await feed.reconnect().toEqual({orders: []})`;
   - `settle()`: it waits until everything published (and awaited) has been delivered, then does a round trip on the
-    feed's socket. Use it before asserting that nothing arrived.
+    feed's socket.
 
   A test's feeds are closed after it; feeds opened in `beforeAll` live until the suite ends.
+- **Waiting for an event:** an expectation skips events that don't match and is met by the first that does
+  (`.times(n)`: n matching ones); if it times out, the error lists what arrived. After a test action:
+  `.waitFor(feed.expect.upserted.toMatchObject({title: "x"}))`. For an event nothing in the test caused (a file
+  watcher, a timer), register before the cause: `const seen = GGTest.waitFor(feed.expect.changed.toMatchObject({...}))`,
+  then `await seen`. To assert exactly these events, in this order, or that nothing arrived: `await feed.settle()`,
+  then `expect(feed.received).toEqual([...])`.
+- **Token refresh:** each handshake reads the test context's wires again, so `ctx.set(TOKEN, fresh)` applies at the
+  next reconnect. A server closing the socket at expiry shows as `"disconnected"` in `feed.connections`, and the
+  resubscribe as `await feed.nextSnapshot()` (taken before moving the clock).
 - **`t.socket.channels.publish(frames)`** publishes from the test through a channel server of the selected runtimes
   (`t.socket[1].channels...` for one instance); **`t.socket.channels.gap()`** simulates lost messages there. Both are
   test actions, so `.with(...)` mocks work on them.
