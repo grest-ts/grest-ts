@@ -1,7 +1,8 @@
 import {GGContext} from "@grest-ts/context";
 import type {IPCClientRequest} from "@grest-ts/ipc";
 import {GGTestAction, GGTestSelector, GGTestSelectorExtension, type GGTestRuntime, type RuntimeConstructor, type tActionRawData} from "@grest-ts/testkit";
-import type {GGChannelFrame} from "../src/channel/frames";
+import type {GGChannel} from "../src/channel/GGChannel";
+import type {GGChannelFrame, GGChannelKey} from "../src/channel/frames";
 import {GGChannelsIPC} from "./GGChannelsIPC";
 
 /** `t.channels` / `t.socket[1].channels`: channel controls for the selected runtimes. */
@@ -19,10 +20,18 @@ export class GGTestSelectorChannels extends GGTestSelectorExtension {
         });
     }
 
-    /** As if the bus lost messages on the selected runtimes: their subscriptions of `subject` (all when omitted) resync. */
-    public gap(subject?: string): GGChannelsTestAction {
-        return new GGChannelsTestAction("[Channels gap]", subject, async () => {
-            await Promise.all(this.runtimes.map(runtime => this.send(runtime, GGChannelsIPC.worker.gap, {subject})));
+    /**
+     * As if the bus lost messages on the selected runtimes: their subscriptions resync. All of them; one channel's
+     * (`gap(OrderListChannel)`); or one key's (`gap(OrderListChannel, {tenant, listId})`). Fails if none was reached.
+     */
+    public gap<C extends GGChannel<any, any, any, any>>(channel?: C, ...key: Parameters<C["keyOf"]>): GGChannelsTestAction {
+        const keyOf = channel?.keyOf.bind(channel) as ((...args: unknown[]) => GGChannelKey) | undefined;
+        const target = channel && keyOf && {channel: channel.name, key: key.length || channel.key === undefined ? keyOf(...key) : undefined};
+        return new GGChannelsTestAction("[Channels gap]", target, async () => {
+            const signalled = await Promise.all(this.runtimes.map(runtime => this.send(runtime, GGChannelsIPC.worker.gap, target ?? {})));
+            if (signalled.every(count => count === 0)) {
+                throw new Error(`t.channels.gap: no subscription${channel ? ` of ${channel.name}` : ""} on the selected runtimes`);
+            }
         });
     }
 

@@ -37,13 +37,15 @@ describe("GGChannelPublisher", () => {
         await expect(publisher.publish([Items.frame({list: "a"}).added()]).orResync()).resolves.toBeUndefined();
     });
 
-    test("orResync leaves a revoke's failure to the caller", async () => {
+    test("orResync refuses a batch with a revoke at the call: a resync doesn't end a subscription", async () => {
         const sent: GGChannelFrame[][] = [];
         const publisher = new GGChannelRemotePublisher(async frames => {
             sent.push(frames);
             throw new Error("down");
         });
-        await expect(publisher.publish([Items.frame({list: "a"}).revoke()]).orResync()).rejects.toThrow("down");
+        const publishing = publisher.publish([Items.frame({list: "a"}).revoke()]);
+        expect(() => publishing.orResync()).toThrow(/revoke/);
+        await expect(publishing).rejects.toThrow("down");
         expect(sent).toHaveLength(1);
     });
 });

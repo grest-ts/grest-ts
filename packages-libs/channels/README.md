@@ -80,7 +80,9 @@ How each piece behaves:
   - `watch(key)` (optional) runs when a key gets its first subscriber on this socket-server instance, e.g. to start a
     producer that only runs while someone listens; the function it returns runs when the last subscriber there
     leaves. Per instance and best effort: errors are logged, and a process that dies never calls the stop function.
-    With the socket server in its own service, the remote config takes `watch(channel, key)`.
+    With the socket server in its own service, the remote config takes `watch(channel, key)`; it runs there, on the
+    socket service. Forwarding it to the service that owns the data would need start/stop leases across processes,
+    so periodic work there (a health probe) belongs in a `GGJob`.
 - **`frame(key).event(data)`** validates and encodes where the data is produced; `publish(frames)` sends them.
   Publishing code depends on `GGChannelPublisher`: the `GGChannelServer`, or a `GGChannelRemotePublisher` when the
   sockets run in another service (§ 3).
@@ -175,14 +177,18 @@ it is published and in the browser.
 - **Unknown outcome.** A publish that failed or timed out may or may not have happened. Don't retry it blindly: two
   copies can arrive out of order. Send `Channel.frame(key).resync()` instead, and every subscriber of the key gets a
   fresh snapshot. `publish(frames).orResync()` does that, and never fails the operation that committed the
-  change. (A batch with a revoke still fails as is: a resync doesn't end a subscription.)
+  change. It throws at the call for a batch with a revoke: a resync doesn't end a subscription.
+- **When it runs.** `publish(frames)` is sent at once, like any client call; awaiting it (or `.orResync()`) only
+  waits. In tests it is the other way round: a test action (`ctx.api.x()`, `t.socket.channels.publish()`,
+  `feed.reconnect()`) runs when awaited.
 - **One key in order.** Send a key's frames one after another (each after the previous was accepted) or in one
   `publish` call.
 - **Failed batches.** `publish` checks every frame before sending any. It stops at the first bus failure, and its
   `SERVER_ERROR` says how many frames were accepted.
-- **Revoking.** `Channel.frame(key).revoke({user})` ends that key's subscriptions whose `resolve` tags match, on every
-  instance, ordered after the events published before it. Subscribers get `FORBIDDEN`. A subscribe or resync whose
-  `resolve` is still running when the revoke arrives retries, so `resolve` decides again.
+- **Revoking.** `await channels.publish([Channel.frame(key).revoke({user})])` ends that key's subscriptions whose
+  `resolve` tags match, on every instance, ordered after the events published before it. Subscribers get `FORBIDDEN`.
+  A subscribe or resync whose `resolve` is still running when the revoke arrives retries, so `resolve` decides again.
+  Await it and handle its failure (no `.orResync()`): a revoke that didn't go out leaves access in place.
 - **Errors from your hooks.** `NOT_FOUND`, `FORBIDDEN`, `NOT_AUTHORIZED` and `VALIDATION_ERROR` from `resolve` or
   `snapshot` end the subscription; anything else is retried. A check that failed (a third party down) is not a "no":
   throw `SERVER_ERROR` for it.
@@ -315,28 +321,28 @@ test("nothing reaches another tenant", async () => {
   - `snapshot`, `snapshots`, `error`;
   - `received`: every event, typed by name (`if (e.event === "upserted") e.data.title`);
   - `connections`: the socket's states in order, `"connected"`, `"disconnected"`, `"closed"`;
-  - `expect.<event>`, for `.with()` / `.waitFor()` / `GGTest.waitFor()`;
-  - `nextSnapshot()`: a test action for the first snapshot after the call (a reconnect, a resync, the server
-    closing the socket), e.g. `await feed.nextSnapshot().toMatchObject({...})`. One that arrives before the await
-    still counts; if the subscription ends instead, it fails with the error (`.toBeError(NOT_AUTHORIZED)`);
-  - `reconnect()`: drops the socket like a network blip, right away, and returns `nextSnapshot()`:
-    `await feed.reconnect().toEqual({orders: []})`;
+  - `expect.<event>` and `expect.snapshot` (a resync, a reconnect, the server closing the socket), for `.with()` /
+    `.waitFor()` / `GGTest.waitFor()`;
+  - `reconnect()`: a test action that drops the socket like a network blip:
+    `await feed.reconnect().waitFor(feed.expect.snapshot.toEqual({orders: []}))`;
   - `settle()`: it waits until everything published (and awaited) has been delivered, then does a round trip on the
     feed's socket.
 
   A test's feeds are closed after it; feeds opened in `beforeAll` live until the suite ends.
-- **Waiting for an event:** an expectation skips events that don't match and is met by the first that does
-  (`.times(n)`: n matching ones); if it times out, the error lists what arrived. After a test action:
+- **Waiting for an event or a snapshot:** an expectation skips what doesn't match and is met once `.times(n)`
+  (default 1) matched; later matches are ignored, and `.times(0)` fails on any. If it times out, the error says how
+  many matched and lists what was skipped. After a test action:
   `.waitFor(feed.expect.upserted.toMatchObject({title: "x"}))`. For an event nothing in the test caused (a file
   watcher, a timer), register before the cause: `const seen = GGTest.waitFor(feed.expect.changed.toMatchObject({...}))`,
   then `await seen`. To assert exactly these events, in this order, or that nothing arrived: `await feed.settle()`,
   then `expect(feed.received).toEqual([...])`.
 - **Token refresh:** each handshake reads the test context's wires again, so `ctx.set(TOKEN, fresh)` applies at the
-  next reconnect. A server closing the socket at expiry shows as `"disconnected"` in `feed.connections`, and the
-  resubscribe as `await feed.nextSnapshot()` (taken before moving the clock).
+  next reconnect. A server closing the socket at expiry shows as `"disconnected"` in `feed.connections`; wait for the
+  resubscribe with `const back = GGTest.waitFor(feed.expect.snapshot)` before moving the clock, then `await back`.
 - **`t.socket.channels.publish(frames)`** publishes from the test through a channel server of the selected runtimes
-  (`t.socket[1].channels...` for one instance); **`t.socket.channels.gap()`** simulates lost messages there. Both are
-  test actions, so `.with(...)` mocks work on them.
+  (`t.socket[1].channels...` for one instance). **`t.socket.channels.gap()`** simulates lost messages there: on every
+  subscription, one channel's (`gap(OrderListChannel)`) or one key's (`gap(OrderListChannel, {tenant, listId})`); it
+  fails if it reached none. Both are test actions: `await t.socket.channels.gap().waitFor(feed.expect.snapshot)`.
 - **The shared memory bus:** under GGTest, every runtime's `GGChannelMemoryBus` is one bus brokered by the runner, so
   several socket instances need no Redis in tests. Production does: see § 3.
 - **Asserting what the service published, and mocking:** use your notify contract's HTTP spy

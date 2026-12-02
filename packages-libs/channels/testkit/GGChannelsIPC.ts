@@ -1,6 +1,6 @@
 import {IPCClient, IPCServer} from "@grest-ts/ipc";
 import type {GGChannelBusMessage} from "../src/bus/GGChannelBus";
-import type {GGChannelFrame} from "../src/channel/frames";
+import type {GGChannelFrame, GGChannelKey} from "../src/channel/frames";
 
 export const GGChannelsIPC = {
     test: {
@@ -10,7 +10,7 @@ export const GGChannelsIPC = {
     },
     worker: {
         deliver: IPCClient.defineRequest<{subject: string, message: GGChannelBusMessage}, void>("channels/deliver"),
-        gap: IPCClient.defineRequest<{subject?: string}, void>("channels/gap"),
+        gap: IPCClient.defineRequest<{channel?: string, key?: GGChannelKey}, number>("channels/gap"),
         address: IPCClient.defineRequest<void, {host: string, port: number}[]>("channels/address"),
         publish: IPCClient.defineRequest<{frames: GGChannelFrame[]}, boolean>("channels/publish-frames"),
     },

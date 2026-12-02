@@ -54,12 +54,11 @@ export const IsGGChannelServerLimits = IsObject({
     clientResyncsPerSecond: count(1),
     syncAttempts: count(1),
 }).refine(fitsSnapshot, new GGIssueInvalid("channels.highWaterBytes", "highWaterBytes must hold a full snapshot plus maxQueuedBytes"));
-export type GGChannelServerLimitsSettings = typeof IsGGChannelServerLimits.infer;
-/** What `limits` needs of a `GGSetting`. */
-export type GGChannelServerLimitsSetting = {get(): GGChannelServerLimitsSettings, watch(listener: (value: GGChannelServerLimitsSettings) => void): () => void};
-export type GGChannelServerLimits = {[K in keyof GGChannelServerLimitsSettings]-?: Exclude<GGChannelServerLimitsSettings[K], undefined>};
+/** What `limits` overrides: every field optional, the default applies. */
+export type GGChannelServerLimits = typeof IsGGChannelServerLimits.infer;
+type Limits = {[K in keyof GGChannelServerLimits]-?: Exclude<GGChannelServerLimits[K], undefined>};
 
-export const DEFAULT_CHANNEL_LIMITS: GGChannelServerLimits = {
+const DEFAULT_CHANNEL_LIMITS: Limits = {
     maxSubscriptionsPerConnection: 256,
     maxPendingPerConnection: 32,
     hookConcurrency: 64,
@@ -85,7 +84,7 @@ interface GGChannelServerBaseConfig {
     /** On teardown, spread socket closes over this window so clients don't all reconnect at once. Default 0. */
     teardownSpreadMs?: number
     /** Overrides of the defaults: an object, or a `GGSetting` with `IsGGChannelServerLimits`, followed live. */
-    limits?: GGChannelServerLimitsSettings | GGChannelServerLimitsSetting
+    limits?: GGChannelServerLimits | {get(): GGChannelServerLimits, watch(listener: (value: GGChannelServerLimits) => void): () => void}
 }
 
 /** The socket server runs where the data is: each channel's typed handler answers directly. */
@@ -208,8 +207,8 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
     private readonly snapshotHook: (channel: string, key: GGChannelKey) => Promise<GGChannelSnapshot> | GGChannelSnapshot;
     private readonly watchHook?: (channel: string, key: GGChannelKey) => (() => void) | void;
     private readonly revokeSub: GGChannelBusSubscription;
-    private readonly readLimits: () => GGChannelServerLimits;
-    private current?: GGChannelServerLimits;
+    private readonly readLimits: () => Limits;
+    private current?: Limits;
     private unwatchLimits?: () => void;
     private readonly prefix: string;
     private readonly subjects = new Map<string, Subject>();
@@ -225,7 +224,7 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
         if (limits && "get" in limits) {
             // A setting can't be read before the config store starts (after compose), nor outside the runtime's scope.
             const scope = GGLocator.tryGetScope();
-            const follow = (): GGChannelServerLimits => {
+            const follow = (): Limits => {
                 const first = fitLimits(limits.get(), DEFAULT_CHANNEL_LIMITS);
                 this.unwatchLimits ??= limits.watch(value => { this.current = fitLimits(value, this.current ?? first); });
                 return first;
@@ -257,7 +256,7 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
         });
     }
 
-    private get limits(): GGChannelServerLimits {
+    private get limits(): Limits {
         this.current ??= this.readLimits();
         return this.current;
     }
@@ -302,7 +301,16 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
     public bind(schema: GGChannelSchema, http: GGHttpServer, middlewares: GGTransportMiddleware[]): void {
         if (this.scope) throw new Error("A GGChannelServer is bound to one socket schema");
         this.scope = GGLocator.getScope();
-        registerBoundServer(this.scope, {http, publish: frames => this.sendFrames(frames)});
+        registerBoundServer(this.scope, {
+            http,
+            publish: frames => this.sendFrames(frames),
+            subjects: (channel, key) => {
+                if (channel === undefined) return () => true;
+                if (key !== undefined) return subject => subject === this.subjectName(channel, key);
+                const prefix = this.subjectName(channel, "");
+                return subject => subject.startsWith(prefix);
+            },
+        });
         http.onTeardown(() => {
             this.revokeSub.close();
             this.unwatchLimits?.();
@@ -762,10 +770,10 @@ type Timeout = (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
 class HookLimiter {
     private running = 0;
     private readonly queue: Array<{start(): void, timer: ReturnType<typeof setTimeout>}> = [];
-    private readonly limits: () => GGChannelServerLimits;
+    private readonly limits: () => Limits;
     private readonly timeout: Timeout;
 
-    constructor(limits: () => GGChannelServerLimits, timeout: Timeout) {
+    constructor(limits: () => Limits, timeout: Timeout) {
         this.limits = limits;
         this.timeout = timeout;
     }
@@ -893,7 +901,7 @@ function fitsSnapshot(settings: {highWaterBytes?: number, maxQueuedBytes?: numbe
 }
 
 /** A setting's value, checked: one that doesn't fit the schema is logged and the previous limits stay. */
-function fitLimits(value: unknown, previous: GGChannelServerLimits): GGChannelServerLimits {
+function fitLimits(value: unknown, previous: Limits): Limits {
     try {
         return {...DEFAULT_CHANNEL_LIMITS, ...IsGGChannelServerLimits.parse(value)};
     } catch (error) {

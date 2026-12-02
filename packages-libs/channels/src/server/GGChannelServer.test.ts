@@ -3,7 +3,7 @@ import {GG_WS_SOCKET, Message} from "@grest-ts/websocket/internal";
 import type {GGChannelBus, GGChannelBusHandlers, GGChannelBusMessage} from "../bus/GGChannelBus";
 import {GGChannel} from "../channel/GGChannel";
 import {GGChannelSnapshot} from "../channel/frames";
-import {GGChannelServer, GGChannelServerConfig, IsGGChannelServerLimits, type GGChannelServerLimitsSettings} from "./GGChannelServer";
+import {GGChannelServer, GGChannelServerConfig, IsGGChannelServerLimits, type GGChannelServerLimits} from "./GGChannelServer";
 
 const Items = new GGChannel("items", {
     events: new GGContractClass("ItemEvents", {added: {input: IsObject({id: IsNumber})}}),
@@ -328,8 +328,8 @@ describe("GGChannelServer", () => {
 
     test("limits from a setting are read on first use and followed live; a value that doesn't fit is ignored", async () => {
         const bus = new TestBus();
-        let value: GGChannelServerLimitsSettings = {maxSubscriptionsPerConnection: 1, resyncSpreadMs: 0};
-        const listeners: Array<(value: GGChannelServerLimitsSettings) => void> = [];
+        let value: GGChannelServerLimits = {maxSubscriptionsPerConnection: 1, resyncSpreadMs: 0};
+        const listeners: Array<(value: GGChannelServerLimits) => void> = [];
         const get = vi.fn(() => value);
         const {server: s} = server(bus, {limits: {get, watch: listener => { listeners.push(listener); return () => undefined; }}});
         expect(get).not.toHaveBeenCalled();

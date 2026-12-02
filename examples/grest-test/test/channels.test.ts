@@ -76,7 +76,7 @@ describe("channels: a separate socket service, two instances", () => {
         const a = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 99})
             .with(ChannelBackchannelApi.mock.resolve.andReturn({key, tags: {user: "alice"}}).atLeastOnce())
         expect(a.snapshot).toEqual({orders: []})
-        await a.reconnect().toEqual({orders: []})
+        await a.reconnect().waitFor(a.expect.snapshot.toEqual({orders: []}))
         expect(a.error).toBeUndefined()
     })
 
@@ -84,15 +84,16 @@ describe("channels: a separate socket service, two instances", () => {
         const a = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 4})
         await alice.orders.create({listId: 4, title: "x"}).waitFor(a.expect.upserted)
         // The revoke subject's gap too: the subscription waits for the client's resync, which retries with backoff.
-        await t.socket.channels.gap()
-        await vi.waitFor(() => expect(a.snapshots.length).toBeGreaterThanOrEqual(2), {timeout: 5_000})
-        expect(a.snapshot).toEqual({orders: [expect.objectContaining({title: "x"})]})
+        await t.socket.channels.gap().waitFor(a.expect.snapshot.toMatchObject({orders: [{title: "x"}]}))
+        await t.socket.channels.gap(OrderListChannel, {tenant: "t1", listId: 4}).waitFor(a.expect.snapshot)
+        await expect(t.socket.channels.gap(OrderListChannel, {tenant: "t9", listId: 4})).rejects.toThrow(/no subscription of orders.list/)
     })
 
     test("after a reconnect the subscriber resubscribes and gets the state it missed", async () => {
         const a = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 5})
-        // Reconnects right away; the snapshot it returns counts even if it lands before the await.
-        const back = a.reconnect()
+        // No single action causes the resubscribe: register the wait first, then cause it.
+        const back = GGTest.waitFor(a.expect.snapshot)
+        await a.reconnect()
         await alice.orders.create({listId: 5, title: "while away"})
         await back
         const seen = [...(a.snapshot as {orders: Order[]}).orders.map(o => o.title), ...titles(a.received)]
@@ -136,7 +137,7 @@ describe("channels: a separate socket service, two instances", () => {
         const someone = user("anna")
         const feed = await someone.callOn(ChannelSocket).subscribe(MyNoticesChannel, {})
         someone.set(CHANNEL_CLIENT_TOKEN, "bob")
-        await feed.reconnect()
+        await feed.reconnect().waitFor(feed.expect.snapshot)
         expect(feed.connections).toEqual(["connected", "disconnected", "connected"])
         await t.socket.channels.publish([MyNoticesChannel.frame({user: "bob"}).changed()])
             .waitFor(feed.expect.changed)
@@ -148,12 +149,24 @@ describe("channels: a separate socket service, two instances", () => {
         const never = GGTest.waitFor(feed.expect.posted.toMatchObject({text: "never"}), 500)
         await t.socket.channels.publish([AnnouncementsChannel.frame().posted({text: "first"}), AnnouncementsChannel.frame().posted({text: "second"})])
         await waiting
-        await expect(never).rejects.toThrow(/No event matched[\s\S]*first/)
+        await expect(never).rejects.toThrow(/0 of 1 expected matched[\s\S]*first/)
         // Exactly these, in this order: settle, then the received list.
         await feed.settle()
         expect(feed.received).toEqual([{event: "posted", data: {text: "first"}}, {event: "posted", data: {text: "second"}}])
         const last = feed.received.at(-1)
         if (last?.event === "posted") expect(last.data.text).toBe("second")
+    })
+
+    test("a met expectation ignores later matches, and .times(n) waits for n", async () => {
+        const feed = await alice.callOn(ChannelSocket).subscribe(AnnouncementsChannel)
+        const post = (text: string) => AnnouncementsChannel.frame().posted({text})
+        const one = GGTest.waitFor(feed.expect.posted)
+        const two = GGTest.waitFor(feed.expect.posted.times(2))
+        const three = GGTest.waitFor(feed.expect.posted.times(3), 500)
+        await t.socket.channels.publish([post("a"), post("b")])
+        await one
+        await two
+        await expect(three).rejects.toThrow(/2 of 3 expected matched/)
     })
 })
 
@@ -262,6 +275,6 @@ describe("channels: the socket service alone, its backchannel mocked", () => {
                 ChannelBackchannelApi.mock.snapshot.andReturn({snapshot: OrderListChannel.snapshotOf({orders: []})}).atLeastOnce(),
             )
         expect(feed.snapshot).toEqual({orders: []})
-        await feed.reconnect().toEqual({orders: []})
+        await feed.reconnect().waitFor(feed.expect.snapshot.toEqual({orders: []}))
     })
 })

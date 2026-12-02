@@ -1,5 +1,5 @@
 import {GGLog} from "@grest-ts/logger";
-import type {GGChannelFrame} from "../channel/frames";
+import {channelFrame, type GGChannelFrame} from "../channel/frames";
 
 /** What publishing code depends on: `GGChannelServer`, or `GGChannelRemotePublisher` when the sockets run elsewhere. */
 export interface GGChannelPublisher {
@@ -32,6 +32,7 @@ export class GGChannelPublishPromise implements Promise<void> {
     private readonly send: (frames: readonly GGChannelFrame[]) => PromiseLike<void>;
     private readonly sent: Promise<void>;
 
+    /** @internal `GGChannelServer.publish` and `GGChannelRemotePublisher.publish` make these. */
     constructor(frames: readonly GGChannelFrame[], send: (frames: readonly GGChannelFrame[]) => PromiseLike<void>) {
         this.frames = frames;
         this.send = send;
@@ -53,20 +54,26 @@ export class GGChannelPublishPromise implements Promise<void> {
         return this.sent.finally(onfinally);
     }
 
-    /** For events and resyncs. A batch with a revoke still fails as it is: a resync doesn't end a subscription. */
-    public async orResync(): Promise<void> {
-        if (this.frames.some(frame => frame.c === "revoke")) return this.sent;
+    /**
+     * For events and resyncs: never fails the operation that committed the change; an unknown outcome asks each key in
+     * the batch to resync instead (and that failing is logged). Throws at once for a batch with a revoke: a resync
+     * doesn't end a subscription, so publish a revoke with `await channels.publish([...])` and handle its failure.
+     */
+    public orResync(): Promise<void> {
+        if (this.frames.some(frame => frame.c === "revoke")) {
+            this.sent.catch(error => GGLog.error("GGChannelPublisher", "Channel revoke publish failed", asError(error)));
+            throw new Error("orResync() can't stand in for a revoke: publish it with await channels.publish([...]) and handle its failure");
+        }
+        return this.resyncOnFailure();
+    }
+
+    private async resyncOnFailure(): Promise<void> {
         try {
             await this.sent;
         } catch (error) {
             GGLog.warn("GGChannelPublisher", "Channel publish failed; asking its keys to resync", asError(error));
             const keys = new Map<string, GGChannelFrame>();
-            for (const {t, k} of this.frames) keys.set(t + "\u0000" + k, {
-                v: 1,
-                t,
-                k,
-                c: "resync",
-            } as GGChannelFrame);
+            for (const {t, k} of this.frames) keys.set(t + "\u0000" + k, channelFrame(t, k, {c: "resync"}));
             try {
                 await this.send([...keys.values()]);
             } catch (resyncError) {

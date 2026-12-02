@@ -27,8 +27,6 @@ import {GGChannelsTestBus} from "./GGChannelsTestBus";
 import {GGWsLogMode} from "@grest-ts/websocket";
 
 const SUBSCRIBE_TIMEOUT_MS = 5_000;
-// A reconnect waits out the client's backoff first.
-const NEXT_SNAPSHOT_TIMEOUT_MS = 10_000;
 
 type Events<C> = C extends GGChannel<infer E, any, any, any> ? E : never;
 type Snapshot<C> = C extends GGChannel<any, any, any, infer S> ? S : never;
@@ -51,26 +49,22 @@ export interface GGChannelFeed<C extends GGChannel<any, any, any, any>> {
     /** The socket's connection states, in order: "connected", "disconnected" (a drop, then a reconnect), "closed". */
     readonly connections: GGChannelConnectionState[]
     /**
-     * One expectation per event, for `.with()` / `.waitFor()` / `GGTest.waitFor()`: `feed.expect.added.toMatchObject({...})`.
-     * Events that don't match are skipped; the first that matches meets it (`.times(n)`: n that match).
+     * One expectation per event, and `snapshot` for the next snapshot (a reconnect, a resync, the server closing the
+     * socket), for `.with()` / `.waitFor()` / `GGTest.waitFor()`: `feed.expect.added.toMatchObject({...})`. What
+     * doesn't match is skipped; it is met once `.times(n)` (default 1) matched, and later matches are ignored.
+     * `.times(0)` fails on any match.
      */
-    readonly expect: {[K in keyof Events<C>]: GGMockWith<GGChannelEventData<Events<C>[K]>, void, never>}
+    readonly expect: {[K in keyof Events<C>]: GGMockWith<GGChannelEventData<Events<C>[K]>, void, never>} & {snapshot: GGMockWith<Snapshot<C>, void, never>}
     /**
      * Resolves once everything published so far (and awaited by whoever published it) has reached this feed, so
      * "nothing arrived" can be asserted.
      */
     settle(): Promise<void>
     /**
-     * The first snapshot after this call (a reconnect, a resync, the server closing the socket), as a test action:
-     * `await feed.nextSnapshot().toMatchObject({...})`. One that arrives before the await still counts. Rejects with
-     * the error if the subscription ends instead (`.toBeError(NOT_AUTHORIZED)`).
+     * A test action: drop the socket and connect again, as a network blip would. The feed resubscribes:
+     * `await feed.reconnect().waitFor(feed.expect.snapshot.toMatchObject({...}))`.
      */
-    nextSnapshot(): GGChannelNextSnapshotAction<C>
-    /**
-     * Drop the socket and connect again, as a network blip would, right away even if not awaited. Returns the
-     * resubscribe's snapshot: `await feed.reconnect().toMatchObject({...})`.
-     */
-    reconnect(): GGChannelNextSnapshotAction<C>
+    reconnect(): GGChannelReconnectAction
     close(): void
 }
 
@@ -102,70 +96,21 @@ function callOn(schema: GGChannelSchema, ctx: GGContext, target: GGTestRuntime |
     };
 }
 
-/** A channel action expected to fail with an error: resolves to the error. */
+/** A subscribe expected to be refused: resolves to the error. */
 export interface GGChannelRefusal<E extends ERROR<any, any>> extends GGTestAction<E> {
     /** Matched like `toMatchObject` against the error's context, e.g. `{displayMessage: expect.stringContaining("…")}`. */
     withContext(context: Partial<GGErrorData>): this
 }
 
-/** A channel test action whose failure can be the expected outcome (`.toBeError(NOT_FOUND)`). */
-abstract class GGChannelAction<T> extends GGTestAction<T> {
-    private expectError?: ConstructorOf<ERROR<any, any>>;
-    private expectContext?: Partial<GGErrorData>;
-
-    /** The action fails with this error, e.g. `.toBeError(NOT_FOUND)`; it resolves to the error. */
-    public toBeError<E extends ConstructorOf<ERROR<any, any>>>(type: E): GGChannelRefusal<InstanceType<E>> {
-        this.expectError = type;
-        return this as unknown as GGChannelRefusal<InstanceType<E>>;
-    }
-
-    /** After `.toBeError()`: matched like `toMatchObject` against the error's context. */
-    public withContext(context: Partial<GGErrorData>): this {
-        if (!this.expectError) throw new Error(".withContext() checks the error's context: call .toBeError() first.");
-        this.expectContext = context;
-        return this;
-    }
-
-    /** What the action yields, and what the test log shows of it. */
-    protected abstract run(): Promise<{value: T, log: object}>;
-
-    protected async onFailure(): Promise<void> {
-    }
-
-    protected onUnexpectedSuccess(_value: T): void {
-    }
-
-    protected async executeAction(): Promise<tActionRawData> {
-        try {
-            const {value, log} = await this.run();
-            return Object.defineProperty({...log}, "value", {value, enumerable: false}) as tActionRawData;
-        } catch (error) {
-            await this.onFailure();
-            if (this.expectError && error instanceof ERROR) return {error} as tActionRawData;
-            throw error;
-        }
-    }
-
-    protected override async processRawResponse(result: tActionRawData): Promise<T> {
-        if (result.error) {
-            checkError(result.error, this.expectError, this.expectContext);
-            return result.error;
-        }
-        if (this.expectError) {
-            this.onUnexpectedSuccess(result.value);
-            throw new Error(`Expected '${this.expectError.name}', but the action succeeded`);
-        }
-        return result.value;
-    }
-}
-
-export class GGChannelSubscribeAction<C extends GGChannel<any, any, any, any>> extends GGChannelAction<GGChannelFeed<C>> {
+export class GGChannelSubscribeAction<C extends GGChannel<any, any, any, any>> extends GGTestAction<GGChannelFeed<C>> {
     private readonly schema: GGChannelSchema;
     private readonly target: GGTestRuntime | undefined;
     private readonly channel: C;
     private readonly params: unknown;
     /** `.with()` mocks: released when the feed closes, not when the subscribe returns. */
     private readonly held: IGGTestInterceptor[] = [];
+    private expectError?: ConstructorOf<ERROR<any, any>>;
+    private expectContext?: Partial<GGErrorData>;
 
     constructor(schema: GGChannelSchema, ctx: GGContext, target: GGTestRuntime | undefined, channel: C, params: unknown) {
         super(ctx, {noResponse: false, logData: {message: `[subscribe ${channel.name}]`, request: params}});
@@ -173,6 +118,19 @@ export class GGChannelSubscribeAction<C extends GGChannel<any, any, any, any>> e
         this.target = target;
         this.channel = channel;
         this.params = params;
+    }
+
+    /** The subscribe is refused with this error, e.g. `.toBeError(NOT_FOUND)`; the action resolves to it. */
+    public toBeError<T extends ConstructorOf<ERROR<any, any>>>(type: T): GGChannelRefusal<InstanceType<T>> {
+        this.expectError = type;
+        return this as unknown as GGChannelRefusal<InstanceType<T>>;
+    }
+
+    /** After `.toBeError()`: matched like `toMatchObject` against the error's context. */
+    public withContext(context: Partial<GGErrorData>): this {
+        if (!this.expectError) throw new Error(".withContext() checks the error's context: call .toBeError() first.");
+        this.expectContext = context;
+        return this;
     }
 
     public override with(...expectations: IGGTestWith[]): this {
@@ -190,46 +148,53 @@ export class GGChannelSubscribeAction<C extends GGChannel<any, any, any, any>> e
         return this;
     }
 
-    protected async run(): Promise<{value: GGChannelFeed<C>, log: object}> {
-        const feed = await openFeed(this.schema, this.ctx, this.target, this.channel, this.params);
-        feed.onClose(() => this.release());
-        return {value: feed as unknown as GGChannelFeed<C>, log: {snapshot: feed.snapshot}};
-    }
-
-    protected override onFailure(): Promise<void> {
-        return this.release();
-    }
-
-    protected override onUnexpectedSuccess(feed: GGChannelFeed<C>): void {
-        feed.close();
-    }
-
-    private async release(): Promise<void> {
-        for (const interceptor of this.held.splice(0)) {
-            try {
-                await interceptor.unregister();
-            } catch (error) {
-                GGLog.warn(this, "A feed's mock could not be released", error instanceof Error ? error : new Error(String(error)));
+    protected async executeAction(): Promise<tActionRawData> {
+        const release = async () => {
+            for (const interceptor of this.held.splice(0)) {
+                try {
+                    await interceptor.unregister();
+                } catch (error) {
+                    GGLog.warn(this, "A feed's mock could not be released", error instanceof Error ? error : new Error(String(error)));
+                }
             }
+        };
+        try {
+            const feed = await openFeed(this.schema, this.ctx, this.target, this.channel, this.params);
+            feed.onClose(release);
+            // The test log shows the snapshot; the feed itself rides along unlisted.
+            return Object.defineProperty({snapshot: feed.snapshot}, "feed", {value: feed, enumerable: false}) as tActionRawData;
+        } catch (error) {
+            await release();
+            if (this.expectError && error instanceof ERROR) return {error} as tActionRawData;
+            throw error;
         }
+    }
+
+    protected override async processRawResponse(result: tActionRawData): Promise<GGChannelFeed<C>> {
+        if (result.error) {
+            checkError(result.error, this.expectError, this.expectContext);
+            return result.error;
+        }
+        if (this.expectError) {
+            result.feed.close();
+            throw new Error(`Expected the subscribe to be refused with '${this.expectError.name}', but it succeeded`);
+        }
+        return result.feed;
     }
 }
 
-/** `feed.nextSnapshot()` / `feed.reconnect()`: the first snapshot after the call. */
-export class GGChannelNextSnapshotAction<C extends GGChannel<any, any, any, any>> extends GGChannelAction<Snapshot<C>> {
-    private readonly feed: Feed;
-    private readonly after: number;
+/** `feed.reconnect()`: drops the feed's socket when run; pair it with `.waitFor(feed.expect.snapshot)`. */
+export class GGChannelReconnectAction extends GGTestAction<void> {
+    private readonly reconnect: () => void;
 
-    constructor(feed: Feed, ctx: GGContext, label: string) {
-        super(ctx, {noResponse: false, logData: {message: `[${label}]`}});
-        this.feed = feed;
-        // Counted from the call, not the await: a snapshot that lands in between still counts.
-        this.after = feed.snapshots.length;
+    constructor(ctx: GGContext, label: string, reconnect: () => void) {
+        super(ctx, {noResponse: true, logData: {message: `[reconnect ${label}]`}});
+        this.reconnect = reconnect;
     }
 
-    protected async run(): Promise<{value: Snapshot<C>, log: object}> {
-        const snapshot = await withTimeout(this.feed.snapshotAfter(this.after), NEXT_SNAPSHOT_TIMEOUT_MS, `No new snapshot within ${NEXT_SNAPSHOT_TIMEOUT_MS} ms`);
-        return {value: snapshot as Snapshot<C>, log: {snapshot}};
+    protected async executeAction(): Promise<tActionRawData> {
+        this.reconnect();
+        return undefined as tActionRawData;
     }
 }
 
@@ -282,7 +247,6 @@ class Feed {
     private readonly channel: GGChannel<any, any, any, any>;
     private readonly ctx: GGContext;
     private readonly closeCallbacks: Array<() => Promise<void>> = [];
-    private readonly waiters = new Set<{after: number, resolve(snapshot: unknown): void, reject(error: ERROR<any, any>): void}>();
 
     public get snapshot(): unknown {
         return this.snapshots[this.snapshots.length - 1];
@@ -294,7 +258,7 @@ class Feed {
         this.channel = channel;
         this.ctx = ctx;
         this.expect = {};
-        for (const event of Object.keys(channel.events.methods)) {
+        for (const event of ["snapshot", ...Object.keys(channel.events.methods)]) {
             Object.defineProperty(this.expect, event, {
                 get: () => new GGMockWith(FeedEventInterceptor, {feed: this, event, label: `${channel.name}.${event}`}),
                 enumerable: true,
@@ -305,43 +269,29 @@ class Feed {
 
     public onSnapshot(data: unknown): void {
         this.snapshots.push(data);
-        for (const waiter of this.waiters) {
-            if (this.snapshots.length > waiter.after) {
-                this.waiters.delete(waiter);
-                waiter.resolve(this.snapshots[waiter.after]);
-            }
-        }
+        this.notify("snapshot", data);
     }
 
     public onError(error: ERROR<any, any>): void {
         this.error = error;
-        for (const waiter of this.waiters) waiter.reject(error);
-        this.waiters.clear();
     }
 
     public onEvent(event: string, data: unknown): void {
         this.received.push({event, data});
+        this.notify(event, data);
+    }
+
+    public reconnect(): GGChannelReconnectAction {
+        return new GGChannelReconnectAction(this.ctx, this.channel.name, () => this.client.reconnect());
+    }
+
+    private notify(event: string, data: unknown): void {
         for (const interceptor of this.interceptors) {
-            if (interceptor.event === event) void interceptor.onRequest(data);
+            if (interceptor.event !== event) continue;
+            interceptor.onRequest(data).catch(() => {
+                // Kept on the interceptor (.times(0) matched): its action or GGTest.waitFor reports it.
+            });
         }
-    }
-
-    /** The first snapshot after the `after`-th; rejects if the subscription ends first. */
-    public snapshotAfter(after: number): Promise<unknown> {
-        if (this.snapshots.length > after) return Promise.resolve(this.snapshots[after]);
-        const error = this.error;
-        if (error) return Promise.reject(error);
-        return new Promise((resolve, reject) => this.waiters.add({after, resolve, reject}));
-    }
-
-    public nextSnapshot(): GGChannelNextSnapshotAction<any> {
-        return new GGChannelNextSnapshotAction(this, this.ctx, `nextSnapshot ${this.channel.name}`);
-    }
-
-    public reconnect(): GGChannelNextSnapshotAction<any> {
-        const next = new GGChannelNextSnapshotAction(this, this.ctx, `reconnect ${this.channel.name}`);
-        this.client.reconnect();
-        return next;
     }
 
     public async settle(): Promise<void> {
@@ -370,6 +320,7 @@ class FeedEventInterceptor extends GGCallInterceptor {
     private readonly feed: Feed;
     private readonly label: string;
     private readonly skipped: unknown[] = [];
+    private matched = 0;
 
     constructor(test: GGTestRunner, config: FeedInterceptorConfig) {
         if (config.passThrough) throw new Error("A channel feed can only expect events, not spy on them");
@@ -391,12 +342,17 @@ class FeedEventInterceptor extends GGCallInterceptor {
         this.feed.interceptors.delete(this);
     }
 
-    /** A stream carries other states too: an event that doesn't match is skipped, not a failure. */
+    /**
+     * A stream carries other states too: what doesn't match is skipped, not a failure. Once met, later matches are
+     * ignored, so a wait doesn't fail on one arriving before it is released.
+     */
     public override async onRequest(body: unknown): Promise<unknown> {
         if (!this.matches(body)) {
             this.skipped.push(body);
             return undefined;
         }
+        if (this.times.min > 0 && this.matched >= this.times.min) return undefined;
+        this.matched++;
         return super.onRequest(body);
     }
 
@@ -404,10 +360,10 @@ class FeedEventInterceptor extends GGCallInterceptor {
         try {
             super.validate();
         } catch (error) {
-            if (this.skipped.length === 0) throw error;
+            if (this.matched >= this.times.min) throw error;
             throw new GGTestError({
                 context: this.label,
-                test: "No event matched",
+                test: `${this.matched} of ${this.times.min} expected matched`,
                 expected: error instanceof Error ? error.message : String(error),
                 received: this.skipped,
             });

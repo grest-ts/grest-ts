@@ -49,9 +49,16 @@ export class GGChannelMemoryBus implements GGChannelBus {
         return this.subjects.has(subject);
     }
 
-    /** @internal Signal a gap on this process's subscriptions of `subject`, or of all subjects. */
-    public signalGap(subject?: string): void {
-        const subjects = subject === undefined ? [...this.subjects.keys()] : [subject];
-        for (const s of subjects) for (const handlers of [...this.subjects.get(s) ?? []]) handlers.gap();
+    /** @internal Signal a gap on this process's subscriptions of the subjects that match; returns how many it reached. */
+    public signalGap(matches: (subject: string) => boolean): number {
+        let signalled = 0;
+        for (const [subject, set] of [...this.subjects]) {
+            if (!matches(subject)) continue;
+            for (const handlers of [...set]) {
+                handlers.gap();
+                signalled++;
+            }
+        }
+        return signalled;
     }
 }
