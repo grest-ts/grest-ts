@@ -4,7 +4,7 @@ import {GGLocator, GGLocatorScope} from "@grest-ts/locator";
 import {GGLog} from "@grest-ts/logger";
 import {GG_METRICS} from "@grest-ts/metrics";
 import {sleep} from "@grest-ts/common";
-import {ERROR, FORBIDDEN, NOT_FOUND, SERVER_ERROR, VALIDATION_ERROR} from "@grest-ts/schema";
+import {ERROR, FORBIDDEN, IsNumber, IsObject, NOT_FOUND, SERVER_ERROR, VALIDATION_ERROR} from "@grest-ts/schema";
 import {GG_WS_SOCKET, Message, startWebSocketServer, type GGSocket} from "@grest-ts/websocket/internal";
 import type {GGChannelBus, GGChannelBusMessage, GGChannelBusSubscription} from "../bus/GGChannelBus";
 import type {GGChannelHandled} from "../channel/GGChannel";
@@ -28,29 +28,34 @@ export interface GGChannelConnection {
     closeAt(epochMs: number): void
 }
 
-export interface GGChannelServerLimits {
-    maxSubscriptionsPerConnection: number
-    maxPendingPerConnection: number
+const count = (min: number) => IsNumber.min(min).multipleOf(1).orUndefined;
+
+/** `GGChannelServer` limits, every field optional (the default applies): for a `GGSetting`, read live. */
+export const IsGGChannelServerLimits = IsObject({
+    maxSubscriptionsPerConnection: count(1),
+    maxPendingPerConnection: count(1),
     /** Concurrent resolve/snapshot hook calls per instance; the rest queue. */
-    hookConcurrency: number
-    hookQueueSize: number
-    hookQueueTimeoutMs: number
+    hookConcurrency: count(1),
+    hookQueueSize: count(0),
+    hookQueueTimeoutMs: count(0),
     /** Events queued per subscription while it waits for its snapshot. */
-    maxQueuedBytes: number
+    maxQueuedBytes: count(0),
     /** A connection whose send buffer passes this stops getting events and resyncs once below `lowWaterBytes`. */
-    highWaterBytes: number
-    lowWaterBytes: number
+    highWaterBytes: count(0),
+    lowWaterBytes: count(0),
     /** A connection still above high water after this long is closed. */
-    slowCloseMs: number
+    slowCloseMs: count(0),
     /** A resolve or snapshot hook that hasn't answered by then fails transiently (the client retries). */
-    hookTimeoutMs: number
+    hookTimeoutMs: count(1),
     /** How long a bus subscription may take to go live before a sync fails transiently. */
-    liveTimeoutMs: number
+    liveTimeoutMs: count(1),
     /** After a bus gap, resyncs are spread over this window. */
-    resyncSpreadMs: number
-    clientResyncsPerSecond: number
-    syncAttempts: number
-}
+    resyncSpreadMs: count(0),
+    clientResyncsPerSecond: count(1),
+    syncAttempts: count(1),
+});
+export type GGChannelServerLimitsSettings = typeof IsGGChannelServerLimits.infer;
+export type GGChannelServerLimits = {[K in keyof GGChannelServerLimitsSettings]-?: Exclude<GGChannelServerLimitsSettings[K], undefined>};
 
 export const DEFAULT_CHANNEL_LIMITS: GGChannelServerLimits = {
     maxSubscriptionsPerConnection: 256,
@@ -77,7 +82,8 @@ interface GGChannelServerBaseConfig {
     subjectPrefix?: string
     /** On teardown, spread socket closes over this window so clients don't all reconnect at once. Default 0. */
     teardownSpreadMs?: number
-    limits?: Partial<GGChannelServerLimits>
+    /** Overrides of the defaults: an object, or a `GGSetting` with `IsGGChannelServerLimits`, read live. */
+    limits?: GGChannelServerLimitsSettings | {get(): GGChannelServerLimitsSettings}
 }
 
 /** The socket server runs where the data is: each channel's typed handler answers directly. */
@@ -200,7 +206,8 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
     private readonly snapshotHook: (channel: string, key: GGChannelKey) => Promise<GGChannelSnapshot> | GGChannelSnapshot;
     private readonly watchHook?: (channel: string, key: GGChannelKey) => (() => void) | void;
     private readonly revokeSub: GGChannelBusSubscription;
-    private readonly limits: GGChannelServerLimits;
+    private readonly limitsSource: () => GGChannelServerLimitsSettings | undefined;
+    private limitsRead: {source: GGChannelServerLimitsSettings | undefined, limits: GGChannelServerLimits};
     private readonly prefix: string;
     private readonly subjects = new Map<string, Subject>();
     private readonly hooks: HookLimiter;
@@ -211,12 +218,14 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
 
     constructor(config: GGChannelServerConfig<TPrincipal>) {
         this.config = config;
-        this.limits = {...DEFAULT_CHANNEL_LIMITS, ...config.limits};
-        if (this.limits.highWaterBytes < MAX_SNAPSHOT_CHARS + this.limits.maxQueuedBytes) {
-            throw new Error("GGChannelServer: limits.highWaterBytes must hold a full snapshot plus maxQueuedBytes");
-        }
+        const limits = config.limits;
+        this.limitsSource = limits && "get" in limits ? () => limits.get() : () => limits;
+        const source = this.limitsSource();
+        const invalid = limitsProblem(source);
+        if (invalid) throw new Error(`GGChannelServer: ${invalid}`);
+        this.limitsRead = {source, limits: {...DEFAULT_CHANNEL_LIMITS, ...source}};
         this.prefix = config.subjectPrefix ?? "gg-channels";
-        this.hooks = new HookLimiter(this.limits, (fn, ms) => this.timeout(fn, ms));
+        this.hooks = new HookLimiter(() => this.limits, (fn, ms) => this.timeout(fn, ms));
         if ("channels" in config) {
             const router = new GGChannelRouter(config.channels);
             this.resolveHook = (channel, params) => router.resolve(channel, params, config.principal());
@@ -232,6 +241,17 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
             message: message => this.onRevoke(message),
             gap: () => this.onRevokeGap(),
         });
+    }
+
+    /** The limits now: a setting's new value applies from its next read; one that doesn't fit is logged and ignored. */
+    private get limits(): GGChannelServerLimits {
+        const source = this.limitsSource();
+        if (this.limitsRead.source !== source) {
+            const invalid = limitsProblem(source);
+            if (invalid) GGLog.error("GGChannelServer", `Ignoring channel limits: ${invalid}`);
+            this.limitsRead = {source, limits: invalid ? this.limitsRead.limits : {...DEFAULT_CHANNEL_LIMITS, ...source}};
+        }
+        return this.limitsRead.limits;
     }
 
     /**
@@ -726,12 +746,16 @@ type Timeout = (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
 class HookLimiter {
     private running = 0;
     private readonly queue: Array<{start(): void, timer: ReturnType<typeof setTimeout>}> = [];
-    private readonly limits: GGChannelServerLimits;
+    private readonly limitsNow: () => GGChannelServerLimits;
     private readonly timeout: Timeout;
 
-    constructor(limits: GGChannelServerLimits, timeout: Timeout) {
-        this.limits = limits;
+    constructor(limits: () => GGChannelServerLimits, timeout: Timeout) {
+        this.limitsNow = limits;
         this.timeout = timeout;
+    }
+
+    private get limits(): GGChannelServerLimits {
+        return this.limitsNow();
     }
 
     public async run<T>(hook: string, fn: () => T | Promise<T>): Promise<Awaited<T>> {
@@ -851,3 +875,8 @@ function withDeadline<T>(promise: Promise<T>, ms: number, message: string, timeo
     return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
 }
 
+function limitsProblem(source: GGChannelServerLimitsSettings | undefined): string | undefined {
+    const limits = {...DEFAULT_CHANNEL_LIMITS, ...source};
+    if (limits.highWaterBytes < MAX_SNAPSHOT_CHARS + limits.maxQueuedBytes) return "limits.highWaterBytes must hold a full snapshot plus maxQueuedBytes";
+    return undefined;
+}

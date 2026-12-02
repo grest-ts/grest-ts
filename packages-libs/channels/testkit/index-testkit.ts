@@ -1,4 +1,5 @@
-export {GGChannelsTestBus, GGChannelsTest} from "./GGChannelsTestBus";
+export {GGChannelsTestBus} from "./GGChannelsTestBus";
+export {GGTestSelectorChannels, GGChannelsTestAction} from "./GGTestSelectorChannels";
 export type {GGChannelFeed, GGChannelFeedEvent, GGChannelCallOn, GGChannelSubscribeAction, GGChannelSubscribeRefusal} from "./GGChannelSchema.callOn";
 
 // Extensions - patch prototypes, not exported

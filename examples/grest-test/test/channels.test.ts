@@ -1,4 +1,4 @@
-import {GGChannelFeed, GGChannelsTest} from "@grest-ts/channels/testkit"
+import {GGChannelFeed} from "@grest-ts/channels/testkit"
 import {GG_TEST_RUNNER, GGTest, GGTestContext} from "@grest-ts/testkit"
 import {FORBIDDEN, NOT_FOUND} from "@grest-ts/schema"
 import {ChannelsAppRuntime} from "../src/channels/ChannelsAppRuntime"
@@ -85,7 +85,7 @@ describe("channels: a separate socket service, two instances", () => {
         const a = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 4})
         await alice.orders.create({listId: 4, title: "x"}).waitFor(a.expect.upserted)
         // The revoke subject's gap too: the subscription waits for the client's resync, which retries with backoff.
-        await GGChannelsTest.gap()
+        await t.socket.channels.gap()
         await vi.waitFor(() => expect(a.snapshots.length).toBeGreaterThanOrEqual(2), {timeout: 5_000})
         expect(a.snapshot).toEqual({orders: [expect.objectContaining({title: "x"})]})
     })
@@ -103,22 +103,23 @@ describe("channels: a separate socket service, two instances", () => {
     test("versions are per entity: an older version of one order is dropped, other orders still arrive", async () => {
         const a = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 6})
         const order = (id: number, v: number) => OrderListChannel.frame({tenant: "t1", listId: 6}, {version: {id, v}}).upserted({id, title: `${id}v${v}`, version: v})
-        await GGChannelsTest.publish([order(60, 3), order(60, 2), order(61, 1), order(60, 4)])
+        await t.socket.channels.publish([order(60, 3), order(60, 2), order(61, 1), order(60, 4)])
         await a.settle()
         expect(titles(a.received)).toEqual(["60v3", "61v1", "60v4"])
     })
 
-    test("a test publishes through a channel server", async () => {
+    test("a test publishes through a channel server of the runtime it picks", async () => {
         const n = await alice.callOn(ChannelSocket).subscribe(MyNoticesChannel, {})
         expect(n.snapshot).toBeUndefined()
-        await GGChannelsTest.publish([MyNoticesChannel.frame({user: "alice"}).changed()])
+        await expect(t.app.channels.publish([MyNoticesChannel.frame({user: "alice"}).changed()])).rejects.toThrow(/no selected runtime serves channels/)
+        await t.socket[1].channels.publish([MyNoticesChannel.frame({user: "alice"}).changed()])
         await n.settle()
         expect(n.received).toEqual([{event: "changed", data: undefined}])
     })
 
     test("a channel without key or params, through the socket service and the app's backchannel", async () => {
         const feed = await alice.callOn(ChannelSocket).on(t.socket[1]).subscribe(AnnouncementsChannel)
-        await GGChannelsTest.publish([AnnouncementsChannel.frame().posted({text: "hello"})])
+        await t.socket.channels.publish([AnnouncementsChannel.frame().posted({text: "hello"})])
         await feed.settle()
         expect(feed.received).toEqual([{event: "posted", data: {text: "hello"}}])
     })
@@ -133,7 +134,7 @@ describe("channels: a separate socket service, two instances", () => {
 })
 
 describe("channels: one runtime does everything", () => {
-    GGTest.startWorker(ChannelsSingleRuntime)
+    const t = GGTest.startWorker(ChannelsSingleRuntime)
     const alice = user("alice")
 
     test("snapshot, then upserts and removals", async () => {
@@ -157,7 +158,7 @@ describe("channels: one runtime does everything", () => {
     test("an extension's events reach its subscribers through the list's access check, not the list's subscribers", async () => {
         const list = await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 9})
         const notes = await alice.callOn(ChannelSocket).subscribe(OrderNotesChannel, {listId: 9})
-        await GGChannelsTest.publish([OrderNotesChannel.frame({tenant: "t1", listId: 9}).noted({text: "hi"})])
+        await t.channels.publish([OrderNotesChannel.frame({tenant: "t1", listId: 9}).noted({text: "hi"})])
         await notes.settle()
         await list.settle()
         expect(notes.received).toEqual([{event: "noted", data: {text: "hi"}}])
@@ -171,7 +172,7 @@ describe("channels: one runtime does everything", () => {
         await alice.run(async () => {
             const sub = client.subscribe(AnnouncementsChannel, {posted: ({text}) => posts.push(text)}, {onError: e => posts.push("error " + e.type)})
             await vi.waitFor(() => expect(sub.state).toBe("live"))
-            await GGChannelsTest.publish([AnnouncementsChannel.frame().posted({text: "hi"})])
+            await t.channels.publish([AnnouncementsChannel.frame().posted({text: "hi"})])
             await vi.waitFor(() => expect(posts).toEqual(["hi"]))
         })
         client.close()

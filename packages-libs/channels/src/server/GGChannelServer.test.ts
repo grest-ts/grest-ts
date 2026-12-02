@@ -3,7 +3,7 @@ import {GG_WS_SOCKET, Message} from "@grest-ts/websocket/internal";
 import type {GGChannelBus, GGChannelBusHandlers, GGChannelBusMessage} from "../bus/GGChannelBus";
 import {GGChannel} from "../channel/GGChannel";
 import {GGChannelSnapshot} from "../channel/frames";
-import {GGChannelServer, GGChannelServerConfig} from "./GGChannelServer";
+import {GGChannelServer, GGChannelServerConfig, IsGGChannelServerLimits, type GGChannelServerLimitsSettings} from "./GGChannelServer";
 
 const Items = new GGChannel("items", {
     events: new GGContractClass("ItemEvents", {added: {input: IsObject({id: IsNumber})}}),
@@ -324,6 +324,25 @@ describe("GGChannelServer", () => {
             {type: "s", data: {i: 2, k: KEY, d: {ids: 0}}},
             {type: "q", data: {i: 2, r: 1, m: {e: "added", d: {id: 7}}}},
         ]);
+    });
+
+    test("limits from a setting apply from their next read; a value that doesn't fit is logged and ignored", async () => {
+        const bus = new TestBus();
+        let value: GGChannelServerLimitsSettings = {maxSubscriptionsPerConnection: 1, resyncSpreadMs: 0};
+        const {server: s} = server(bus, {limits: {get: () => value}});
+        const c = connect(s);
+        await c.subscribe(1, "a");
+        await expect(c.subscribe(2, "b")).rejects.toBeInstanceOf(SERVER_ERROR);
+        value = {maxSubscriptionsPerConnection: 2, resyncSpreadMs: 0};
+        await expect(c.subscribe(3, "b")).resolves.toBeDefined();
+        value = {maxSubscriptionsPerConnection: 3, maxQueuedBytes: 8 * 1024 * 1024, resyncSpreadMs: 0};
+        await expect(c.subscribe(4, "c")).rejects.toBeInstanceOf(SERVER_ERROR);
+    });
+
+    test("limits that don't fit fail at construction; the schema checks each field", () => {
+        expect(() => server(new TestBus(), {limits: {maxQueuedBytes: 8 * 1024 * 1024}})).toThrow(/highWaterBytes/);
+        expect(IsGGChannelServerLimits.safeParse({hookConcurrency: 0}).success).toBe(false);
+        expect(IsGGChannelServerLimits.safeParse({hookConcurrency: 4}).success).toBe(true);
     });
 
     test("a snapshot read refused as busy doesn't stick to the key", async () => {

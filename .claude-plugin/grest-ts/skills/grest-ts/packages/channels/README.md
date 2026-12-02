@@ -245,7 +245,9 @@ subscription was live, so it is queued or delivered.
 - **`subjectPrefix`:** default `gg-channels`. Apps sharing a bus need distinct ones.
 - **`teardownSpreadMs`:** on shutdown, close sockets spread over this window so clients don't all reconnect at once.
   Default 0; set a few seconds in production.
-- **`limits`:** the table above.
+- **`limits`:** the table above. An object, or a `GGSetting` with `IsGGChannelServerLimits` (every field optional)
+  to change them without a deploy: a new value applies from its next read; one that doesn't fit (`highWaterBytes`
+  below a full snapshot plus `maxQueuedBytes`) is logged and ignored.
 
 **Metrics (`/channels/`):**
 - `subscriptions_active`, `subjects_active`;
@@ -272,8 +274,6 @@ permission strict mode: access is `resolve`'s job.
 ## Testing
 
 ```ts
-import {GGChannelsTest} from "@grest-ts/channels/testkit"
-
 const t = GGTest.startWorker({app: AppRuntime, socket: [SocketRuntime, SocketRuntime]})
 const alice = new GGTestContext("alice").apis({orders: OrdersApi})
 
@@ -311,8 +311,9 @@ test("nothing reaches another tenant", async () => {
     feed's socket. Use it before asserting that nothing arrived.
 
   A test's feeds are closed after it; feeds opened in `beforeAll` live until the suite ends.
-- **`GGChannelsTest.publish(frames)`** publishes from the test through a channel server of the test;
-  **`GGChannelsTest.gap()`** simulates lost messages.
+- **`t.socket.channels.publish(frames)`** publishes from the test through a channel server of the selected runtimes
+  (`t.socket[1].channels...` for one instance); **`t.socket.channels.gap()`** simulates lost messages there. Both are
+  test actions, so `.with(...)` mocks work on them.
 - **The shared memory bus:** under GGTest, every runtime's `GGChannelMemoryBus` is one bus brokered by the runner, so
   several socket instances need no Redis in tests. Production does: see § 3.
 - **Asserting what the service published, and mocking:** use your notify contract's HTTP spy

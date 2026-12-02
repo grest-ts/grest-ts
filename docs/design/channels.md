@@ -571,7 +571,7 @@ each (re)subscribe or resync.
    Absence tests then neither sleep nor pass for the wrong reason.
 3. **A test broker bus**, only for tests with several socket instances (`{socket: [SocketRuntime, SocketRuntime]}`).
    In-memory buses in two workers can't see each other, so the runner acts as the bus, like `GGEventsServer` does
-   for `@grest-ts/events`. It also lets a test cause a bus gap (`GGChannelsTest.gap()`) to check that subscribers
+   for `@grest-ts/events`. It also lets a test cause a bus gap (`t.channels.gap()`) to check that subscribers
    resync.
 
 **What is unit-tested instead**: the server's state machine (seeding/live/stale, coalescing, queue overflow, slow
@@ -600,7 +600,7 @@ test("nothing reaches another list", async () => {
   `toMatchObject`/`times`) and `.settle()`.
 - Ordering test: a mocked snapshot that publishes a delta before returning. The subscriber must get it after the
   snapshot.
-- Gap test: `GGChannelsTest.gap()` while a member is seeding. It must still get every delta.
+- Gap test: `t.channels.gap()` while a member is seeding. It must still get every delta.
 - Revocation test: `channels.revoke(...)` makes `feed` reject with `FORBIDDEN`, and nothing arrives after it (`settle()`).
 - Out-of-order test: two versioned frames published in reverse; the feed applies only the newer one.
 - Canonical-key golden vectors (unicode, numbers, extra fields), shared by the publisher and resolver tests.
@@ -738,7 +738,7 @@ user's first app, the guarantees above, the tests). Owner's decisions and what c
 | Slow consumers | `highWaterBytes` (4 MiB) must hold a full snapshot plus a full queue; a subscription's own sync frames don't mark its connection slow. |
 | `closeAt` | One deadline per connection, re-armed in steps past Node's ~24.8-day timer limit. |
 | Strict permission mode | The channel protocol is framework-owned: its socket methods need no `permission` and don't switch strict mode on. |
-| Testkit | `GGChannelsTest.publish`, `feed.reconnect()`, feeds closed after each test, a runtime that stopped no longer blocks the test bus. |
+| Testkit | `t.channels.publish` / `gap` (selector extension, test actions), `feed.reconnect()`, feeds closed after each test, a runtime that stopped no longer blocks the test bus. |
 | Not done | An `@grest-ts/events` outbox example; a per-instance cap on subjects; extendable event contracts per plugin (kratt keeps one channel per plugin, or an `IsUnknown` escape hatch); a snapshot throttle for expensive snapshots. |
 
 ## 16. Revision 7: review round 3
