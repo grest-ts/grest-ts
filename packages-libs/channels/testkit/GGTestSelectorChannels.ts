@@ -24,7 +24,7 @@ export class GGTestSelectorChannels extends GGTestSelectorExtension {
      * As if the bus lost messages on the selected runtimes: their subscriptions resync. All of them; one channel's
      * (`gap(OrderListChannel)`); or one key's (`gap(OrderListChannel, {tenant, listId})`). Fails if none was reached.
      */
-    public gap<C extends GGChannel<any, any, any, any>>(channel?: C, ...key: Parameters<C["keyOf"]>): GGChannelsTestAction {
+    public gap<C extends GGChannel<any, any, any, any>>(channel?: C, ...key: [] | Parameters<C["keyOf"]>): GGChannelsTestAction {
         const target = channel && {
             channel: channel.name,
             key: key.length || channel.key === undefined ? (channel.keyOf as (...args: unknown[]) => GGChannelKey).apply(channel, key) : undefined,

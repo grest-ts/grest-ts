@@ -44,7 +44,7 @@ export interface GGCallInterceptorConfig {
 export abstract class GGCallInterceptor implements IGGTestInterceptor {
 
     protected readonly test: GGTestRunner;
-    private readonly definedInSourceFile: string;
+    protected readonly definedInSourceFile: string;
     private readonly _sleep: number;
     protected readonly times: GGCallTimes;
     public readonly passThrough: boolean;

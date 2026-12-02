@@ -34,7 +34,12 @@ export type GGChannelFrame = typeof IsChannelFrame.infer;
 export function channelFrame(
     t: string,
     k: GGChannelKey,
-    fields: {m?: string, c?: "resync" | "revoke", h?: Record<string, string>, r?: Record<string, string>},
+    fields: {
+        m?: string
+        c?: "resync" | "revoke"
+        h?: Record<string, string>
+        r?: Record<string, string>
+    },
 ): GGChannelFrame {
     const frame = {v: 1, t, k} as GGChannelFrame;
     if (fields.m !== undefined) frame.m = fields.m;

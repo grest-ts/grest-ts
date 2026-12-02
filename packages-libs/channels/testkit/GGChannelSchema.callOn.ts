@@ -347,6 +347,7 @@ class FeedEventInterceptor extends GGCallInterceptor {
                 test: `${this.noOfTimesCalled} of ${this.times.min} expected matched`,
                 expected: this.expectedCalls(),
                 received: this.skipped,
+                sourceFile: this.definedInSourceFile,
             });
         }
     }

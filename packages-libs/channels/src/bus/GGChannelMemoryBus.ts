@@ -52,9 +52,9 @@ export class GGChannelMemoryBus implements GGChannelBus {
     /** @internal Signal a gap on this process's subscriptions of the subjects that match; returns how many it reached. */
     public signalGap(matches: (subject: string) => boolean): number {
         let signalled = 0;
-        for (const [subject, set] of [...this.subjects]) {
-            if (!matches(subject)) continue;
-            for (const handlers of [...set]) {
+        // Matched up front: a gap handler can close subjects the matcher still has to see.
+        for (const set of [...this.subjects].filter(([subject]) => matches(subject)).map(([, set]) => [...set])) {
+            for (const handlers of set) {
                 handlers.gap();
                 signalled++;
             }

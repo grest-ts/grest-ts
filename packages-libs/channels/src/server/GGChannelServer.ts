@@ -305,6 +305,7 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
             http,
             publish: frames => this.sendFrames(frames),
             subjects: (channel, key) => name => {
+                if (channel === undefined && name === this.revokeSubject()) return true;
                 const subject = this.subjects.get(name);
                 return subject !== undefined && (channel === undefined || subject.channel === channel) && (key === undefined || subject.key === key);
             },

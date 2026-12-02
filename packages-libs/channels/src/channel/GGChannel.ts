@@ -251,7 +251,12 @@ export class GGChannel<
         c: "resync" | "revoke" | undefined,
         r: Record<string, string> | undefined,
     ): GGChannelFrame {
-        return channelFrame(this.name, k, {m, c, h, r});
+        return channelFrame(this.name, k, {
+            m,
+            c,
+            h,
+            r,
+        });
     }
 }
 
