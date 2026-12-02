@@ -5,7 +5,9 @@ import {
     type GGChannelBusMessage,
     type GGChannelBusSubscription,
 } from "@grest-ts/channels";
+import {GGLocator, GGLocatorServiceType} from "@grest-ts/locator";
 import {GGChannelRedisBus, type GGChannelRedisBusConfig} from "./GGChannelRedisBus";
+import type {GGChannelRedisConfig} from "./GGChannelRedisConfig";
 
 /**
  * Redis when it is configured, otherwise the in-process memory bus: chosen at `start()`, when config has loaded.
@@ -19,9 +21,18 @@ export class GGChannelOptionalRedisBus implements GGChannelBus {
     private readonly ready: Promise<void>;
     private readonly chosen: () => void;
 
-    /** @param config Read at `start()`; undefined means no Redis: one instance, in memory. */
-    constructor(config: () => GGChannelRedisBusConfig | undefined) {
-        this.config = config;
+    /** A `GGChannelRedisConfig` (the runtime starts and closes the bus), or a function read at `start()`; undefined means no Redis. */
+    constructor(config: GGChannelRedisConfig | (() => GGChannelRedisBusConfig | undefined)) {
+        if (typeof config === "function") {
+            this.config = config;
+        } else {
+            this.config = () => config.connection();
+            GGLocator.getScope().setWithLifecycle(config.token, this, {
+                type: GGLocatorServiceType.DATABASE,
+                start: () => this.start(),
+                teardown: () => this.close(),
+            });
+        }
         let chosen = () => undefined as void;
         this.ready = new Promise<void>(resolve => { chosen = resolve; });
         this.chosen = chosen;

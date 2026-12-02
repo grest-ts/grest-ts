@@ -8,5 +8,5 @@ export * from "./bus/GGChannelBus";
 export * from "./bus/GGChannelMemoryBus";
 export * from "./server/GGChannelServer";
 export * from "./server/GGChannelMetrics";
-export * from "./server/publishOrResync";
+export * from "./server/GGChannelPublisher";
 import "./server/GGHttp.channels";

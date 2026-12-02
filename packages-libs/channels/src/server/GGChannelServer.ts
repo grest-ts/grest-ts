@@ -13,6 +13,7 @@ import {MAX_SNAPSHOT_CHARS, type GGChannelFrame, type GGChannelKey, type GGChann
 import {PERMANENT_CHANNEL_ERRORS, type GGChannelSchema} from "../schema/GGChannelSchema";
 import {registerBoundServer} from "./boundServers";
 import {GGChannelMetrics} from "./GGChannelMetrics";
+import {GGChannelPublishPromise, type GGChannelPublisher} from "./GGChannelPublisher";
 
 export interface GGChannelResolved {
     key: GGChannelKey
@@ -192,7 +193,7 @@ class Connection {
  * have been lost. It never parses an event: frames are validated where they are produced and where they are consumed.
  * Bind it with `new GGHttp(server).channels(schema, channelServer)`.
  */
-export class GGChannelServer<TPrincipal = unknown> {
+export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher {
 
     private readonly config: GGChannelServerConfig<TPrincipal>;
     private readonly resolveHook: (channel: string, params: unknown) => Promise<GGChannelResolved | GGChannelKey> | GGChannelResolved | GGChannelKey;
@@ -215,7 +216,7 @@ export class GGChannelServer<TPrincipal = unknown> {
             throw new Error("GGChannelServer: limits.highWaterBytes must hold a full snapshot plus maxQueuedBytes");
         }
         this.prefix = config.subjectPrefix ?? "gg-channels";
-        this.hooks = new HookLimiter(this.limits);
+        this.hooks = new HookLimiter(this.limits, (fn, ms) => this.timeout(fn, ms));
         if ("channels" in config) {
             const router = new GGChannelRouter(config.channels);
             this.resolveHook = (channel, params) => router.resolve(channel, params, config.principal());
@@ -237,7 +238,11 @@ export class GGChannelServer<TPrincipal = unknown> {
      * Put frames on the bus in order. A frame for a key is accepted only after the one before it, so send one key's
      * frames in one call or one after another. Stops at the first failure: SERVER_ERROR says how many were accepted.
      */
-    public async publish(frames: readonly GGChannelFrame[]): Promise<void> {
+    public publish(frames: readonly GGChannelFrame[]): GGChannelPublishPromise {
+        return new GGChannelPublishPromise(frames, batch => this.sendFrames(batch));
+    }
+
+    private async sendFrames(frames: readonly GGChannelFrame[]): Promise<void> {
         frames.forEach(assertFrame);
         for (let i = 0; i < frames.length; i++) {
             const frame = frames[i];
@@ -269,7 +274,7 @@ export class GGChannelServer<TPrincipal = unknown> {
     public bind(schema: GGChannelSchema, http: GGHttpServer, middlewares: GGTransportMiddleware[]): void {
         if (this.scope) throw new Error("A GGChannelServer is bound to one socket schema");
         this.scope = GGLocator.getScope();
-        registerBoundServer(this.scope, {http, publish: frames => this.publish(frames)});
+        registerBoundServer(this.scope, {http, publish: frames => this.sendFrames(frames)});
         http.onTeardown(() => this.revokeSub.close());
         startWebSocketServer(schema.ws, (incoming: any, outgoing: any) => this.onConnection(incoming, outgoing), {
             http,
@@ -343,7 +348,7 @@ export class GGChannelServer<TPrincipal = unknown> {
         let revokesBefore: number;
         try {
             // Revokes are only seen once their subscription is live; a resolve before that could miss one.
-            await withDeadline(this.revokeSub.whenLive(), this.limits.liveTimeoutMs, "The channel bus is not live");
+            await withDeadline(this.revokeSub.whenLive(), this.limits.liveTimeoutMs, "The channel bus is not live", (fn, ms) => this.timeout(fn, ms));
             revokesBefore = this.revokeSeq;
             resolved = await this.resolve(channel, params);
         } catch (error) {
@@ -394,7 +399,7 @@ export class GGChannelServer<TPrincipal = unknown> {
         let resolved: GGChannelResolved;
         let revokesBefore: number;
         try {
-            await withDeadline(this.revokeSub.whenLive(), this.limits.liveTimeoutMs, "The channel bus is not live");
+            await withDeadline(this.revokeSub.whenLive(), this.limits.liveTimeoutMs, "The channel bus is not live", (fn, ms) => this.timeout(fn, ms));
             revokesBefore = this.revokeSeq;
             resolved = await this.resolve(member.subject.channel, member.params);
         } catch (error) {
@@ -606,7 +611,7 @@ export class GGChannelServer<TPrincipal = unknown> {
             let snapshot: GGChannelSnapshot;
             let generation: number;
             try {
-                await withDeadline(subject.sub.whenLive(), this.limits.liveTimeoutMs, "The channel bus is not live");
+                await withDeadline(subject.sub.whenLive(), this.limits.liveTimeoutMs, "The channel bus is not live", (fn, ms) => this.timeout(fn, ms));
                 if (!alive()) return;
                 generation = member.invalidated;
                 snapshot = await this.readSnapshot(subject);
@@ -711,18 +716,22 @@ export class GGChannelServer<TPrincipal = unknown> {
     }
 
     private timeout(fn: () => void, ms: number): ReturnType<typeof setTimeout> {
-        return this.scope ? this.scope.setTimeout(fn, ms) : setTimeout(fn, ms);
+        return this.scope ? this.scope.setTimeout(fn, ms) : GGLocator.setTimeout(fn, ms);
     }
 }
+
+type Timeout = (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
 
 /** Concurrency for resolve/snapshot hooks, with a bounded queue whose waiters give up after a deadline. */
 class HookLimiter {
     private running = 0;
     private readonly queue: Array<{start(): void, timer: ReturnType<typeof setTimeout>}> = [];
     private readonly limits: GGChannelServerLimits;
+    private readonly timeout: Timeout;
 
-    constructor(limits: GGChannelServerLimits) {
+    constructor(limits: GGChannelServerLimits, timeout: Timeout) {
         this.limits = limits;
+        this.timeout = timeout;
     }
 
     public async run<T>(hook: string, fn: () => T | Promise<T>): Promise<Awaited<T>> {
@@ -732,7 +741,7 @@ class HookLimiter {
             await new Promise<void>((resolve, reject) => {
                 const entry = {
                     start: resolve,
-                    timer: setTimeout(() => {
+                    timer: this.timeout(() => {
                         this.queue.splice(this.queue.indexOf(entry), 1);
                         reject(this.busy(hook));
                     }, this.limits.hookQueueTimeoutMs),
@@ -743,7 +752,7 @@ class HookLimiter {
             this.running++;
         }
         try {
-            const result = await withDeadline(Promise.resolve(fn()), this.limits.hookTimeoutMs, `The ${hook} hook didn't answer in time`);
+            const result = await withDeadline(Promise.resolve(fn()), this.limits.hookTimeoutMs, `The ${hook} hook didn't answer in time`, this.timeout);
             if (GG_METRICS.has()) GGChannelMetrics.hookCalls.inc(1, {hook, result: "OK"});
             return result;
         } catch (error) {
@@ -829,15 +838,15 @@ function isEncodedObject(json: string, required: string[]): boolean {
         const value: unknown = JSON.parse(json);
         return typeof value === "object" && value !== null && !Array.isArray(value) && required.every(k => k in value);
     } catch {
-        return false;
+        return false; // Not JSON: the caller refuses the frame with a VALIDATION_ERROR.
     }
 }
 
 /** Rejects with a transient SERVER_ERROR if `promise` hasn't settled by then. */
-function withDeadline<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+function withDeadline<T>(promise: Promise<T>, ms: number, message: string, timeout: Timeout): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new SERVER_ERROR({displayMessage: message})), ms);
+        timer = timeout(() => reject(new SERVER_ERROR({displayMessage: message})), ms);
     });
     return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
 }

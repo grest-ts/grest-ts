@@ -53,11 +53,11 @@ const channels = new GGChannelServer({
 })
 new GGHttp(server)
     .channels(ChannelSocket, channels)
-    .http(OrdersApi, new OrdersApiImpl(orders, frames => channels.publish(frames)))
+    .http(OrdersApi, new OrdersApiImpl(orders, channels))      // OrdersApiImpl takes a GGChannelPublisher
 
 // publishing, in OrdersApiImpl: commit first, then publish (a failed publish asks the key to resync, see § 4)
 await orders.put(order)
-await publishOrResync(publish, [OrderListChannel.frame({tenant, listId}, {version: {id: order.id, v: order.version}}).upserted(order)])
+await this.channels.publish([OrderListChannel.frame({tenant, listId}, {version: {id: order.id, v: order.version}}).upserted(order)]).orResync()
 ```
 
 ```ts
@@ -82,6 +82,8 @@ How each piece behaves:
     leaves. Per instance and best effort: errors are logged, and a process that dies never calls the stop function.
     With the socket server in its own service, the remote config takes `watch(channel, key)`.
 - **`frame(key).event(data)`** validates and encodes where the data is produced; `publish(frames)` sends them.
+  Publishing code depends on `GGChannelPublisher`: the `GGChannelServer`, or a `GGChannelRemotePublisher` when the
+  sockets run in another service (§ 3).
 - **A channel without `key`** has one audience: `Channel.frame().changed()`, `client.subscribe(Channel, handlers)`.
 - **A channel without `snapshot`** is a "ping" channel. Its `snapshot()` handler fires with no data at every sync
   point (subscribe, reconnect, gap), which is where the browser refetches over HTTP. Use one for large state too.
@@ -158,7 +160,8 @@ new GGHttp(server).http(BackchannelApi, {
     resolve: ({channel, params, user}) => router.resolve(channel, params, user),
     snapshot: async ({channel, key}) => ({snapshot: await router.snapshot(channel, key)}),
 })
-await notify.publish({frames: [OrderListChannel.frame(key).upserted(order)]})
+const publisher = new GGChannelRemotePublisher(frames => notify.publish({frames}))   // what OrdersApiImpl gets
+await publisher.publish([OrderListChannel.frame(key).upserted(order)]).orResync()
 ```
 
 `IsChannelFrame`, `IsChannelKey` and `IsChannelSnapshot` are the schemas for those contracts. `examples/grest-test`
@@ -171,8 +174,8 @@ it is published and in the browser.
 
 - **Unknown outcome.** A publish that failed or timed out may or may not have happened. Don't retry it blindly: two
   copies can arrive out of order. Send `Channel.frame(key).resync()` instead, and every subscriber of the key gets a
-  fresh snapshot. `publishOrResync(publish, frames)` does that, and never fails the operation that committed the
-  change.
+  fresh snapshot. `publish(frames).orResync()` does that, and never fails the operation that committed the
+  change. (A batch with a revoke still fails as is: a resync doesn't end a subscription.)
 - **One key in order.** Send a key's frames one after another (each after the previous was accepted) or in one
   `publish` call.
 - **Failed batches.** `publish` checks every frame before sending any. It stops at the first bus failure, and its
@@ -202,7 +205,7 @@ export const OrderNotesChannel = OrderListChannel.extend("notes", {
     events: new GGContractClass("OrderNoteEvents", {noted: {input: IsObject({text: IsString})}}),
 })
 
-await publishOrResync(publish, [OrderNotesChannel.frame({tenant, listId}).noted({text})])
+await channels.publish([OrderNotesChannel.frame({tenant, listId}).noted({text})]).orResync()
 client.subscribe(OrderNotesChannel, {listId}, {snapshot: () => refetchNotes(), noted: n => addNote(n)})
 ```
 

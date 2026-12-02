@@ -430,7 +430,7 @@ describe("GGChannelServer", () => {
         const bus = new TestBus();
         bus.failPublishAt = 1;
         const {server: s} = server(bus);
-        const error = await s.publish([added(1), added(2), added(3)]).catch(e => e);
+        const error = await s.publish([added(1), added(2), added(3)]).then(() => undefined, e => e);
         expect(error).toBeInstanceOf(SERVER_ERROR);
         expect(error.context.displayMessage).toContain("after 1 of 3");
         expect(error.getDebugContext().debugData).toMatchObject({accepted: 1});

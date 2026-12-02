@@ -1,8 +1,10 @@
 import calculateSlot from "cluster-key-slot";
 import {Cluster, Redis, ReplyError, type RedisOptions} from "iovalkey";
 import {withTimeout} from "@grest-ts/common";
+import {GGLocator, GGLocatorServiceType} from "@grest-ts/locator";
 import {GGLog} from "@grest-ts/logger";
 import type {GGChannelBus, GGChannelBusHandlers, GGChannelBusMessage, GGChannelBusSubscription} from "@grest-ts/channels";
+import type {GGChannelRedisConfig} from "./GGChannelRedisConfig";
 
 export interface GGChannelRedisBusConfig {
     /** `redis://` or `rediss://` (TLS); credentials in the URL work too. In cluster mode, any node or the configuration endpoint. */
@@ -290,7 +292,7 @@ export class GGChannelRedisBus implements GGChannelBus {
     public settings: Settings = settingsOf(undefined);
     /** @internal */
     public closing = false;
-    private readonly config: GGChannelRedisBusConfig | (() => GGChannelRedisBusConfig);
+    private readonly config: () => GGChannelRedisBusConfig;
     private readonly subjects = new Map<string, Subject>();
     private readonly shards = new Map<string, SubscriberConnection>();
     private connection?: {
@@ -300,15 +302,28 @@ export class GGChannelRedisBus implements GGChannelBus {
         subscriberOptions: RedisOptions
     };
 
-    /** The config, or a function returning it (read at `start()`). */
-    constructor(config: GGChannelRedisBusConfig | (() => GGChannelRedisBusConfig)) {
-        this.config = config;
+    /** A plain config, or a `GGChannelRedisConfig`: read at `start()`, and the runtime starts and closes the bus. */
+    constructor(config: GGChannelRedisBusConfig | GGChannelRedisConfig) {
+        if ("url" in config) {
+            this.config = () => config;
+            return;
+        }
+        this.config = () => {
+            const connection = config.connection();
+            if (!connection) throw new Error(`${config.name}/host is not set`);
+            return connection;
+        };
+        GGLocator.getScope().setWithLifecycle(config.token, this, {
+            type: GGLocatorServiceType.DATABASE,
+            start: () => this.start(),
+            teardown: () => this.close(),
+        });
     }
 
     public async start(): Promise<void> {
         if (this.connection) return;
         this.closing = false;
-        const config = typeof this.config === "function" ? this.config() : this.config;
+        const config = this.config();
         this.settings = settingsOf(config);
         const {cluster, sharded} = this.settings;
         const url = new URL(config.url);

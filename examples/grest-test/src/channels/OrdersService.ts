@@ -1,4 +1,4 @@
-import {GGChannelFrame, publishOrResync} from "@grest-ts/channels"
+import type {GGChannelPublisher} from "@grest-ts/channels"
 import {FORBIDDEN, NOT_FOUND} from "@grest-ts/schema"
 import {AnnouncementsChannel, CHANNEL_USER, ChannelUser, MyNoticesChannel, Order, OrderListChannel} from "../api/ChannelsExampleApi"
 
@@ -55,38 +55,36 @@ export function orderChannels(store: OrderStore) {
     ]
 }
 
-export type Publish = (frames: GGChannelFrame[]) => Promise<void>
-
 export class OrdersApiImpl {
     private readonly store: OrderStore
-    private readonly publish: Publish
+    private readonly channels: GGChannelPublisher
 
-    constructor(store: OrderStore, publish: Publish) {
+    constructor(store: OrderStore, channels: GGChannelPublisher) {
         this.store = store
-        this.publish = publish
+        this.channels = channels
     }
 
     public create = async ({listId, title}: {listId: number, title: string}): Promise<Order> => {
         const {tenant} = CHANNEL_USER.assert()
         const order = this.store.add(tenant, listId, title)
-        await publishOrResync(this.publish, [OrderListChannel.frame({tenant, listId}, {version: {id: order.id, v: order.version}}).upserted(order)])
+        await this.channels.publish([OrderListChannel.frame({tenant, listId}, {version: {id: order.id, v: order.version}}).upserted(order)]).orResync()
         return order
     }
 
     public remove = async ({listId, id}: {listId: number, id: number}): Promise<void> => {
         const {tenant} = CHANNEL_USER.assert()
         if (!this.store.remove(tenant, listId, id)) throw new NOT_FOUND()
-        await publishOrResync(this.publish, [OrderListChannel.frame({tenant, listId}).removed({id})])
+        await this.channels.publish([OrderListChannel.frame({tenant, listId}).removed({id})]).orResync()
     }
 
     public notice = async ({user}: {user: string}): Promise<void> => {
-        await publishOrResync(this.publish, [MyNoticesChannel.frame({user}).changed()])
+        await this.channels.publish([MyNoticesChannel.frame({user}).changed()]).orResync()
     }
 
     public revokeAccess = async ({listId, user}: {listId: number, user: string}): Promise<void> => {
         const caller = CHANNEL_USER.assert()
         if (!caller.admin) throw new FORBIDDEN()
         this.store.revoke(caller.tenant, listId, user)
-        await this.publish([OrderListChannel.frame({tenant: caller.tenant, listId}).revoke({user})])
+        await this.channels.publish([OrderListChannel.frame({tenant: caller.tenant, listId}).revoke({user})])
     }
 }

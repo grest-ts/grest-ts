@@ -765,7 +765,7 @@ Owner's decisions on the gaps the kratt migration found, built in this revision:
 | Mocks around a subscribe in tests | `callOn(schema).subscribe(...)` is a test action: `.with(mockOf(...))` answers its `resolve` and `snapshot`, and stays until the feed closes, so later resyncs and resubscribes see it too. |
 | Plugins adding events to a channel | `Channel.extend(name, {events})`: a typed sibling sharing the channel's key, params, `resolve` and wire subscription; its events travel as `{name}:{event}`; its `snapshot` handler fires without data on every (re)sync. |
 | Bounding staleness | `sub.resync()`, and `resyncEveryMs` on subscribe (jittered). |
-| Publish, or resync on an unknown outcome | `publishOrResync(publish, frames)`: never fails the operation that committed; refuses revokes. |
+| Publish, or resync on an unknown outcome | `publish(frames).orResync()` on `GGChannelServer` or `GGChannelRemotePublisher` (both `GGChannelPublisher`): never fails the operation that committed; a batch with a revoke fails as is. |
 
 Still not done: an `@grest-ts/events` outbox example; a per-instance cap on subjects; a snapshot throttle for
 expensive snapshots; revoking one user on every key; a React hook (react-kit).
