@@ -1,4 +1,4 @@
-import {GGTestAction, GGTestRuntime, GGTestSelector, GGTestSelectorExtension, RuntimeConstructor, tActionRawData} from "@grest-ts/testkit";
+import {GGTestActionWithoutResponse, GGTestRuntime, GGTestSelector, GGTestSelectorExtension, RuntimeConstructor, tActionRawData} from "@grest-ts/testkit";
 import {GGConfigKey} from "../src/GGConfigKey";
 import {GGConfigIPC} from "./GGConfigCommands";
 import {GGContext} from "@grest-ts/context";
@@ -27,7 +27,7 @@ export class GGTestSelectorConfig extends GGTestSelectorExtension {
     }
 }
 
-export class GGTestConfigUpdateAction<V> extends GGTestAction<void> {
+export class GGTestConfigUpdateAction<V> extends GGTestActionWithoutResponse {
 
     private readonly runtimes: GGTestRuntime[];
     private readonly key: GGConfigKey<V>;
@@ -36,11 +36,8 @@ export class GGTestConfigUpdateAction<V> extends GGTestAction<void> {
 
     constructor(runtimes: GGTestRuntime[], key: GGConfigKey<V>, value: V | Partial<V>, mode: 'update' | 'replace') {
         super(new GGContext("GGTestConfigAccess"), {
-            noResponse: true,
-            logData: {
-                message: `[Config ${mode} ${key.name} ${key.getStoreKey()}]`,
-                request: value
-            }
+            message: `[Config ${mode} ${key.name} ${key.getStoreKey()}]`,
+            request: value
         });
         this.runtimes = runtimes;
         this.key = key;

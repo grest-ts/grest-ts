@@ -157,6 +157,15 @@ describe("channels: a separate socket service, two instances", () => {
         if (last?.event === "posted") expect(last.data.text).toBe("second")
     })
 
+    test("an action without a response refuses response assertions instead of passing them", async () => {
+        const feed = await alice.callOn(ChannelSocket).subscribe(AnnouncementsChannel)
+        // @ts-expect-error reconnect() has no response to assert on
+        expect(() => feed.reconnect().toEqual({orders: []})).toThrow(/has no response/)
+        expect(() => feed.reconnect().toBeUndefined()).toThrow(/has no response, so .toBeUndefined\(\) would assert nothing/)
+        // @ts-expect-error neither has publish()
+        expect(() => t.socket.channels.publish([]).toMatchObject({})).toThrow(/has no response/)
+    })
+
     test("a met expectation ignores later matches, and .times(n) waits for n", async () => {
         const feed = await alice.callOn(ChannelSocket).subscribe(AnnouncementsChannel)
         const post = (text: string) => AnnouncementsChannel.frame().posted({text})

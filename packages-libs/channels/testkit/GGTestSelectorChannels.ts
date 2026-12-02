@@ -1,6 +1,6 @@
 import {GGContext} from "@grest-ts/context";
 import type {IPCClientRequest} from "@grest-ts/ipc";
-import {GGTestAction, GGTestSelector, GGTestSelectorExtension, type GGTestRuntime, type RuntimeConstructor, type tActionRawData} from "@grest-ts/testkit";
+import {GGTestActionWithoutResponse, GGTestSelector, GGTestSelectorExtension, type GGTestRuntime, type RuntimeConstructor, type tActionRawData} from "@grest-ts/testkit";
 import type {GGChannel} from "../src/channel/GGChannel";
 import type {GGChannelFrame, GGChannelKey} from "../src/channel/frames";
 import {GGChannelsIPC} from "./GGChannelsIPC";
@@ -40,12 +40,12 @@ export class GGTestSelectorChannels extends GGTestSelectorExtension {
     }
 }
 
-export class GGChannelsTestAction extends GGTestAction<void> {
+export class GGChannelsTestAction extends GGTestActionWithoutResponse {
 
     private readonly run: () => Promise<void>;
 
     constructor(message: string, request: unknown, run: () => Promise<void>) {
-        super(new GGContext("GGTestChannels"), {noResponse: true, logData: {message, request}});
+        super(new GGContext("GGTestChannels"), {message, request});
         this.run = run;
     }
 

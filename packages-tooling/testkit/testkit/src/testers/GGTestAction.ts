@@ -81,33 +81,46 @@ export abstract class GGTestAction<T> implements Promise<T> {
     }
 
     public toEqual(expectedData: Raw<T>): this {
+        this.assertHasResponse("toEqual");
         this.responseExpectations.toEqual(expectedData as T);
         return this;
     }
 
     public toMatchObject(expectedData: DeepPartial<Raw<T>>): this {
+        this.assertHasResponse("toMatchObject");
         this.responseExpectations.toMatchObject(expectedData as T);
         return this;
     }
 
     public toBeUndefined(): this {
+        this.assertHasResponse("toBeUndefined");
         this.responseExpectations.toBeUndefined();
         return this;
     }
 
     public toHaveLength(length: number): this {
+        this.assertHasResponse("toHaveLength");
         this.responseExpectations.toHaveLength(length);
         return this;
     }
 
     public arrayToContain<Item extends T extends Array<infer R> ? R : never>(...items: Partial<Raw<Item>>[]): this {
+        this.assertHasResponse("arrayToContain");
         this.responseExpectations.arrayToContain(...items);
         return this;
     }
 
     public arrayToContainEqual<Item extends T extends Array<infer R> ? R : never>(...items: Partial<Raw<Item>>[]): this {
+        this.assertHasResponse("arrayToContainEqual");
         this.responseExpectations.arrayToContainEqual(...items);
         return this;
+    }
+
+    /** An action without a response would pass such an assertion while asserting nothing. */
+    private assertHasResponse(method: string): void {
+        if (this.config.noResponse) {
+            throw new Error(`${this.config.logData.message} has no response, so .${method}() would assert nothing: use .waitFor(...) on what it causes`);
+        }
     }
 
     /**
@@ -293,3 +306,38 @@ export abstract class GGTestAction<T> implements Promise<T> {
  * Used to distinguish raw responses from parsed results in the type system.
  */
 export type tActionRawData = any & { tActionRawData: never }
+
+/**
+ * An action that has no response (it causes something; assert that with `.waitFor(...)`): the response assertions
+ * don't compile, and throw if reached anyway.
+ */
+export abstract class GGTestActionWithoutResponse extends GGTestAction<void> {
+
+    constructor(ctx: GGContext, logData: GGTestActionConfig["logData"]) {
+        super(ctx, {noResponse: true, logData});
+    }
+
+    public override toEqual(...never: never[]): never {
+        return super.toEqual(never[0]) as never;
+    }
+
+    public override toMatchObject(...never: never[]): never {
+        return super.toMatchObject(never[0]) as never;
+    }
+
+    public override toBeUndefined(): never {
+        return super.toBeUndefined() as never;
+    }
+
+    public override toHaveLength(...never: never[]): never {
+        return super.toHaveLength(never[0]) as never;
+    }
+
+    public override arrayToContain(...never: never[]): never {
+        return super.arrayToContain(...never) as never;
+    }
+
+    public override arrayToContainEqual(...never: never[]): never {
+        return super.arrayToContainEqual(...never) as never;
+    }
+}

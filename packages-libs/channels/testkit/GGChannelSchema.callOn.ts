@@ -9,6 +9,7 @@ import {
     GGCallOnFactory,
     GGMockWith,
     GGTestAction,
+    GGTestActionWithoutResponse,
     GGTestError,
     GGTestRunner,
     GGTestRuntime,
@@ -184,11 +185,11 @@ export class GGChannelSubscribeAction<C extends GGChannel<any, any, any, any>> e
 }
 
 /** `feed.reconnect()`: drops the feed's socket when run; pair it with `.waitFor(feed.expect.snapshot)`. */
-export class GGChannelReconnectAction extends GGTestAction<void> {
+export class GGChannelReconnectAction extends GGTestActionWithoutResponse {
     private readonly reconnect: () => void;
 
     constructor(ctx: GGContext, label: string, reconnect: () => void) {
-        super(ctx, {noResponse: true, logData: {message: `[reconnect ${label}]`}});
+        super(ctx, {message: `[reconnect ${label}]`});
         this.reconnect = reconnect;
     }
 
