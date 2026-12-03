@@ -22,6 +22,7 @@ export type GGChannelSubscribeArgs<C> = [GGChannelParams<C>] extends [undefined]
 /** "connected" when the socket is up, "disconnected" while it reconnects, "closed" once it gave up for good. */
 export type GGChannelConnectionState = "connected" | "disconnected" | "closed";
 
+/** "subscribing" until the first snapshot, "live" while events flow, "stale" while it may have missed some and waits for a fresh snapshot, "closed" for good. */
 export type GGChannelSubscriptionState = "subscribing" | "live" | "stale" | "closed";
 
 export interface GGChannelSubscribeOptions {
@@ -34,11 +35,14 @@ export interface GGChannelSubscribeOptions {
     resyncEveryMs?: number
 }
 
+/** One listener's handle on a subscription. */
 export interface GGChannelSubscription {
     readonly state: GGChannelSubscriptionState
+    /** Called on every state change; returns the unsubscribe function. */
     onState(callback: (state: GGChannelSubscriptionState) => void): () => void
     /** Ask for a fresh snapshot now; every listener of the subscription gets it. */
     resync(): void
+    /** Remove this listener; the wire subscription ends when its last listener closes. */
     close(): void
 }
 
@@ -204,6 +208,7 @@ export class GGChannelClient {
         this.socket?.forceReconnect();
     }
 
+    /** Called on every socket state change; returns the unsubscribe function. */
     public onConnection(callback: (state: GGChannelConnectionState) => void): () => void {
         this.connectionCallbacks.add(callback);
         return () => this.connectionCallbacks.delete(callback);

@@ -32,7 +32,7 @@ const SUBSCRIBE_TIMEOUT_MS = 5_000;
 type Events<C> = C extends GGChannel<infer E, any, any, any> ? E : never;
 type Snapshot<C> = C extends GGChannel<any, any, any, infer S> ? S : never;
 
-/** One received event, typed by its name: `if (e.event === "changed") e.data.briefs`. */
+/** One received event, typed by its name: `if (e.event === "upserted") e.data.title`. */
 export type GGChannelFeedEvent<C extends GGChannel<any, any, any, any> = GGChannel<any, any, any, any>> = {
     [K in keyof Events<C> & string]: {event: K, data: GGChannelEventData<Events<C>[K]>}
 }[keyof Events<C> & string];

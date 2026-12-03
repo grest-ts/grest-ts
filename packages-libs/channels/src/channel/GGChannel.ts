@@ -168,6 +168,7 @@ export class GGChannel<
         return canonical as GGChannelKey;
     }
 
+    /** The typed key back from a canonical key. Throws if it doesn't match the key schema. */
     public parseKey(key: GGChannelKey): TKey {
         if (!this.key) return undefined as TKey;
         return this.key.parse(JSON.parse(key));
@@ -218,6 +219,7 @@ export class GGChannel<
         return {event, data, version: m.ver};
     }
 
+    /** Validate decoded snapshot data against the snapshot schema; undefined for a channel without one. */
     public parseSnapshot(d: unknown): TSnapshot {
         return this.snapshot ? this.snapshot.parse(d) : undefined as TSnapshot;
     }
