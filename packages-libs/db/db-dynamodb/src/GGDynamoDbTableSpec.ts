@@ -67,6 +67,13 @@ export class GGDynamoDbJoinKey<T, P extends Fields<T>, V> extends GGDynamoDbDeri
         this.test = test
     }
 
+    // `test` decides which rows are written to the index; a query addresses one of them, so it needs only `parts`.
+    override fromQuery(input: Source, name: string): V {
+        const value = joinParts(this.parts, input, this.sep)
+        if (value === undefined || value === "") throw new Error(`GGDynamoDb: "${name}" needs ${this.parts.join(", ")}, got ${JSON.stringify(input)}`)
+        return value
+    }
+
     /** The row is in the index only while `test` holds; `test` sees just `deps`. Not for a table key. */
     when<const W extends Fields<T>>(deps: readonly W[], test: (row: Pick<T, W>) => boolean): this {
         const outer = this.test

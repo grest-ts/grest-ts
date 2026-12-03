@@ -301,6 +301,19 @@ describe("GGDynamoDbTypedTable reads", () => {
         expect(inputs()[1]).toMatchObject({Limit: 1})
     })
 
+    it("queries a sparse join index by its parts alone", async () => {
+        const Sparse = GGDynamoDbTableSpec.define({
+            name: "sparse",
+            schema: IsWorkspace,
+            pk: "workspaceId",
+            derived: d => ({runningOrg: d.join("orgId").when(["status"], r => r.status === "running")}),
+            indexes: {byRunningOrg: {pk: "runningOrg"}},
+        })
+        const {db, inputs} = stubDb({Items: []})
+        await new GGDynamoDbTypedTable(db, Sparse).index.byRunningOrg.query({orgId: "o1"})
+        expect(readable(inputs()[0], inputs()[0].KeyConditionExpression)).toBe(`runningOrg = "o1"`)
+    })
+
     it("refuses a query without the key parts", async () => {
         const {table} = stubTable()
         await expect(table.index.byOrgUser.query({orgId: "o1"} as {orgId: string, userId: string})).rejects.toThrow(/"orgUser" needs orgId, userId/)
