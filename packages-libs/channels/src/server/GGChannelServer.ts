@@ -32,16 +32,21 @@ const count = (min: number) => IsNumber.min(min).multipleOf(1).orUndefined;
 
 /** `GGChannelServer` limits, every field optional (the default applies): an object, or a `GGSetting` followed live. */
 export const IsGGChannelServerLimits = IsObject({
+    /** Subscriptions one connection may hold; more are refused with SERVER_ERROR. */
     maxSubscriptionsPerConnection: count(1),
+    /** Subscribes one connection may have in flight (resolving, not yet answered). */
     maxPendingPerConnection: count(1),
     /** Concurrent resolve/snapshot hook calls per instance; the rest queue. */
     hookConcurrency: count(1),
+    /** Hook calls that may wait for a slot; beyond it a call fails transiently. */
     hookQueueSize: count(0),
+    /** A queued hook call still waiting after this long fails transiently. */
     hookQueueTimeoutMs: count(0),
     /** Events queued per subscription while it waits for its snapshot. */
     maxQueuedBytes: count(0),
     /** A connection whose send buffer passes this stops getting events and resyncs once below `lowWaterBytes`. */
     highWaterBytes: count(0),
+    /** A slow connection's subscriptions resync once its send buffer is below this. */
     lowWaterBytes: count(0),
     /** A connection still above high water after this long is closed. */
     slowCloseMs: count(0),
@@ -51,7 +56,9 @@ export const IsGGChannelServerLimits = IsObject({
     liveTimeoutMs: count(1),
     /** After a bus gap, resyncs are spread over this window. */
     resyncSpreadMs: count(0),
+    /** Resyncs a connection may ask for per second; beyond it they fail transiently. */
     clientResyncsPerSecond: count(1),
+    /** Snapshot reads a sync makes after its queue overflowed before it fails transiently. */
     syncAttempts: count(1),
 }).refine(fitsSnapshot, new GGIssueInvalid("channels.highWaterBytes", "highWaterBytes must hold a full snapshot plus maxQueuedBytes"));
 /** What `limits` overrides: every field optional, the default applies. */
@@ -77,7 +84,9 @@ const DEFAULT_CHANNEL_LIMITS: Limits = {
 };
 
 interface GGChannelServerBaseConfig {
+    /** How socket-server instances share publishes: `GGChannelMemoryBus` for one, `@grest-ts/channels-redis` for several. */
     bus: GGChannelBus
+    /** Called for each new connection, in its context (the handshake's session), to apply policy such as `closeAt`. */
     onConnection?(connection: GGChannelConnection): void
     /** Bus subjects are `{prefix}:v1:{channel}:{key}`; apps sharing a bus need distinct prefixes. Default "gg-channels". */
     subjectPrefix?: string

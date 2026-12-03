@@ -178,7 +178,6 @@ class SubscriberConnection {
         this.scheduleFlush();
     }
 
-    /** Resend SUBSCRIBE for subjects of this connection that still aren't confirmed. */
     public retry(subjects: Subject[]): void {
         for (const subject of subjects) if (this.subjects.has(subject) && !subject.confirmed) this.toSubscribe.add(subject);
         this.scheduleFlush();

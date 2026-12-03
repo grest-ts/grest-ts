@@ -42,6 +42,7 @@ export class GGTestSelectorChannels extends GGTestSelectorExtension {
     }
 }
 
+/** A test action of `t.channels` and channel feeds: runs when awaited, and takes `.waitFor()` / `.with()`. */
 export class GGChannelsTestAction extends GGTestActionWithoutResponse {
 
     private readonly run: () => Promise<void>;
