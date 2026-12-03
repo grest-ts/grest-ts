@@ -85,6 +85,7 @@ describe("channels: a separate socket service, two instances", () => {
         await alice.orders.create({listId: 4, title: "x"}).waitFor(a.expect.upserted)
         // The revoke subject's gap too: the subscription waits for the client's resync, which retries with backoff.
         await t.socket.channels.gap().waitFor(a.expect.snapshot.toMatchObject({orders: [{title: "x"}]}))
+        await t.socket.channels.gap(OrderListChannel).waitFor(a.expect.snapshot)
         await t.socket.channels.gap(OrderListChannel, {tenant: "t1", listId: 4}).waitFor(a.expect.snapshot)
         await expect(t.socket.channels.gap(OrderListChannel, {tenant: "t9", listId: 4})).rejects.toThrow(/no subscription of orders.list/)
     })

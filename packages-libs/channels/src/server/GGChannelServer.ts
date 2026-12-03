@@ -304,11 +304,10 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
         registerBoundServer(this.scope, {
             http,
             publish: frames => this.sendFrames(frames),
-            subjects: (channel, key) => {
-                if (channel === undefined) return () => true;
-                if (key !== undefined) return subject => subject === this.subjectName(channel, key);
-                const prefix = this.subjectName(channel, "");
-                return subject => subject.startsWith(prefix);
+            subjects: (channel, key) => name => {
+                if (channel === undefined && name === this.revokeSubject()) return true;
+                const subject = this.subjects.get(name);
+                return subject !== undefined && (channel === undefined || subject.channel === channel) && (key === undefined || subject.key === key);
             },
         });
         http.onTeardown(() => {

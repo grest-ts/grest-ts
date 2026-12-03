@@ -9,7 +9,6 @@ import {
     GGCallOnFactory,
     GGMockWith,
     GGTestAction,
-    GGTestActionWithoutResponse,
     GGTestError,
     GGTestRunner,
     GGTestRuntime,
@@ -25,6 +24,7 @@ import {GGChannelClient, GGChannelParams, type GGChannelConnectionState} from ".
 import {GGChannelSchema} from "../src/schema/GGChannelSchema";
 import {GGChannelsIPC} from "./GGChannelsIPC";
 import {GGChannelsTestBus} from "./GGChannelsTestBus";
+import {GGChannelsTestAction} from "./GGTestSelectorChannels";
 import {GGWsLogMode} from "@grest-ts/websocket";
 
 const SUBSCRIBE_TIMEOUT_MS = 5_000;
@@ -65,7 +65,7 @@ export interface GGChannelFeed<C extends GGChannel<any, any, any, any>> {
      * A test action: drop the socket and connect again, as a network blip would. The feed resubscribes:
      * `await feed.reconnect().waitFor(feed.expect.snapshot.toMatchObject({...}))`.
      */
-    reconnect(): GGChannelReconnectAction
+    reconnect(): GGChannelsTestAction
     close(): void
 }
 
@@ -184,21 +184,6 @@ export class GGChannelSubscribeAction<C extends GGChannel<any, any, any, any>> e
     }
 }
 
-/** `feed.reconnect()`: drops the feed's socket when run; pair it with `.waitFor(feed.expect.snapshot)`. */
-export class GGChannelReconnectAction extends GGTestActionWithoutResponse {
-    private readonly reconnect: () => void;
-
-    constructor(ctx: GGContext, label: string, reconnect: () => void) {
-        super(ctx, {message: `[reconnect ${label}]`});
-        this.reconnect = reconnect;
-    }
-
-    protected async executeAction(): Promise<tActionRawData> {
-        this.reconnect();
-        return undefined as tActionRawData;
-    }
-}
-
 async function openFeed(schema: GGChannelSchema, ctx: GGContext, target: GGTestRuntime | undefined, channel: GGChannel<any, any, any, any>, params: unknown): Promise<Feed> {
     const runner = GG_TEST_RUNNER.get();
     let url: string;
@@ -239,7 +224,7 @@ async function openFeed(schema: GGChannelSchema, ctx: GGContext, target: GGTestR
 class Feed {
     public readonly snapshots: unknown[] = [];
     public error?: ERROR<any, any>;
-    public readonly received: Array<{event: string, data: unknown}> = [];
+    public readonly received: GGChannelFeedEvent[] = [];
     public readonly connections: GGChannelConnectionState[] = [];
     public readonly expect: Record<string, GGMockWith>;
     public readonly interceptors = new Set<FeedEventInterceptor>();
@@ -282,8 +267,8 @@ class Feed {
         this.notify(event, data);
     }
 
-    public reconnect(): GGChannelReconnectAction {
-        return new GGChannelReconnectAction(this.ctx, this.channel.name, () => this.client.reconnect());
+    public reconnect(): GGChannelsTestAction {
+        return new GGChannelsTestAction(`[reconnect ${this.channel.name}]`, undefined, async () => this.client.reconnect(), this.ctx);
     }
 
     private notify(event: string, data: unknown): void {
@@ -321,7 +306,6 @@ class FeedEventInterceptor extends GGCallInterceptor {
     private readonly feed: Feed;
     private readonly label: string;
     private readonly skipped: unknown[] = [];
-    private matched = 0;
 
     constructor(test: GGTestRunner, config: FeedInterceptorConfig) {
         if (config.passThrough) throw new Error("A channel feed can only expect events, not spy on them");
@@ -352,21 +336,18 @@ class FeedEventInterceptor extends GGCallInterceptor {
             this.skipped.push(body);
             return undefined;
         }
-        if (this.times.min > 0 && this.matched >= this.times.min) return undefined;
-        this.matched++;
+        if (this.times.min > 0 && this.noOfTimesCalled >= this.times.min) return undefined;
         return super.onRequest(body);
     }
 
     public override validate(): void {
-        try {
-            super.validate();
-        } catch (error) {
-            if (this.matched >= this.times.min) throw error;
+        if (this.getMockValidationError() === undefined && this.noOfTimesCalled < this.times.min) {
             throw new GGTestError({
                 context: this.label,
-                test: `${this.matched} of ${this.times.min} expected matched`,
-                expected: error instanceof Error ? error.message : String(error),
+                test: `${this.noOfTimesCalled} of ${this.times.min} expected matched`,
+                expected: this.expectedCalls(),
                 received: this.skipped,
+                sourceFile: this.definedInSourceFile,
             });
         }
     }

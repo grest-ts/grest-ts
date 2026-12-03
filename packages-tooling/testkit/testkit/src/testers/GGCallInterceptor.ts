@@ -44,7 +44,7 @@ export interface GGCallInterceptorConfig {
 export abstract class GGCallInterceptor implements IGGTestInterceptor {
 
     protected readonly test: GGTestRunner;
-    private readonly definedInSourceFile: string;
+    protected readonly definedInSourceFile: string;
     private readonly _sleep: number;
     protected readonly times: GGCallTimes;
     public readonly passThrough: boolean;
@@ -55,7 +55,7 @@ export abstract class GGCallInterceptor implements IGGTestInterceptor {
     protected readonly expectErrorContext?: Partial<GGErrorData>;
     public readonly target?: GGInterceptorTarget;
 
-    private noOfTimesCalled = 0;
+    protected noOfTimesCalled = 0;
     private noOfResponses = 0;
     private isRegistered = false;
     private scope!: GGLocatorScope;
@@ -265,7 +265,7 @@ export abstract class GGCallInterceptor implements IGGTestInterceptor {
     // Helpers
     // -------------------------------------------
 
-    private expectedCalls(): string {
+    protected expectedCalls(): string {
         const {min, max} = this.times;
         return min === max ? `Called ${min} time(s)` : max === Infinity ? `Called at least ${min} time(s)` : `Called ${min}-${max} time(s)`;
     }
