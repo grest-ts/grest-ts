@@ -28,13 +28,14 @@ const PLUGIN_MANIFEST = {
 }
 
 /**
- * Generates AI assistant rule files from two source markdown files.
+ * Generates AI assistant rule files from three source markdown files.
  *
  * Sources:
  *   scripts/ai-rules/grest-ts.md        — full framework reference
+ *   scripts/ai-rules/contributing.md    — rules for working on grest-ts itself (repo root only)
  *   scripts/ai-rules/project-context.md — minimal project-layout stub for user projects
  *
- * Repo root outputs (full framework reference — for framework contributors):
+ * Repo root outputs (framework reference + contributor rules — for framework contributors):
  *   CLAUDE.md
  *   AGENTS.md
  *   .cursor/rules/grest-ts.mdc
@@ -66,8 +67,9 @@ export class GGAiRulesBuilder {
     build(): PackagerFile[] {
         const frameworkBody = this.read("scripts/ai-rules/grest-ts.md")
         const projectBody = this.read("scripts/ai-rules/project-context.md")
+        const contributingBody = this.read("scripts/ai-rules/contributing.md")
 
-        if (!frameworkBody || !projectBody) return []
+        if (!frameworkBody || !projectBody || !contributingBody) return []
 
         const starterDir = join(this.rootDir, "packages-tooling", "create-starter", "template")
         // Plugin source lives under .claude-plugin/grest-ts/ (referenced by marketplace.json's
@@ -87,8 +89,8 @@ export class GGAiRulesBuilder {
         this.pruneSkillBundleOrphans(skillDir, publishedPackages)
 
         return [
-            // Repo root — full framework reference
-            ...this.destinations(this.rootDir, "grest-ts", frameworkBody),
+            // Repo root — full framework reference plus the contributor rules (not shipped in the skill)
+            ...this.destinations(this.rootDir, "grest-ts", frameworkBody + contributingBody),
             // Starter template — single source file; create-starter CLI fans it out at scaffold time
             PackagerFile.copy(join(starterDir, "project-context.md"), projectBody),
             // Claude Code marketplace manifest — version synced from root package.json
