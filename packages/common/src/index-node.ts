@@ -9,6 +9,7 @@ export * from './enumOf';
 export * from './http';
 export * from './Secret';
 export * from "./sleep"
+export * from "./limiter"
 export * from "./environment"
 export * from "./GGAsyncStorage"
 export * from "./GGExtensionDiscovery"

@@ -194,6 +194,27 @@ describe("GGChannelClient", () => {
         expect(sub.state).toBe("closed");
     });
 
+    test("onSubscriptionEnded hears each ended subscription once, before its listeners", async () => {
+        const order: string[] = [];
+        const f = fakeSocket({onSubscriptionEnded: (channel, error) => order.push(`client ${channel.name} ${error.type}`)});
+        f.subscribeAnswers.push({success: false, type: "NOT_FOUND"});
+        f.client.subscribe(Items, {list: "a"}, {}, {onError: () => order.push("first")});
+        f.client.subscribe(Items, {list: "a"}, {}, {onError: () => order.push("second")});
+        await flush();
+        expect(order).toEqual(["client items NOT_FOUND", "first", "second"]);
+    });
+
+    test("a throwing onSubscriptionEnded doesn't keep the listeners from hearing the end", async () => {
+        const f = fakeSocket({onSubscriptionEnded: () => { throw new Error("hook failed"); }});
+        const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        f.subscribeAnswers.push({success: false, type: "NOT_FOUND"});
+        const onError = vi.fn();
+        f.client.subscribe(Items, {list: "a"}, {}, {onError});
+        await flush();
+        expect(onError).toHaveBeenCalledOnce();
+        errorLog.mockRestore();
+    });
+
     test("when the socket gives up for good every subscription ends with onError", async () => {
         const f = fakeSocket();
         const onError = vi.fn();
