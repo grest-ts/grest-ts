@@ -74,8 +74,8 @@ export interface GGReconnectConfig {
     /**
      * Called in place of `shouldRetry` when a connect attempt fails with NOT_AUTHORIZED: refresh the credentials
      * `beforeConnect` returns, then resolve true to retry under the normal backoff (the attempt count carries on).
-     * False or a throw closes the client for good ("unrecoverable", with the NOT_AUTHORIZED). Concurrent
-     * rejections share one call.
+     * False, a throw, or the next attempt refused again closes the client for good ("unrecoverable", with the
+     * NOT_AUTHORIZED). Concurrent rejections share one call.
      */
     onCredentialsRejected?: () => Promise<boolean>
     /**
@@ -198,6 +198,8 @@ export function createConnector<TSocket extends GGLiveSocket>(hooks: GGConnector
 
     let socket: TSocket | undefined
     let reconnectAttempt = 0
+    /** The last failed attempt was followed by a refresh; any other outcome since clears it. */
+    let refreshedLast = false
     let hasOpened = false
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined
     let finallyClosed = false
@@ -324,6 +326,7 @@ export function createConnector<TSocket extends GGLiveSocket>(hooks: GGConnector
         logMode === GGWsLogMode.ALL && log.info(schemaName, `ws ${hasOpened ? "reconnected" : "open"} ${schemaName}`, {kind: hasOpened ? "reconnect-success" : "open"})
         setupPhase = false
         reconnectAttempt = 0
+        refreshedLast = false
         hasOpened = true
     }
 
@@ -374,8 +377,11 @@ export function createConnector<TSocket extends GGLiveSocket>(hooks: GGConnector
     const retryOrGiveUp = (error: Error) => {
         if (!reconnect) return
         const refresh = error instanceof NOT_AUTHORIZED ? reconnect.onCredentialsRejected : undefined
+        // Refused again right after a refresh: another refresh won't fix it.
+        const refreshedInVain = refresh !== undefined && refreshedLast
+        refreshedLast = false
         // #4: terminal errors skip further retries.
-        if (!refresh && !reconnect.shouldRetry(error)) {
+        if (refreshedInVain || (!refresh && !reconnect.shouldRetry(error))) {
             fireFinalClose("unrecoverable", error)
             return
         }
@@ -390,8 +396,10 @@ export function createConnector<TSocket extends GGLiveSocket>(hooks: GGConnector
 
     let refreshing: Promise<boolean> | undefined
     const refreshThenRetry = async (refresh: () => Promise<boolean>, error: Error): Promise<void> => {
-        const refreshed = await (refreshing ??= refresh().finally(() => { refreshing = undefined })).catch((refreshError: unknown) => {
-            if (logMode) log.warn(schemaName, `ws credentials refresh failed ${schemaName}`, {kind: "credentials-refresh-failed", error: refreshError})
+        // Through then(): a handler that throws before returning a promise ends the client like a rejection.
+        refreshing ??= Promise.resolve().then(refresh).finally(() => { refreshing = undefined })
+        const refreshed = await refreshing.catch((refreshError: unknown) => {
+            log.warn(schemaName, `ws credentials refresh failed ${schemaName}`, {kind: "credentials-refresh-failed", error: refreshError})
             return false
         })
         if (finallyClosed || finalCloseFired) return
@@ -401,6 +409,7 @@ export function createConnector<TSocket extends GGLiveSocket>(hooks: GGConnector
         }
         // A connect() made during the refresh may have opened a socket or queued a retry of its own.
         if (socket || opening || reconnectTimer) return
+        refreshedLast = true
         scheduleReconnect()
     }
 

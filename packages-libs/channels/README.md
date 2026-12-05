@@ -85,7 +85,8 @@ How each piece behaves:
     so periodic work there (a health probe) belongs in a `GGJob`.
 - **Handlers added later:** `channels.handle(OrderNotesChannel.handle({...}))` adds them after construction, e.g.
   from modules that compose after the server is built; `channels` may then be left out of the config. Until a channel
-  is handled, a subscribe to it is `NOT_FOUND`, as for an unknown one. A channel handled twice throws.
+  is handled, a subscribe to it is `NOT_FOUND`, as for an unknown one, which ends the subscription: handle every
+  channel before the server takes connections. A channel handled twice throws.
 - **`frame(key).event(data)`** validates and encodes where the data is produced; `publish(frames)` sends them.
   Publishing code depends on `GGChannelPublisher`: the `GGChannelServer`, or a `GGChannelRemotePublisher` when the
   sockets run in another service (§ 3).
@@ -122,9 +123,9 @@ client.close()
   next `subscribe` opens a new one.
 - **Expiring credentials:** pass `beforeConnect` (it runs before every connect) and
   `reconnect: {onCredentialsRejected}`. When a handshake is refused with `NOT_AUTHORIZED`, the client calls it:
-  refresh what `beforeConnect` returns, then resolve `true` to retry under the normal backoff. `false` or a throw
-  gives up for good, so every subscription ends with `NOT_AUTHORIZED` and `onConnection` gets `"closed"`: send the user
-  to sign in there. Without it, `NOT_AUTHORIZED` is final.
+  refresh what `beforeConnect` returns, then resolve `true` to retry under the normal backoff. `false`, a throw, or
+  the next attempt refused again gives up for good, so every subscription ends with `NOT_AUTHORIZED` and
+  `onConnection` gets `"closed"`: send the user to sign in there. Without it, `NOT_AUTHORIZED` is final.
 
   ```ts
   const client = ChannelSocket.createClient({

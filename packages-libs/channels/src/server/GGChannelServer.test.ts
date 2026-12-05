@@ -523,8 +523,11 @@ describe("GGChannelServer.handle", () => {
         expect(c.frames).toEqual([{type: "s", data: {i: 1, k: KEY, d: {ids: 1}}}]);
     });
 
-    test("a channel handled twice throws, as at construction", () => {
-        const s = new GGChannelServer({bus: new TestBus(), channels: [handled()], principal: () => undefined});
+    test("a channel handled twice throws, as at construction, and none of the call's handlers is added", async () => {
+        const s = new GGChannelServer({bus: new TestBus(), principal: () => undefined});
+        expect(() => s.handle(handled(), handled())).toThrow(/handled twice/);
+        await expect(connect(s).subscribe(1)).rejects.toBeInstanceOf(NOT_FOUND);
+        s.handle(handled());
         expect(() => s.handle(handled())).toThrow(/handled twice/);
     });
 

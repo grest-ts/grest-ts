@@ -8,7 +8,6 @@
 
 import {GG_TEST_RUNNER, GGTest} from "@grest-ts/testkit"
 import {GGTransportMiddleware} from "@grest-ts/context"
-import type {GGReconnectConfig} from "@grest-ts/websocket"
 import {MainRuntime} from "../src/main"
 import {ClientTestSocketApi} from "../src/api/ClientTestSocketApi"
 import {AuthedSocketApi} from "../src/api/AuthedSocketApi"
@@ -338,12 +337,12 @@ describe("WebSocket createClient (production client)", () => {
 
     describe("reconnect.onCredentialsRejected", () => {
 
-        function rotatingClient(onCredentialsRejected: (setToken: (t: string) => void) => Promise<boolean>, reconnect: GGReconnectConfig = {}) {
+        function rotatingClient(onCredentialsRejected: (setToken: (t: string) => void) => Promise<boolean>) {
             let token = "wrong"
             const attempts: string[] = []
             const closes: {reason: string, error?: Error}[] = []
             const client = AuthedSocketApi.createClient({
-                reconnect: {initialDelayMs: 10, retryInitialConnect: true, ...reconnect, onCredentialsRejected: () => onCredentialsRejected(t => { token = t })},
+                reconnect: {initialDelayMs: 10, retryInitialConnect: true, onCredentialsRejected: () => onCredentialsRejected(t => { token = t })},
                 beforeConnect: () => {
                     attempts.push(token)
                     return {url: clientUrl("AuthedSocketApi"), middlewares: [{update: (outbound) => { outbound.headers["authorization"] = "Bearer " + token }}]}
@@ -383,13 +382,24 @@ describe("WebSocket createClient (production client)", () => {
             }
         })
 
-        test("still rejected after a refresh: refreshes again under the backoff, only while an attempt is left", async () => {
+        test("refused again right after a refresh: the client closes for good, without refreshing again", async () => {
             let refreshes = 0
-            const {client, closes} = rotatingClient(async () => { refreshes++; return true }, {initialDelayMs: 5, maxAttempts: 3})
+            const {client, attempts, closes} = rotatingClient(async () => { refreshes++; return true })
             try {
                 await expect(client.connect()).rejects.toMatchObject({type: "NOT_AUTHORIZED"})
-                await vi.waitFor(() => expect(closes.map(c => c.reason)).toEqual(["retries-exhausted"]))
-                expect(refreshes).toBe(3)
+                await vi.waitFor(() => expect(closes.map(c => c.reason)).toEqual(["unrecoverable"]))
+                expect(refreshes).toBe(1)
+                expect(attempts).toEqual(["wrong", "wrong"])
+            } finally {
+                await client.disconnect()
+            }
+        })
+
+        test("a handler that throws before returning a promise closes the client too", async () => {
+            const {client, closes} = rotatingClient(() => { throw new Error("no session") })
+            try {
+                await expect(client.connect()).rejects.toMatchObject({type: "NOT_AUTHORIZED"})
+                await vi.waitFor(() => expect(closes.map(c => c.reason)).toEqual(["unrecoverable"]))
             } finally {
                 await client.disconnect()
             }
