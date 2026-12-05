@@ -1,3 +1,4 @@
+import {sleep} from "@grest-ts/common";
 import {GGContractClass, IsArray, IsNumber, IsObject, IsString, NOT_AUTHORIZED} from "@grest-ts/schema";
 import {GGChannel} from "../channel/GGChannel";
 import type {GGChannelSchema} from "../schema/GGChannelSchema";
@@ -361,7 +362,7 @@ describe("GGChannelClient", () => {
             f.client.subscribe(Items, {list: "a"}, {}).close();
             await flush();
             f.client.subscribe(Items, {list: "b"}, {});
-            await new Promise(resolve => setTimeout(resolve, 40));
+            await sleep(40);
             expect(f.closes()).toBe(0);
             expect(f.sockets()).toBe(1);
         });

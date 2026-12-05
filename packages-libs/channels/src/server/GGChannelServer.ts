@@ -272,10 +272,9 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
      * Add channel handlers after construction, e.g. from modules that compose later. Until a channel is handled, a
      * subscribe to it is NOT_FOUND. Throws for a channel already handled, and on a server built with remote hooks.
      */
-    public handle(...handled: GGChannelHandled<TPrincipal>[]): this {
+    public handle(...handled: GGChannelHandled<TPrincipal>[]): void {
         if (!this.router) throw new Error("GGChannelServer.handle(): this server asks remote hooks; handle the channels where the data is");
         this.router.add(handled);
-        return this;
     }
 
     private get limits(): Limits {

@@ -8,6 +8,7 @@
 
 import {GG_TEST_RUNNER, GGTest} from "@grest-ts/testkit"
 import {GGTransportMiddleware} from "@grest-ts/context"
+import type {GGReconnectConfig} from "@grest-ts/websocket"
 import {MainRuntime} from "../src/main"
 import {ClientTestSocketApi} from "../src/api/ClientTestSocketApi"
 import {AuthedSocketApi} from "../src/api/AuthedSocketApi"
@@ -337,12 +338,12 @@ describe("WebSocket createClient (production client)", () => {
 
     describe("reconnect.onCredentialsRejected", () => {
 
-        function rotatingClient(onCredentialsRejected: (setToken: (t: string) => void) => Promise<boolean>) {
+        function rotatingClient(onCredentialsRejected: (setToken: (t: string) => void) => Promise<boolean>, reconnect: GGReconnectConfig = {}) {
             let token = "wrong"
             const attempts: string[] = []
             const closes: {reason: string, error?: Error}[] = []
             const client = AuthedSocketApi.createClient({
-                reconnect: {initialDelayMs: 10, retryInitialConnect: true, onCredentialsRejected: () => onCredentialsRejected(t => { token = t })},
+                reconnect: {initialDelayMs: 10, retryInitialConnect: true, ...reconnect, onCredentialsRejected: () => onCredentialsRejected(t => { token = t })},
                 beforeConnect: () => {
                     attempts.push(token)
                     return {url: clientUrl("AuthedSocketApi"), middlewares: [{update: (outbound) => { outbound.headers["authorization"] = "Bearer " + token }}]}
@@ -366,26 +367,16 @@ describe("WebSocket createClient (production client)", () => {
             }
         })
 
-        test("false: the client closes for good with the NOT_AUTHORIZED", async () => {
-            const {client, attempts, closes} = rotatingClient(async () => false)
+        test.each([
+            ["false", async () => false],
+            ["a throw", async (): Promise<boolean> => { throw new Error("refresh token expired") }],
+        ])("%s: the client closes for good with the NOT_AUTHORIZED", async (_, refresh) => {
+            const {client, attempts, closes} = rotatingClient(refresh)
             try {
                 await expect(client.connect()).rejects.toMatchObject({type: "NOT_AUTHORIZED"})
                 await vi.waitFor(() => expect(closes).toHaveLength(1))
                 expect(closes[0]).toMatchObject({reason: "unrecoverable", error: {type: "NOT_AUTHORIZED"}})
-                await wait(60)
-                expect(attempts).toEqual(["wrong"])
-            } finally {
-                await client.disconnect()
-            }
-        })
-
-        test("a throw is the same as false", async () => {
-            const {client, attempts, closes} = rotatingClient(async () => { throw new Error("refresh token expired") })
-            try {
-                await expect(client.connect()).rejects.toMatchObject({type: "NOT_AUTHORIZED"})
-                await vi.waitFor(() => expect(closes).toHaveLength(1))
-                expect(closes[0]).toMatchObject({reason: "unrecoverable", error: {type: "NOT_AUTHORIZED"}})
-                await wait(60)
+                await wait(30)
                 expect(attempts).toEqual(["wrong"])
             } finally {
                 await client.disconnect()
@@ -394,15 +385,10 @@ describe("WebSocket createClient (production client)", () => {
 
         test("still rejected after a refresh: refreshes again under the backoff, only while an attempt is left", async () => {
             let refreshes = 0
-            const client = AuthedSocketApi.createClient({
-                reconnect: {initialDelayMs: 5, maxAttempts: 3, retryInitialConnect: true, onCredentialsRejected: async () => { refreshes++; return true }},
-                beforeConnect: () => ({url: clientUrl("AuthedSocketApi"), middlewares: [{update: (outbound) => { outbound.headers["authorization"] = "Bearer wrong" }}]}),
-            })
-            const reasons: string[] = []
-            client.onClose(reason => reasons.push(reason))
+            const {client, closes} = rotatingClient(async () => { refreshes++; return true }, {initialDelayMs: 5, maxAttempts: 3})
             try {
                 await expect(client.connect()).rejects.toMatchObject({type: "NOT_AUTHORIZED"})
-                await vi.waitFor(() => expect(reasons).toEqual(["retries-exhausted"]))
+                await vi.waitFor(() => expect(closes.map(c => c.reason)).toEqual(["retries-exhausted"]))
                 expect(refreshes).toBe(3)
             } finally {
                 await client.disconnect()

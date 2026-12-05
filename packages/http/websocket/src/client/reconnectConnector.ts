@@ -373,37 +373,27 @@ export function createConnector<TSocket extends GGLiveSocket>(hooks: GGConnector
 
     const retryOrGiveUp = (error: Error) => {
         if (!reconnect) return
-        if (error instanceof NOT_AUTHORIZED && reconnect.onCredentialsRejected) {
-            // No refresh when no attempt is left to use it.
-            if (reconnectAttempt < reconnect.maxAttempts) void refreshThenRetry(reconnect.onCredentialsRejected, error)
-            else fireFinalClose("retries-exhausted", error)
-            return
-        }
+        const refresh = error instanceof NOT_AUTHORIZED ? reconnect.onCredentialsRejected : undefined
         // #4: terminal errors skip further retries.
-        if (!reconnect.shouldRetry(error)) {
+        if (!refresh && !reconnect.shouldRetry(error)) {
             fireFinalClose("unrecoverable", error)
             return
         }
-        retryOrExhaust(error)
-    }
-
-    const retryOrExhaust = (error: Error) => {
-        if (!reconnect) return
-        if (reconnectAttempt < reconnect.maxAttempts) {
-            scheduleReconnect()
-        } else {
+        // Checked before a refresh: no refresh when no attempt is left to use it.
+        if (reconnectAttempt >= reconnect.maxAttempts) {
             fireFinalClose("retries-exhausted", error)
+            return
         }
+        if (refresh) void refreshThenRetry(refresh, error)
+        else scheduleReconnect()
     }
 
     let refreshing: Promise<boolean> | undefined
     const refreshThenRetry = async (refresh: () => Promise<boolean>, error: Error): Promise<void> => {
-        let refreshed = false
-        try {
-            refreshed = await (refreshing ??= refresh().finally(() => { refreshing = undefined }))
-        } catch (refreshError) {
+        const refreshed = await (refreshing ??= refresh().finally(() => { refreshing = undefined })).catch((refreshError: unknown) => {
             if (logMode) log.warn(schemaName, `ws credentials refresh failed ${schemaName}`, {kind: "credentials-refresh-failed", error: refreshError})
-        }
+            return false
+        })
         if (finallyClosed || finalCloseFired) return
         if (!refreshed) {
             fireFinalClose("unrecoverable", error)
@@ -411,7 +401,7 @@ export function createConnector<TSocket extends GGLiveSocket>(hooks: GGConnector
         }
         // A connect() made during the refresh may have opened a socket or queued a retry of its own.
         if (socket || opening || reconnectTimer) return
-        retryOrExhaust(error)
+        scheduleReconnect()
     }
 
     // Not mid-open: an open in flight owns its own retry.

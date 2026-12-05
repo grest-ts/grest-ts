@@ -226,11 +226,11 @@ export class GGChannelClient {
 
     /** Close the socket and every subscription. */
     public close(): void {
-        clearTimeout(this.idleTimer);
         for (const wire of [...this.wires.values()]) {
             for (const listener of wire.listeners) listener.setState("closed");
             this.dropWire(wire);
         }
+        clearTimeout(this.idleTimer);
         const socket = this.socket;
         this.socket = undefined;
         this.outgoing = undefined;
@@ -475,7 +475,7 @@ export class GGChannelClient {
 
     private closeIdle(): void {
         const socket = this.socket;
-        if (this.wires.size > 0 || !socket) return;
+        if (!socket) return;
         // Cleared first: the socket's close handlers ignore a socket that is no longer current.
         this.socket = undefined;
         this.outgoing = undefined;
