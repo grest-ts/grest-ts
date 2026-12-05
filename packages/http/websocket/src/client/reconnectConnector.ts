@@ -72,6 +72,13 @@ export interface GGReconnectConfig {
      */
     shouldRetry?: (error: Error) => boolean
     /**
+     * Called in place of `shouldRetry` when a connect attempt fails with NOT_AUTHORIZED: refresh the credentials
+     * `beforeConnect` returns, then resolve true to retry under the normal backoff (the attempt count carries on).
+     * False or a throw closes the client for good ("unrecoverable", with the NOT_AUTHORIZED). Concurrent
+     * rejections share one call.
+     */
+    onCredentialsRejected?: () => Promise<boolean>
+    /**
      * Dead-connection detection via PING/PONG. On by default:
      * a missed heartbeat drops the socket and reconnects, so a half-open link self-heals
      * (works in the browser too). Pass `false` to disable, or an object to tune.
@@ -96,7 +103,7 @@ export interface GGReconnectConfig {
  *  - "drop"              — socket dropped and reconnect is disabled
  *  - "retries-exhausted" — reconnect enabled, hit maxAttempts
  *  - "unrecoverable"     — reconnect skipped due to shouldRetry returning false
- *                          (default: NOT_AUTHORIZED / FORBIDDEN)
+ *                          (default: NOT_AUTHORIZED / FORBIDDEN), or onCredentialsRejected declining
  */
 export type GGWebSocketCloseReason = "manual" | "drop" | "retries-exhausted" | "unrecoverable"
 
@@ -145,6 +152,7 @@ export interface NormalizedReconnect {
     multiplier: number
     maxAttempts: number
     shouldRetry: (error: Error) => boolean
+    onCredentialsRejected?: () => Promise<boolean>
     heartbeat?: GGHeartbeatConfig
     retryInitialConnect: boolean
     pageWake: boolean
@@ -178,6 +186,7 @@ export function normalizeReconnect(r: boolean | GGReconnectConfig | undefined): 
         multiplier: cfg.multiplier ?? 2,
         maxAttempts: cfg.maxAttempts ?? Infinity,
         shouldRetry: cfg.shouldRetry ?? defaultShouldRetry,
+        onCredentialsRejected: cfg.onCredentialsRejected,
         heartbeat: cfg.heartbeat === false ? undefined : (cfg.heartbeat ?? {}),
         retryInitialConnect: cfg.retryInitialConnect ?? false,
         pageWake: cfg.pageWake ?? true,
@@ -364,16 +373,45 @@ export function createConnector<TSocket extends GGLiveSocket>(hooks: GGConnector
 
     const retryOrGiveUp = (error: Error) => {
         if (!reconnect) return
+        if (error instanceof NOT_AUTHORIZED && reconnect.onCredentialsRejected) {
+            // No refresh when no attempt is left to use it.
+            if (reconnectAttempt < reconnect.maxAttempts) void refreshThenRetry(reconnect.onCredentialsRejected, error)
+            else fireFinalClose("retries-exhausted", error)
+            return
+        }
         // #4: terminal errors skip further retries.
         if (!reconnect.shouldRetry(error)) {
             fireFinalClose("unrecoverable", error)
             return
         }
+        retryOrExhaust(error)
+    }
+
+    const retryOrExhaust = (error: Error) => {
+        if (!reconnect) return
         if (reconnectAttempt < reconnect.maxAttempts) {
             scheduleReconnect()
         } else {
             fireFinalClose("retries-exhausted", error)
         }
+    }
+
+    let refreshing: Promise<boolean> | undefined
+    const refreshThenRetry = async (refresh: () => Promise<boolean>, error: Error): Promise<void> => {
+        let refreshed = false
+        try {
+            refreshed = await (refreshing ??= refresh().finally(() => { refreshing = undefined }))
+        } catch (refreshError) {
+            if (logMode) log.warn(schemaName, `ws credentials refresh failed ${schemaName}`, {kind: "credentials-refresh-failed", error: refreshError})
+        }
+        if (finallyClosed || finalCloseFired) return
+        if (!refreshed) {
+            fireFinalClose("unrecoverable", error)
+            return
+        }
+        // A connect() made during the refresh may have opened a socket or queued a retry of its own.
+        if (socket || opening || reconnectTimer) return
+        retryOrExhaust(error)
     }
 
     // Not mid-open: an open in flight owns its own retry.

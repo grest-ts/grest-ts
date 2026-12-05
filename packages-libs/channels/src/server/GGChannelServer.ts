@@ -98,7 +98,8 @@ interface GGChannelServerBaseConfig {
 
 /** The socket server runs where the data is: each channel's typed handler answers directly. */
 export interface GGChannelServerLocalConfig<TPrincipal> extends GGChannelServerBaseConfig {
-    channels: readonly GGChannelHandled<TPrincipal>[]
+    /** The handlers known at construction; `server.handle(...)` adds more later. */
+    channels?: readonly GGChannelHandled<TPrincipal>[]
     /** Who the connection belongs to, read from the session the handshake's wires set (e.g. `() => UserContext.assert()`). */
     principal(): TPrincipal
 }
@@ -226,6 +227,7 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
     private revokeSeq = 0;
     private messageSeq = 0;
     private scope?: GGLocatorScope;
+    private readonly router?: GGChannelRouter<TPrincipal>;
 
     constructor(config: GGChannelServerConfig<TPrincipal>) {
         this.config = config;
@@ -248,8 +250,9 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
         }
         this.prefix = config.subjectPrefix ?? "gg-channels";
         this.hooks = new HookLimiter(() => this.limits, this.timeout);
-        if ("channels" in config) {
+        if (!("resolve" in config)) {
             const router = new GGChannelRouter(config.channels);
+            this.router = router;
             this.resolveHook = (channel, params) => router.resolve(channel, params, config.principal());
             this.snapshotHook = (channel, key) => router.snapshot(channel, key);
             this.watchHook = (channel, key) => router.watch(channel, key);
@@ -263,6 +266,16 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
             message: message => this.onRevoke(message),
             gap: () => this.onRevokeGap(),
         });
+    }
+
+    /**
+     * Add channel handlers after construction, e.g. from modules that compose later. Until a channel is handled, a
+     * subscribe to it is NOT_FOUND. Throws for a channel already handled, and on a server built with remote hooks.
+     */
+    public handle(...handled: GGChannelHandled<TPrincipal>[]): this {
+        if (!this.router) throw new Error("GGChannelServer.handle(): this server asks remote hooks; handle the channels where the data is");
+        this.router.add(handled);
+        return this;
     }
 
     private get limits(): Limits {

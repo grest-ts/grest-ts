@@ -19,8 +19,11 @@ export type GGChannelSubscribeArgs<C> = [GGChannelParams<C>] extends [undefined]
     ? [handlers: GGChannelHandlers<C>, options?: GGChannelSubscribeOptions]
     : [params: GGChannelParams<C>, handlers: GGChannelHandlers<C>, options?: GGChannelSubscribeOptions];
 
-/** "connected" when the socket is up, "disconnected" while it reconnects, "closed" once it gave up for good. */
-export type GGChannelConnectionState = "connected" | "disconnected" | "closed";
+/**
+ * "connected" when the socket is up, "disconnected" while it reconnects, "idle" when `closeWhenIdleMs` closed it (the
+ * next subscribe reopens it), "closed" once it gave up for good.
+ */
+export type GGChannelConnectionState = "connected" | "disconnected" | "idle" | "closed";
 
 /** "subscribing" until the first snapshot, "live" while events flow, "stale" while it may have missed some and waits for a fresh snapshot, "closed" for good. */
 export type GGChannelSubscriptionState = "subscribing" | "live" | "stale" | "closed";
@@ -46,7 +49,10 @@ export interface GGChannelSubscription {
     close(): void
 }
 
-export type GGChannelClientConfig = Omit<GGWebSocketClientConfig<any>, "query">;
+export type GGChannelClientConfig = Omit<GGWebSocketClientConfig<any>, "query"> & {
+    /** Close the socket once no subscription has been open for this long; the next subscribe reopens it. Default: never. */
+    closeWhenIdleMs?: number
+};
 
 const RETRY_MIN_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
@@ -120,12 +126,15 @@ export class GGChannelClient {
     /** Synced wires by channel and key: every wire an event frame of that key goes to. */
     private readonly byKey = new Map<string, Set<Wire>>();
     private readonly retries: boolean;
+    private readonly closeWhenIdleMs?: number;
+    private idleTimer?: ReturnType<typeof setTimeout>;
     private outgoing?: any;
     private connection = 0;
     private nextId = 0;
     private readonly connectionCallbacks = new Set<(state: GGChannelConnectionState) => void>();
 
-    constructor(schema: GGChannelSchema, config: GGChannelClientConfig = {}) {
+    constructor(schema: GGChannelSchema, {closeWhenIdleMs, ...config}: GGChannelClientConfig = {}) {
+        this.closeWhenIdleMs = closeWhenIdleMs;
         const reconnect: GGReconnectConfig | false = config.reconnect === false
             ? false
             : {retryInitialConnect: true, ...(typeof config.reconnect === "object" ? config.reconnect : {})};
@@ -155,6 +164,7 @@ export class GGChannelClient {
         const listener = new Listener(channel, handlers as Record<string, any>, options.onError);
         if (!wire) {
             if (channel.params && params !== undefined) channel.params.parse(params);
+            clearTimeout(this.idleTimer);
             wire = new Wire(wireKey, channel.base, params);
             this.wires.set(wireKey, wire);
             wire.listeners.add(listener);
@@ -216,6 +226,7 @@ export class GGChannelClient {
 
     /** Close the socket and every subscription. */
     public close(): void {
+        clearTimeout(this.idleTimer);
         for (const wire of [...this.wires.values()]) {
             for (const listener of wire.listeners) listener.setState("closed");
             this.dropWire(wire);
@@ -456,6 +467,20 @@ export class GGChannelClient {
         this.wires.delete(wire.wireKey);
         this.byId.delete(wire.id);
         if (this.outgoing && wire.id) void this.outgoing.unsubscribe({id: wire.id});
+        if (this.wires.size === 0 && this.socket && this.closeWhenIdleMs !== undefined) {
+            clearTimeout(this.idleTimer);
+            this.idleTimer = setTimeout(() => this.closeIdle(), this.closeWhenIdleMs);
+        }
+    }
+
+    private closeIdle(): void {
+        const socket = this.socket;
+        if (this.wires.size > 0 || !socket) return;
+        // Cleared first: the socket's close handlers ignore a socket that is no longer current.
+        this.socket = undefined;
+        this.outgoing = undefined;
+        socket.close();
+        this.emitConnection("idle");
     }
 }
 

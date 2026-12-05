@@ -108,8 +108,8 @@ URL points at. Order holds because every publish of an instance goes through tha
 
 **ElastiCache Serverless**: AWS's supported-commands page lists `SPUBLISH` and `SSUBSCRIBE`, and says classic
 pub/sub runs on sharded pub/sub internally. This bus has not been tested against Serverless; if sharded mode gives
-trouble there, `sharded: false` is the fallback described above. The TLS setup follows kratt's: the configuration
-endpoint's name is used as is, because the certificate names it, not the node IPs.
+trouble there, `sharded: false` is the fallback described above. With TLS, the configuration endpoint's name is used
+as is, because the certificate names it, not the node IPs.
 
 ## Testing
 
