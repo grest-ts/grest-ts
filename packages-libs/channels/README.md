@@ -170,7 +170,7 @@ function OrderList({listId}: {listId: number}) {
     const list = orders.use(client, {listId})    // pass `undefined` for the client to stay unsubscribed: `initial`
     ...
 }
-orders.update(client, {listId}, prev => prev.filter(o => !o.archived))   // a local change; the next snapshot wins
+orders.update(client, prev => prev.filter(o => !o.archived), {listId})   // a local change; the next snapshot wins
 orders.clear()                                  // e.g. on sign-out: drop kept states, close kept-alive subscriptions
 ```
 

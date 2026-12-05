@@ -44,8 +44,8 @@ describe("GGChannelState", () => {
         const state = counter();
         const a = vi.fn();
         const b = vi.fn();
-        const stopA = state.watch(f.subscriber, {name: "x"}, a);
-        const stopB = state.watch(f.subscriber, {name: "x"}, b);
+        const stopA = state.watch(f.subscriber, a, {name: "x"});
+        const stopB = state.watch(f.subscriber, b, {name: "x"});
         expect(f.subs).toHaveLength(1);
         f.subs[0].handlers.snapshot({count: 2});
         f.subs[0].handlers.added({by: 3});
@@ -63,9 +63,9 @@ describe("GGChannelState", () => {
         const f = fakeSubscriber();
         const g = fakeSubscriber();
         const state = counter();
-        state.watch(f.subscriber, {name: "x"}, () => undefined);
-        state.watch(f.subscriber, {name: "y"}, () => undefined);
-        state.watch(g.subscriber, {name: "x"}, () => undefined);
+        state.watch(f.subscriber, () => undefined, {name: "x"});
+        state.watch(f.subscriber, () => undefined, {name: "y"});
+        state.watch(g.subscriber, () => undefined, {name: "x"});
         f.subs[0].handlers.snapshot({count: 1});
         expect(f.subs).toHaveLength(2);
         expect(g.subs).toHaveLength(1);
@@ -76,9 +76,9 @@ describe("GGChannelState", () => {
     test("keepAliveMs keeps the subscription for a watcher that comes back in time", () => {
         const f = fakeSubscriber();
         const state = counter({keepAliveMs: 1_000});
-        state.watch(f.subscriber, {name: "x"}, () => undefined)();
+        state.watch(f.subscriber, () => undefined, {name: "x"})();
         vi.advanceTimersByTime(500);
-        const stop = state.watch(f.subscriber, {name: "x"}, () => undefined);
+        const stop = state.watch(f.subscriber, () => undefined, {name: "x"});
         expect(f.subs).toHaveLength(1);
         stop();
         vi.advanceTimersByTime(1_000);
@@ -88,11 +88,11 @@ describe("GGChannelState", () => {
     test("keepLastStateMs shows the last state after the subscription closed, until it expires", () => {
         const f = fakeSubscriber();
         const state = counter({keepLastStateMs: 1_000});
-        const stop = state.watch(f.subscriber, {name: "x"}, () => undefined);
+        const stop = state.watch(f.subscriber, () => undefined, {name: "x"});
         f.subs[0].handlers.snapshot({count: 7});
         stop();
         expect(state.get(f.subscriber, {name: "x"})).toBe(7);
-        state.watch(f.subscriber, {name: "x"}, () => undefined)();
+        state.watch(f.subscriber, () => undefined, {name: "x"})();
         expect(f.subs).toHaveLength(2);
         expect(state.get(f.subscriber, {name: "x"})).toBe(7);
         vi.advanceTimersByTime(1_000);
@@ -102,9 +102,9 @@ describe("GGChannelState", () => {
     test("a subscription that ended for good is subscribed again by the next watcher", () => {
         const f = fakeSubscriber();
         const state = counter();
-        state.watch(f.subscriber, {name: "x"}, () => undefined);
+        state.watch(f.subscriber, () => undefined, {name: "x"});
         f.subs[0].state = "closed";
-        state.watch(f.subscriber, {name: "x"}, () => undefined);
+        state.watch(f.subscriber, () => undefined, {name: "x"});
         expect(f.subs).toHaveLength(2);
     });
 
@@ -112,9 +112,9 @@ describe("GGChannelState", () => {
         const f = fakeSubscriber();
         const state = counter({keepAliveMs: 1_000, keepLastStateMs: 1_000});
         const listener = vi.fn();
-        const stop = state.watch(f.subscriber, {name: "x"}, listener);
+        const stop = state.watch(f.subscriber, listener, {name: "x"});
         f.subs[0].handlers.snapshot({count: 1});
-        state.update(f.subscriber, {name: "x"}, prev => prev + 10);
+        state.update(f.subscriber, prev => prev + 10, {name: "x"});
         expect(state.get(f.subscriber, {name: "x"})).toBe(11);
         expect(listener).toHaveBeenCalledTimes(2);
         stop();

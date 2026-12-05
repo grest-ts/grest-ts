@@ -58,8 +58,8 @@ class Entry<S> {
  */
 export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
 
-    private readonly live = new Map<GGChannelSubscriber, Map<string, Entry<S>>>();
-    private readonly kept = new Map<GGChannelSubscriber, Map<string, {state: S, timer: ReturnType<typeof setTimeout>}>>();
+    /** Subscribed entries, those kept alive after their last watcher, and closed ones still showing their last state. */
+    private readonly entries = new Map<GGChannelSubscriber, Map<string, Entry<S>>>();
     private readonly hasParams: boolean;
     private readonly channel: C;
     private readonly options: GGChannelStateOptions<C, S>;
@@ -74,78 +74,64 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
     public use(subscriber: GGChannelSubscriber | undefined, ...params: ParamsArgs<C>): S {
         const key = this.keyOf(params[0]);
         const subscribe = useCallback(
-            (listener: () => void) => subscriber ? this.watch(subscriber, params[0], listener) : () => undefined,
+            (listener: () => void) => subscriber ? this.watch(subscriber, listener, ...params) : () => undefined,
             // `key` stands for params: a new object with the same fields must not resubscribe.
             // eslint-disable-next-line react-hooks/exhaustive-deps
             [subscriber, key],
         );
-        return useSyncExternalStore(subscribe, () => subscriber ? this.get(subscriber, params[0]) : this.options.initial);
+        return useSyncExternalStore(subscribe, () => subscriber ? this.stateOf(subscriber, key) : this.options.initial);
     }
 
     /** The state as `use` reads it, outside React. */
-    public get(subscriber: GGChannelSubscriber, params?: GGChannelParams<C>): S {
-        const key = this.keyOf(params);
-        const entry = this.live.get(subscriber)?.get(key);
-        if (entry) return entry.state;
-        return this.kept.get(subscriber)?.get(key)?.state ?? this.options.initial;
+    public get(subscriber: GGChannelSubscriber, ...params: ParamsArgs<C>): S {
+        return this.stateOf(subscriber, this.keyOf(params[0]));
     }
 
     /** A local change to the state while it is subscribed, e.g. dismissing an item; the next snapshot replaces it. */
-    public update(subscriber: GGChannelSubscriber, params: GGChannelParams<C> | undefined, updater: (prev: S) => S): void {
-        const entry = this.live.get(subscriber)?.get(this.keyOf(params));
-        if (entry) entry.set(updater(entry.state));
+    public update(subscriber: GGChannelSubscriber, updater: (prev: S) => S, ...params: ParamsArgs<C>): void {
+        const entry = this.entries.get(subscriber)?.get(this.keyOf(params[0]));
+        if (entry?.subscription) entry.set(updater(entry.state));
     }
 
     /** Drops every kept last state and closes subscriptions no component uses (kept alive), e.g. on sign-out. */
     public clear(): void {
-        for (const [subscriber, entries] of this.live) {
+        for (const [subscriber, entries] of this.entries) {
             for (const [key, entry] of entries) {
-                if (entry.listeners.size === 0) this.close(subscriber, key, entry);
+                if (entry.listeners.size > 0) continue;
+                clearTimeout(entry.closeTimer);
+                entry.subscription?.close();
+                this.drop(subscriber, key, entry);
             }
         }
-        for (const kept of this.kept.values()) {
-            for (const {timer} of kept.values()) clearTimeout(timer);
-        }
-        this.kept.clear();
+    }
+
+    /** What `use` does outside React: subscribed while any `listener` watches; the returned function stops this one. */
+    public watch(subscriber: GGChannelSubscriber, listener: () => void, ...params: ParamsArgs<C>): () => void {
+        const key = this.keyOf(params[0]);
+        let entries = this.entries.get(subscriber);
+        if (!entries) this.entries.set(subscriber, entries = new Map());
+        const entry = entries.get(key) ?? new Entry(this.options.initial);
+        entries.set(key, entry);
+        clearTimeout(entry.closeTimer);
+        entry.closeTimer = undefined;
+        // A subscription that ended for good (refused, the socket gave up) is tried again by the next component.
+        if (!entry.subscription || entry.subscription.state === "closed") this.subscribe(subscriber, entry, params[0]);
+        entry.listeners.add(listener);
+        return () => {
+            entry.listeners.delete(listener);
+            if (entry.listeners.size > 0) return;
+            const keepAliveMs = this.options.keepAliveMs ?? 0;
+            if (keepAliveMs > 0) entry.closeTimer = setTimeout(() => this.close(subscriber, key, entry), keepAliveMs);
+            else this.close(subscriber, key, entry);
+        };
     }
 
     private keyOf(params: unknown): string {
         return this.hasParams ? canonicalJson(params ?? null) : "";
     }
 
-    /** What `use` does outside React: subscribed while any `listener` watches; the returned function stops this one. */
-    public watch(subscriber: GGChannelSubscriber, params: GGChannelParams<C> | undefined, listener: () => void): () => void {
-        const key = this.keyOf(params);
-        let entries = this.live.get(subscriber);
-        if (!entries) this.live.set(subscriber, entries = new Map());
-        let entry = entries.get(key);
-        if (!entry) {
-            entry = new Entry(this.takeKept(subscriber, key));
-            entries.set(key, entry);
-        }
-        // A subscription that ended for good (refused, the socket gave up) is tried again by the next component.
-        if (!entry.subscription || entry.subscription.state === "closed") this.subscribe(subscriber, entry, params);
-        clearTimeout(entry.closeTimer);
-        entry.closeTimer = undefined;
-        entry.listeners.add(listener);
-        const held = entry;
-        return () => {
-            held.listeners.delete(listener);
-            if (held.listeners.size > 0) return;
-            const keepAliveMs = this.options.keepAliveMs ?? 0;
-            if (keepAliveMs > 0) held.closeTimer = setTimeout(() => this.close(subscriber, key, held), keepAliveMs);
-            else this.close(subscriber, key, held);
-        };
-    }
-
-    private takeKept(subscriber: GGChannelSubscriber, key: string): S {
-        const kept = this.kept.get(subscriber);
-        const hit = kept?.get(key);
-        if (!kept || !hit) return this.options.initial;
-        clearTimeout(hit.timer);
-        kept.delete(key);
-        if (kept.size === 0) this.kept.delete(subscriber);
-        return hit.state;
+    private stateOf(subscriber: GGChannelSubscriber, key: string): S {
+        return this.entries.get(subscriber)?.get(key)?.state ?? this.options.initial;
     }
 
     private subscribe(subscriber: GGChannelSubscriber, entry: Entry<S>, params: unknown): void {
@@ -157,22 +143,23 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
         entry.subscription = subscriber.subscribe(this.channel, ...args as GGChannelSubscribeArgs<C>);
     }
 
+    /** The subscription ends; its state stays for `keepLastStateMs` unless it is still the initial one. */
     private close(subscriber: GGChannelSubscriber, key: string, entry: Entry<S>): void {
         clearTimeout(entry.closeTimer);
         entry.subscription?.close();
-        const entries = this.live.get(subscriber);
+        entry.subscription = undefined;
+        const keepLastStateMs = this.options.keepLastStateMs ?? 0;
+        if (keepLastStateMs > 0 && entry.state !== this.options.initial) {
+            entry.closeTimer = setTimeout(() => this.drop(subscriber, key, entry), keepLastStateMs);
+        } else {
+            this.drop(subscriber, key, entry);
+        }
+    }
+
+    private drop(subscriber: GGChannelSubscriber, key: string, entry: Entry<S>): void {
+        const entries = this.entries.get(subscriber);
         if (entries?.get(key) !== entry) return;
         entries.delete(key);
-        if (entries.size === 0) this.live.delete(subscriber);
-        const keepLastStateMs = this.options.keepLastStateMs ?? 0;
-        if (keepLastStateMs <= 0 || entry.state === this.options.initial) return;
-        let kept = this.kept.get(subscriber);
-        if (!kept) this.kept.set(subscriber, kept = new Map());
-        const held = kept;
-        const timer = setTimeout(() => {
-            held.delete(key);
-            if (held.size === 0 && this.kept.get(subscriber) === held) this.kept.delete(subscriber);
-        }, keepLastStateMs);
-        held.set(key, {state: entry.state, timer});
+        if (entries.size === 0) this.entries.delete(subscriber);
     }
 }
