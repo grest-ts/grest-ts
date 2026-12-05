@@ -8,4 +8,10 @@ definePackage({
     targets: {node: true, browser: true},
     hasTests: true,
     extendsTestKit: true,
+    customExports: {
+        "./react": "./src/react/index.ts",
+    },
+    peerDependencies: {
+        "react": "^19",
+    },
 })

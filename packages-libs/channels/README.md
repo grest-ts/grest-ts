@@ -121,6 +121,8 @@ client.close()
   accepts), a revoke, `CHANNEL_INCOMPATIBLE` (the page is older or newer than the server), or the socket giving up for
   good (with the handshake's error, e.g. `NOT_AUTHORIZED`). They end the subscription. After the socket gave up, the
   next `subscribe` opens a new one.
+- **`onSubscriptionEnded(channel, error)`** in the client's config hears every such end once per channel + params,
+  before the listeners' `onError`: one place to tell the user the page is out of date, whichever view subscribed.
 - **Expiring credentials:** pass `beforeConnect` (it runs before every connect) and
   `reconnect: {onCredentialsRejected}`. When a handshake is refused with `NOT_AUTHORIZED`, the client calls it:
   refresh what `beforeConnect` returns, then resolve `true` to retry under the normal backoff. `false`, a throw, or
@@ -146,6 +148,37 @@ client.close()
 - An event published between the subscription going live and the snapshot read arrives even though the snapshot
   already contains it.
 - Replace or upsert; never increment.
+
+### React: `@grest-ts/channels/react`
+
+`GGChannelState` folds a channel into state that components share: every component using the same client and params
+gets one subscription and one state.
+
+```ts
+const orders = new GGChannelState(OrderListChannel, {
+    initial: [] as Order[],
+    on: {
+        snapshot: (_, {orders}) => orders,
+        upserted: (prev, order) => [...prev.filter(o => o.id !== order.id), order],
+        removed: (prev, {id}) => prev.filter(o => o.id !== id),
+    },
+    keepAliveMs: 30_000,        // keep subscribed this long after the last component unmounts (default 0)
+    keepLastStateMs: 600_000,   // show the last state again on return, until a new snapshot (default 0)
+})
+
+function OrderList({listId}: {listId: number}) {
+    const list = orders.use(client, {listId})    // pass `undefined` for the client to stay unsubscribed: `initial`
+    ...
+}
+orders.update(client, {listId}, prev => prev.filter(o => !o.archived))   // a local change; the next snapshot wins
+orders.clear()                                  // e.g. on sign-out: drop kept states, close kept-alive subscriptions
+```
+
+- **Reducers return the next state** from the previous one and the event; returning the same reference renders nothing.
+- **A subscription that ended for good** (refused, the socket gave up) is subscribed again by the next component that
+  uses it.
+- **Keep `keepLastStateMs` for state that is still true while stale** (a catalog), never for live readings.
+- `get` and `watch` do the same outside React.
 
 ## 3. Several instances, or sockets in their own service
 

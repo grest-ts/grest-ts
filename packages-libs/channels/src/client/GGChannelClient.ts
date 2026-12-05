@@ -52,6 +52,9 @@ export interface GGChannelSubscription {
 export type GGChannelClientConfig = Omit<GGWebSocketClientConfig<any>, "query"> & {
     /** Close the socket once no subscription has been open for this long; the next subscribe reopens it. Default: never. */
     closeWhenIdleMs?: number
+    /** Every subscription that ended for good, once per channel + params, before its listeners' `onError`: e.g. to
+     *  tell the user the page is out of date, whichever view subscribed. */
+    onSubscriptionEnded?: (channel: GGChannel<any, any, any, any>, error: ERROR<any, any>) => void
 };
 
 const RETRY_MIN_MS = 1_000;
@@ -127,14 +130,16 @@ export class GGChannelClient {
     private readonly byKey = new Map<string, Set<Wire>>();
     private readonly retries: boolean;
     private readonly closeWhenIdleMs?: number;
+    private readonly onSubscriptionEnded?: (channel: GGChannel<any, any, any, any>, error: ERROR<any, any>) => void;
     private idleTimer?: ReturnType<typeof setTimeout>;
     private outgoing?: any;
     private connection = 0;
     private nextId = 0;
     private readonly connectionCallbacks = new Set<(state: GGChannelConnectionState) => void>();
 
-    constructor(schema: GGChannelSchema, {closeWhenIdleMs, ...config}: GGChannelClientConfig = {}) {
+    constructor(schema: GGChannelSchema, {closeWhenIdleMs, onSubscriptionEnded, ...config}: GGChannelClientConfig = {}) {
         this.closeWhenIdleMs = closeWhenIdleMs;
+        this.onSubscriptionEnded = onSubscriptionEnded;
         const reconnect: GGReconnectConfig | false = config.reconnect === false
             ? false
             : {retryInitialConnect: true, ...(typeof config.reconnect === "object" ? config.reconnect : {})};
@@ -432,6 +437,7 @@ export class GGChannelClient {
 
     private failWire(wire: Wire, error: ERROR<any, any>): void {
         this.dropWire(wire);
+        this.onSubscriptionEnded?.(wire.channel, error);
         for (const listener of wire.listeners) {
             listener.setState("closed");
             if (listener.onError) listener.onError(error);
