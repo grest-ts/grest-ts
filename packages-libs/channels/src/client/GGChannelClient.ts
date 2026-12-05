@@ -437,7 +437,11 @@ export class GGChannelClient {
 
     private failWire(wire: Wire, error: ERROR<any, any>): void {
         this.dropWire(wire);
-        this.onSubscriptionEnded?.(wire.channel, error);
+        try {
+            this.onSubscriptionEnded?.(wire.channel, error);
+        } catch (hookError) {
+            console.error(`[GGChannelClient] ${wire.channel.name}: onSubscriptionEnded threw`, hookError);
+        }
         for (const listener of wire.listeners) {
             listener.setState("closed");
             if (listener.onError) listener.onError(error);

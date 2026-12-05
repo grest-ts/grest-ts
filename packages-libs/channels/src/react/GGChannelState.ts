@@ -90,7 +90,7 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
     /** A local change to the state while it is subscribed, e.g. dismissing an item; the next snapshot replaces it. */
     public update(subscriber: GGChannelSubscriber, updater: (prev: S) => S, ...params: ParamsArgs<C>): void {
         const entry = this.entries.get(subscriber)?.get(this.keyOf(params[0]));
-        if (entry?.subscription) entry.set(updater(entry.state));
+        if (entry?.subscription && entry.subscription.state !== "closed") entry.set(updater(entry.state));
     }
 
     /** Drops every kept last state and closes subscriptions no component uses (kept alive), e.g. on sign-out. */
@@ -99,7 +99,9 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
             for (const [key, entry] of entries) {
                 if (entry.listeners.size > 0) continue;
                 clearTimeout(entry.closeTimer);
-                entry.subscription?.close();
+                const subscription = entry.subscription;
+                entry.subscription = undefined;
+                subscription?.close();
                 this.drop(subscriber, key, entry);
             }
         }
@@ -140,14 +142,20 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
             handlers[name] = data => entry.set(reduce(entry.state, data));
         }
         const args: unknown[] = this.hasParams ? [params, handlers] : [handlers];
-        entry.subscription = subscriber.subscribe(this.channel, ...args as GGChannelSubscribeArgs<C>);
+        const subscription = subscriber.subscribe(this.channel, ...args as GGChannelSubscribeArgs<C>);
+        entry.subscription = subscription;
+        // Ended for good (refused, the socket gave up): a state kept from before must not pass for live.
+        subscription.onState(state => {
+            if (state === "closed" && entry.subscription === subscription) entry.set(this.options.initial);
+        });
     }
 
     /** The subscription ends; its state stays for `keepLastStateMs` unless it is still the initial one. */
     private close(subscriber: GGChannelSubscriber, key: string, entry: Entry<S>): void {
         clearTimeout(entry.closeTimer);
-        entry.subscription?.close();
+        const subscription = entry.subscription;
         entry.subscription = undefined;
+        subscription?.close();
         const keepLastStateMs = this.options.keepLastStateMs ?? 0;
         if (keepLastStateMs > 0 && entry.state !== this.options.initial) {
             entry.closeTimer = setTimeout(() => this.drop(subscriber, key, entry), keepLastStateMs);

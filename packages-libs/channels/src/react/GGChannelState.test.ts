@@ -12,16 +12,29 @@ const Counter = new GGChannel("counter", {
 
 /** A subscriber the test drives: each subscribe is recorded with its handlers, and can be ended or delivered to. */
 function fakeSubscriber() {
-    const subs: {params: unknown, handlers: Record<string, (data: unknown) => void>, state: GGChannelSubscriptionState}[] = [];
+    const subs: {
+        params: unknown
+        handlers: Record<string, (data: unknown) => void>
+        state: GGChannelSubscriptionState
+        end: () => void
+    }[] = [];
     const subscriber: GGChannelSubscriber = {
         subscribe: (_channel: unknown, params: unknown, handlers: Record<string, (data: unknown) => void>) => {
-            const sub = {params, handlers, state: "live" as GGChannelSubscriptionState};
+            const stateCallbacks = new Set<(state: GGChannelSubscriptionState) => void>();
+            const setState = (state: GGChannelSubscriptionState) => {
+                sub.state = state;
+                for (const callback of stateCallbacks) callback(state);
+            };
+            const sub = {params, handlers, state: "live" as GGChannelSubscriptionState, end: () => setState("closed")};
             subs.push(sub);
             const subscription: GGChannelSubscription = {
                 get state() { return sub.state; },
-                onState: () => () => undefined,
+                onState: callback => {
+                    stateCallbacks.add(callback);
+                    return () => { stateCallbacks.delete(callback); };
+                },
                 resync: () => undefined,
-                close: () => { sub.state = "closed"; },
+                close: () => setState("closed"),
             };
             return subscription;
         },
@@ -103,9 +116,23 @@ describe("GGChannelState", () => {
         const f = fakeSubscriber();
         const state = counter();
         state.watch(f.subscriber, () => undefined, {name: "x"});
-        f.subs[0].state = "closed";
+        f.subs[0].end();
         state.watch(f.subscriber, () => undefined, {name: "x"});
         expect(f.subs).toHaveLength(2);
+    });
+
+    test("a kept last state is dropped when the new subscription ends for good, rather than passing for live", () => {
+        const f = fakeSubscriber();
+        const state = counter({keepLastStateMs: 1_000});
+        const first = state.watch(f.subscriber, () => undefined, {name: "x"});
+        f.subs[0].handlers.snapshot({count: 7});
+        first();
+        const stop = state.watch(f.subscriber, () => undefined, {name: "x"});
+        expect(f.subs).toHaveLength(2);
+        expect(state.get(f.subscriber, {name: "x"})).toBe(7);
+        f.subs.at(-1)?.end();
+        expect(state.get(f.subscriber, {name: "x"})).toBe(0);
+        stop();
     });
 
     test("update changes the subscribed state locally; clear closes what only keep-alive held and drops kept states", () => {

@@ -204,6 +204,17 @@ describe("GGChannelClient", () => {
         expect(order).toEqual(["client items NOT_FOUND", "first", "second"]);
     });
 
+    test("a throwing onSubscriptionEnded doesn't keep the listeners from hearing the end", async () => {
+        const f = fakeSocket({onSubscriptionEnded: () => { throw new Error("hook failed"); }});
+        const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        f.subscribeAnswers.push({success: false, type: "NOT_FOUND"});
+        const onError = vi.fn();
+        f.client.subscribe(Items, {list: "a"}, {}, {onError});
+        await flush();
+        expect(onError).toHaveBeenCalledOnce();
+        errorLog.mockRestore();
+    });
+
     test("when the socket gives up for good every subscription ends with onError", async () => {
         const f = fakeSocket();
         const onError = vi.fn();
