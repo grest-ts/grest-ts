@@ -1,4 +1,4 @@
-import {FORBIDDEN, GGContractClass, IsNumber, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema";
+import {FORBIDDEN, GGContractClass, NOT_FOUND, IsNumber, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema";
 import {GG_WS_SOCKET, Message} from "@grest-ts/websocket/internal";
 import type {GGChannelBus, GGChannelBusHandlers, GGChannelBusMessage} from "../bus/GGChannelBus";
 import {GGChannel} from "../channel/GGChannel";
@@ -506,5 +506,32 @@ describe("GGChannelServer", () => {
         await tick();
         expect(c.frames).toEqual([]);
         expect(bus.subs.get(subjectOf(bus))!.closed).toBe(true);
+    });
+});
+
+describe("GGChannelServer.handle", () => {
+
+    const handled = () => Items.handle({resolve: (params: {list: string}) => ({key: params}), snapshot: () => ({ids: 1})});
+
+    test("a channel handled after construction is NOT_FOUND until then, then served", async () => {
+        const s = new GGChannelServer({bus: new TestBus(), principal: () => undefined});
+        await expect(connect(s).subscribe(1)).rejects.toBeInstanceOf(NOT_FOUND);
+        s.handle(handled());
+        const c = connect(s);
+        expect(await c.subscribe(1)).toEqual({key: KEY});
+        await tick();
+        expect(c.frames).toEqual([{type: "s", data: {i: 1, k: KEY, d: {ids: 1}}}]);
+    });
+
+    test("a channel handled twice throws, as at construction, and none of the call's handlers is added", async () => {
+        const s = new GGChannelServer({bus: new TestBus(), principal: () => undefined});
+        expect(() => s.handle(handled(), handled())).toThrow(/handled twice/);
+        await expect(connect(s).subscribe(1)).rejects.toBeInstanceOf(NOT_FOUND);
+        s.handle(handled());
+        expect(() => s.handle(handled())).toThrow(/handled twice/);
+    });
+
+    test("a server with remote hooks refuses handlers", () => {
+        expect(() => server(new TestBus()).server.handle(handled())).toThrow(/remote hooks/);
     });
 });

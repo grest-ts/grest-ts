@@ -83,6 +83,10 @@ How each piece behaves:
     With the socket server in its own service, the remote config takes `watch(channel, key)`; it runs there, on the
     socket service. Forwarding it to the service that owns the data would need start/stop leases across processes,
     so periodic work there (a health probe) belongs in a `GGJob`.
+- **Handlers added later:** `channels.handle(OrderNotesChannel.handle({...}))` adds them after construction, e.g.
+  from modules that compose after the server is built; `channels` may then be left out of the config. Until a channel
+  is handled, a subscribe to it is `NOT_FOUND`, as for an unknown one, which ends the subscription: handle every
+  channel before the server takes connections. A channel handled twice throws.
 - **`frame(key).event(data)`** validates and encodes where the data is produced; `publish(frames)` sends them.
   Publishing code depends on `GGChannelPublisher`: the `GGChannelServer`, or a `GGChannelRemotePublisher` when the
   sockets run in another service (§ 3).
@@ -103,7 +107,7 @@ sub.resync()                                          // a fresh snapshot now, f
 sub.close()
 client.subscribe(OrderListChannel, {listId}, handlers, {resyncEveryMs: 5 * 60_000})  // bound staleness: resync on a timer
 
-client.onConnection(state => ...)                     // "connected" | "disconnected" | "closed"
+client.onConnection(state => ...)                     // "connected" | "disconnected" | "idle" | "closed"
 client.reconnect()                                    // e.g. after switching account: every subscription resubscribes
 client.close()
 ```
@@ -117,6 +121,21 @@ client.close()
   accepts), a revoke, `CHANNEL_INCOMPATIBLE` (the page is older or newer than the server), or the socket giving up for
   good (with the handshake's error, e.g. `NOT_AUTHORIZED`). They end the subscription. After the socket gave up, the
   next `subscribe` opens a new one.
+- **Expiring credentials:** pass `beforeConnect` (it runs before every connect) and
+  `reconnect: {onCredentialsRejected}`. When a handshake is refused with `NOT_AUTHORIZED`, the client calls it:
+  refresh what `beforeConnect` returns, then resolve `true` to retry under the normal backoff. `false`, a throw, or
+  the next attempt refused again gives up for good, so every subscription ends with `NOT_AUTHORIZED` and
+  `onConnection` gets `"closed"`: send the user to sign in there. Without it, `NOT_AUTHORIZED` is final.
+
+  ```ts
+  const client = ChannelSocket.createClient({
+      beforeConnect: async () => ({url: "", middlewares: [bearer(await session.accessToken())]}),
+      reconnect: {onCredentialsRejected: () => session.refresh().then(() => true)},   // a failed refresh throws
+  })
+  client.onConnection(state => { if (state === "closed") goToSignIn() })
+  ```
+- **`closeWhenIdleMs`** closes the socket once no subscription has been open for that long (`onConnection` gets
+  `"idle"`); the next `subscribe` reopens it. For a client per tenant or workspace that may sit unused.
 - **Versions:** with `{version: {id, v}}` on a frame, the client drops an event for `id` older than the newest version
   it has seen for that `id`. With `snapshotVersions` on the channel, the snapshot's versions count too, so an event
   older than the snapshot is dropped as well. Two writers then can't regress an entity.

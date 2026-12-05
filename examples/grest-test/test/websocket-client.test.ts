@@ -335,6 +335,77 @@ describe("WebSocket createClient (production client)", () => {
     // beforeConnect — volatile params resolved on EVERY attempt (rotating creds)
     // ----------------------------------------------------------------------
 
+    describe("reconnect.onCredentialsRejected", () => {
+
+        function rotatingClient(onCredentialsRejected: (setToken: (t: string) => void) => Promise<boolean>) {
+            let token = "wrong"
+            const attempts: string[] = []
+            const closes: {reason: string, error?: Error}[] = []
+            const client = AuthedSocketApi.createClient({
+                reconnect: {initialDelayMs: 10, retryInitialConnect: true, onCredentialsRejected: () => onCredentialsRejected(t => { token = t })},
+                beforeConnect: () => {
+                    attempts.push(token)
+                    return {url: clientUrl("AuthedSocketApi"), middlewares: [{update: (outbound) => { outbound.headers["authorization"] = "Bearer " + token }}]}
+                },
+            })
+            client.onClose((reason, error) => closes.push({reason, error}))
+            return {client, attempts, closes}
+        }
+
+        test("true: the next attempt carries the refreshed credentials", async () => {
+            let refreshes = 0
+            const {client, attempts} = rotatingClient(async (setToken) => { refreshes++; setToken("secret-alice"); return true })
+            try {
+                await expect(client.connect()).rejects.toMatchObject({type: "NOT_AUTHORIZED"})
+                await vi.waitFor(() => expect(client.isConnected).toBe(true))
+                expect(await client.outgoing.whoAmI()).toEqual({username: "alice"})
+                expect(attempts).toEqual(["wrong", "secret-alice"])
+                expect(refreshes).toBe(1)
+            } finally {
+                await client.disconnect()
+            }
+        })
+
+        test.each([
+            ["false", async () => false],
+            ["a throw", async (): Promise<boolean> => { throw new Error("refresh token expired") }],
+        ])("%s: the client closes for good with the NOT_AUTHORIZED", async (_, refresh) => {
+            const {client, attempts, closes} = rotatingClient(refresh)
+            try {
+                await expect(client.connect()).rejects.toMatchObject({type: "NOT_AUTHORIZED"})
+                await vi.waitFor(() => expect(closes).toHaveLength(1))
+                expect(closes[0]).toMatchObject({reason: "unrecoverable", error: {type: "NOT_AUTHORIZED"}})
+                await wait(30)
+                expect(attempts).toEqual(["wrong"])
+            } finally {
+                await client.disconnect()
+            }
+        })
+
+        test("refused again right after a refresh: the client closes for good, without refreshing again", async () => {
+            let refreshes = 0
+            const {client, attempts, closes} = rotatingClient(async () => { refreshes++; return true })
+            try {
+                await expect(client.connect()).rejects.toMatchObject({type: "NOT_AUTHORIZED"})
+                await vi.waitFor(() => expect(closes.map(c => c.reason)).toEqual(["unrecoverable"]))
+                expect(refreshes).toBe(1)
+                expect(attempts).toEqual(["wrong", "wrong"])
+            } finally {
+                await client.disconnect()
+            }
+        })
+
+        test("a handler that throws before returning a promise closes the client too", async () => {
+            const {client, closes} = rotatingClient(() => { throw new Error("no session") })
+            try {
+                await expect(client.connect()).rejects.toMatchObject({type: "NOT_AUTHORIZED"})
+                await vi.waitFor(() => expect(closes.map(c => c.reason)).toEqual(["unrecoverable"]))
+            } finally {
+                await client.disconnect()
+            }
+        })
+    })
+
     describe("beforeConnect", () => {
 
         test("is the query source on first connect (server sees beforeConnect's value)", async () => {

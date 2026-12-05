@@ -225,6 +225,35 @@ describe("channels: one runtime does everything", () => {
         client.close()
     })
 
+    function refreshingClient(onCredentialsRejected: (setUser: (user: string) => void) => Promise<boolean>) {
+        let user = "nobody"
+        return ChannelSocket.createClient({
+            beforeConnect: () => ({
+                url: GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl(ChannelSocket.ws.name),
+                middlewares: [{update: (outbound) => { outbound.headers["x-channel-user"] = user }}],
+            }),
+            reconnect: {initialDelayMs: 10, onCredentialsRejected: () => onCredentialsRejected(next => { user = next })},
+        })
+    }
+
+    test("credentials refreshed after a refused handshake: the subscription goes live", async () => {
+        const client = refreshingClient(async (setUser) => { setUser("alice"); return true })
+        const sub = client.subscribe(OrderListChannel, {listId: 11}, {})
+        await vi.waitFor(() => expect(sub.state).toBe("live"))
+        client.close()
+    })
+
+    test("a refresh that fails ends every subscription with NOT_AUTHORIZED and closes the connection", async () => {
+        const client = refreshingClient(async () => false)
+        const states: string[] = []
+        client.onConnection(state => states.push(state))
+        const errors: string[] = []
+        const sub = client.subscribe(OrderListChannel, {listId: 11}, {}, {onError: e => errors.push(e.type)})
+        await vi.waitFor(() => expect(errors).toEqual(["NOT_AUTHORIZED"]))
+        expect(sub.state).toBe("closed")
+        expect(states).toEqual(["closed"])
+    })
+
     test("one wire subscription, many listeners: a later listener gets its own snapshot, closing one keeps the other", async () => {
         const client = ChannelSocket.createClient({url: GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl(ChannelSocket.ws.name)})
         const first: string[] = []

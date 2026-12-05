@@ -1,7 +1,8 @@
+import {sleep} from "@grest-ts/common";
 import {GGContractClass, IsArray, IsNumber, IsObject, IsString, NOT_AUTHORIZED} from "@grest-ts/schema";
 import {GGChannel} from "../channel/GGChannel";
 import type {GGChannelSchema} from "../schema/GGChannelSchema";
-import {GGChannelClient} from "./GGChannelClient";
+import {GGChannelClient, type GGChannelClientConfig, type GGChannelConnectionState} from "./GGChannelClient";
 
 const Items = new GGChannel("items", {
     events: new GGContractClass("ItemEvents", {added: {input: IsObject({id: IsNumber, title: IsString})}}),
@@ -12,7 +13,7 @@ const KEY = Items.keyOf({list: "a"});
 const added = (id: number, title: string, v?: number) => v === undefined ? {e: "added", d: {id, title}} : {e: "added", d: {id, title}, ver: {id, v}};
 
 /** A socket client the test drives: it records what the channel client sends and delivers frames on demand. */
-function fakeSocket() {
+function fakeSocket(config: GGChannelClientConfig = {}) {
     const sent: {method: string, data: any}[] = [];
     let frames: Record<string, (frame: any) => Promise<void>> = {};
     let setup: ((tools: any) => void) | undefined;
@@ -40,12 +41,13 @@ function fakeSocket() {
             disconnect("drop");
             setup?.({incoming: {on: (h: any) => { frames = h; }}, outgoing});
         },
-        close: () => close("manual"),
+        close: () => { closes++; close("manual"); },
     };
+    let closes = 0;
     let sockets = 0;
     const schema = {ws: {createClient: () => { sockets++; return socket; }}} as unknown as GGChannelSchema;
     return {
-        client: new GGChannelClient(schema),
+        client: new GGChannelClient(schema, config),
         sent,
         subscribeAnswers,
         frame: (type: string, data: unknown) => frames[type](data),
@@ -53,6 +55,7 @@ function fakeSocket() {
         giveUp: (error: Error) => close("retries-exhausted", error),
         drop: () => socket.forceReconnect(),
         sockets: () => sockets,
+        closes: () => closes,
     };
 }
 
@@ -332,5 +335,36 @@ describe("GGChannelClient", () => {
         await f.frame("s", {i: f.lastId(), k: ""});
         await f.frame("e", {t: "global", k: "", m: {e: "changed"}});
         expect(changes).toBe(1);
+    });
+
+    describe("closeWhenIdleMs", () => {
+
+        test("the socket closes once no subscription was open for that long, and the next subscribe reopens it", async () => {
+            const f = fakeSocket({closeWhenIdleMs: 20});
+            const states: GGChannelConnectionState[] = [];
+            f.client.onConnection(state => states.push(state));
+            const sub = f.client.subscribe(Items, {list: "a"}, {});
+            await flush();
+            sub.close();
+            await vi.waitFor(() => expect(f.closes()).toBe(1));
+            expect(states).toEqual(["connected", "idle"]);
+            expect(sub.state).toBe("closed");
+
+            const next = f.client.subscribe(Items, {list: "a"}, {});
+            await flush();
+            expect(f.sockets()).toBe(2);
+            expect(next.state).toBe("subscribing");
+            expect(states).toEqual(["connected", "idle", "connected"]);
+        });
+
+        test("a subscribe within the window keeps the socket", async () => {
+            const f = fakeSocket({closeWhenIdleMs: 20});
+            f.client.subscribe(Items, {list: "a"}, {}).close();
+            await flush();
+            f.client.subscribe(Items, {list: "b"}, {});
+            await sleep(40);
+            expect(f.closes()).toBe(0);
+            expect(f.sockets()).toBe(1);
+        });
     });
 });

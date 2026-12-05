@@ -42,7 +42,9 @@ service X ──(app's HTTP: publish {frames})──────> socket service
 ```
 
 In a single-runtime app both HTTP legs disappear: `GGChannelServer({channels, principal})` calls each channel's typed
-handler in-process, and services publish through the server directly (README § 1). README § 3 shows the split shape.
+handler in-process, and services publish through the server directly (README § 1). Handlers can also be added after
+construction (`server.handle(...)`), for modules that compose later; a subscribe before that is `NOT_FOUND`, the same
+as for an unknown channel, so the client treats it the same way. README § 3 shows the split shape.
 
 | Piece | Owner | Knows the event schemas? |
 |---|---|---|
@@ -225,6 +227,7 @@ overflow, per-connection caps) and its defaults; README § 4 covers publishing t
 | Old page against a new server | Invalid event → dropped, one rate-limited resync; invalid snapshot → `onError(CHANNEL_INCOMPATIBLE)`. |
 | Socket instance shuts down | Clients reconnect with jitter and resubscribe; `teardownSpreadMs` spreads the closes. |
 | The client's socket gives up for good | Every subscription ends with `onError` (the handshake's own error, e.g. `NOT_AUTHORIZED`); the next `subscribe` opens a new socket. |
+| The handshake's credentials expired | With `onCredentialsRejected`, the socket's reconnect loop waits for the refresh, then retries under its usual backoff. It lives in `@grest-ts/websocket`, not the channel client, because only that loop can hold the next attempt until the refresh settles. An attempt refused again right after a refresh is final: another refresh won't fix credentials the server refuses fresh, and the default `maxAttempts` (unbounded) would otherwise refresh forever. An attempt failing for another reason in between (the network) allows a new refresh. A refresh that fails is final, like `NOT_AUTHORIZED` without the option. |
 
 No periodic re-fetch is built in: a lost message is either detected (gap, dead connection, slow consumer, a
 publisher's `resync`) or was never sent (the dual write above).

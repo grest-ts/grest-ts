@@ -270,11 +270,18 @@ export class GGChannelRouter<TPrincipal> {
 
     private readonly byName = new Map<string, GGChannelHandled<TPrincipal>>();
 
-    constructor(channels: readonly GGChannelHandled<TPrincipal>[]) {
-        for (const channel of channels) {
-            if (this.byName.has(channel.name)) throw new Error(`Channel ${channel.name} is handled twice`);
-            this.byName.set(channel.name, channel);
+    constructor(channels: readonly GGChannelHandled<TPrincipal>[] = []) {
+        this.add(channels);
+    }
+
+    /** Throws for a channel already handled, adding none of them. */
+    public add(channels: readonly GGChannelHandled<TPrincipal>[]): void {
+        const names = new Set<string>();
+        for (const {name} of channels) {
+            if (this.byName.has(name) || names.has(name)) throw new Error(`Channel ${name} is handled twice`);
+            names.add(name);
         }
+        for (const channel of channels) this.byName.set(channel.name, channel);
     }
 
     public async resolve(channel: string, params: unknown, principal: TPrincipal): Promise<{key: GGChannelKey, tags?: Record<string, string>}> {
