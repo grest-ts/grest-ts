@@ -176,12 +176,15 @@ class Subject {
     public readonly name: string;
     public readonly channel: string;
     public readonly key: GGChannelKey;
+    /** A member's queue holds at least one event this big; 0 when the server doesn't handle the channel itself. */
+    public readonly maxMessageChars: number;
     public unwatch?: () => void;
 
-    constructor(name: string, channel: string, key: GGChannelKey, subscribe: (subject: Subject) => GGChannelBusSubscription) {
+    constructor(name: string, channel: string, key: GGChannelKey, maxMessageChars: number, subscribe: (subject: Subject) => GGChannelBusSubscription) {
         this.name = name;
         this.channel = channel;
         this.key = key;
+        this.maxMessageChars = maxMessageChars;
         this.sub = subscribe(this);
         this.keyJson = JSON.stringify(key);
         this.eventHead = '"t":' + JSON.stringify(channel) + ',"k":' + this.keyJson;
@@ -493,7 +496,7 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
         const name = this.subjectName(channel, key);
         let subject = this.subjects.get(name);
         if (subject) return subject;
-        const created = new Subject(name, channel, key, subject => this.config.bus.subscribe(name, {
+        const created = new Subject(name, channel, key, this.router?.maxMessageCharsOf(channel) ?? 0, subject => this.config.bus.subscribe(name, {
             message: message => this.onBusMessage(subject, message),
             gap: () => this.onBusGap(subject),
         }));
@@ -550,7 +553,7 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
                 // gives it only to listeners whose state the coming snapshot sets.
                 const queued = member.conn.lastMessage === seq ? '"r":1,' + part : part;
                 member.queueBytes += queued.length;
-                if (member.queueBytes > this.limits.maxQueuedBytes) {
+                if (member.queueBytes > Math.max(this.limits.maxQueuedBytes, subject.maxMessageChars)) {
                     member.overflow = true;
                     member.invalidated++;
                     member.forAll = true;
@@ -737,7 +740,14 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
 
     private send(conn: Connection, frame: string): void {
         if (!conn.socket.sendFrame(frame)) return;
-        if (conn.slowSince === undefined && conn.socket.bufferedAmount() > this.limits.highWaterBytes) this.markSlow(conn);
+        if (conn.slowSince === undefined && conn.socket.bufferedAmount() > this.highWaterBytes()) this.markSlow(conn);
+    }
+
+    /** Above the largest handled snapshot plus a full queue, so a raised channel's own sync can't mark its connection slow. */
+    private highWaterBytes(): number {
+        const {highWaterBytes, maxQueuedBytes} = this.limits;
+        if (!this.router) return highWaterBytes;
+        return Math.max(highWaterBytes, this.router.maxSnapshotChars + Math.max(maxQueuedBytes, this.router.maxMessageChars));
     }
 
     /** Stop sending events to a connection that can't keep up; resync its subscriptions one by one once it drains. */
@@ -757,7 +767,7 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
     }
 
     /** Waits until `bytes` more fit under the limit; closes the connection and returns false if that takes too long. */
-    private async drained(conn: Connection, bytes: number, limit = this.limits.highWaterBytes): Promise<boolean> {
+    private async drained(conn: Connection, bytes: number, limit = this.highWaterBytes()): Promise<boolean> {
         const start = Date.now();
         while (conn.socket.bufferedAmount() + bytes > limit && conn.socket.bufferedAmount() > 0) {
             if (conn.closed) return false;

@@ -29,10 +29,8 @@ export interface GGChannelDef<TEvents extends GGContractApiDefinition, TKey, TPa
      */
     snapshotVersions?: (snapshot: TSnapshot) => Iterable<{id: string | number, v: number}>
     /**
-     * Raise the size caps for this channel only (extensions share them). The defaults, `MAX_MESSAGE_CHARS` and
-     * `MAX_SNAPSHOT_CHARS`, are what `IsChannelFrame` / `IsChannelSnapshot` carry, so a raised channel must not travel
-     * through a contract using those; and its `GGChannelServer` needs `highWaterBytes` of at least `maxSnapshotChars`
-     * plus `maxQueuedBytes`, and `maxQueuedBytes` of at least `maxMessageChars`.
+     * Raise the size caps for this channel only (extensions share them); a `GGChannelServer` handling it sizes its
+     * buffers to fit. `IsChannelFrame` / `IsChannelSnapshot` keep the defaults: see the README, "Failures and limits".
      */
     limits?: {maxMessageChars?: number, maxSnapshotChars?: number}
 }
@@ -73,6 +71,8 @@ export interface GGChannelHandler<TKey, TParams, TSnapshot, TPrincipal> {
 /** A channel bound to its handler, untyped at the edges the socket server and backchannels see. */
 export interface GGChannelHandled<TPrincipal> {
     readonly name: string
+    readonly maxMessageChars: number
+    readonly maxSnapshotChars: number
     resolve(params: unknown, principal: TPrincipal): Promise<{key: GGChannelKey, tags?: Record<string, string>}>
     snapshot(key: GGChannelKey): Promise<GGChannelSnapshot>
     watch(key: GGChannelKey): (() => void) | void
@@ -245,6 +245,8 @@ export class GGChannel<
         if (this.snapshot && !handler.snapshot) throw new Error(`Channel ${this.name} has a snapshot schema: its handler needs snapshot()`);
         return {
             name: this.name,
+            maxMessageChars: this.maxMessageChars,
+            maxSnapshotChars: this.maxSnapshotChars,
             resolve: async (params, principal) => {
                 const parsed = (this.params ? GGContractExecutor.parseInput(this.params, params) : undefined) as TParams;
                 const grant = await handler.resolve(parsed, principal);
@@ -281,6 +283,9 @@ export class GGChannel<
 export class GGChannelRouter<TPrincipal> {
 
     private readonly byName = new Map<string, GGChannelHandled<TPrincipal>>();
+    /** The largest caps of the handled channels. */
+    public maxMessageChars = 0;
+    public maxSnapshotChars = 0;
 
     constructor(channels: readonly GGChannelHandled<TPrincipal>[] = []) {
         this.add(channels);
@@ -293,7 +298,16 @@ export class GGChannelRouter<TPrincipal> {
             if (this.byName.has(name) || names.has(name)) throw new Error(`Channel ${name} is handled twice`);
             names.add(name);
         }
-        for (const channel of channels) this.byName.set(channel.name, channel);
+        for (const channel of channels) {
+            this.byName.set(channel.name, channel);
+            this.maxMessageChars = Math.max(this.maxMessageChars, channel.maxMessageChars);
+            this.maxSnapshotChars = Math.max(this.maxSnapshotChars, channel.maxSnapshotChars);
+        }
+    }
+
+    /** The channel's event cap; 0 for a channel this router doesn't handle. */
+    public maxMessageCharsOf(channel: string): number {
+        return this.byName.get(channel)?.maxMessageChars ?? 0;
     }
 
     public async resolve(channel: string, params: unknown, principal: TPrincipal): Promise<{key: GGChannelKey, tags?: Record<string, string>}> {

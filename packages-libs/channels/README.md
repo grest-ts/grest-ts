@@ -308,8 +308,8 @@ subscription was live, so it is queued or delivered.
   `highWaterBytes` below a full snapshot plus `maxQueuedBytes`.
 - **A channel's own size caps:** an encoded event is capped at `MAX_MESSAGE_CHARS` (256 KiB) and a snapshot at
   `MAX_SNAPSHOT_CHARS` (1 MiB). `new GGChannel(name, {..., limits: {maxMessageChars, maxSnapshotChars}})` raises them for
-  that channel and its extensions. Its server then needs `highWaterBytes` of at least `maxSnapshotChars` plus
-  `maxQueuedBytes`, and `maxQueuedBytes` of at least `maxMessageChars`. `IsChannelFrame` / `IsChannelSnapshot` keep the
+  that channel and its extensions. A server handling it sizes itself to fit: that channel's queue holds at least one
+  of its events, and `highWaterBytes` rises to the largest snapshot plus a full queue. `IsChannelFrame` / `IsChannelSnapshot` keep the
   default caps, so such a channel can't travel through a socket service in another process (§ 3). Prefer a ping
   channel plus a paged HTTP fetch for state that grows.
 

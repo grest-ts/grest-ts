@@ -531,6 +531,39 @@ describe("GGChannelServer.handle", () => {
         expect(() => s.handle(handled())).toThrow(/handled twice/);
     });
 
+    test("a channel with raised caps: its queue holds one of its events, and its snapshot doesn't mark the connection slow", async () => {
+        const Big = new GGChannel("items", {
+            events: Items.events,
+            key: Items.key,
+            snapshot: Items.snapshot,
+            limits: {maxMessageChars: 2048, maxSnapshotChars: 8 * 1024 * 1024},
+        });
+        const reads: Deferred<{ids: number}>[] = [];
+        const s = new GGChannelServer({
+            bus: new TestBus(),
+            principal: () => undefined,
+            limits: {maxQueuedBytes: 40, resyncSpreadMs: 0},
+            channels: [Big.handle({
+                resolve: (params: {list: string}) => ({key: params}),
+                snapshot: () => { const d = deferred<{ids: number}>(); reads.push(d); return d.promise; },
+            })],
+        });
+        const c = connect(s);
+        await c.subscribe(1);
+        await tick();
+        await s.publish([Big.frame({list: "a"}).added({id: 1}), Big.frame({list: "a"}).added({id: 2})]);
+        reads[0].resolve({ids: 2});
+        await tick();
+        expect(reads).toHaveLength(1);
+        expect(c.types()).toEqual(["s", "q", "q"]);
+
+        c.state.buffered = 6 * 1024 * 1024;
+        await s.publish([Big.frame({list: "a"}).added({id: 3})]);
+        expect(c.types()).toEqual(["s", "q", "q", "e"]);
+        await s.publish([Big.frame({list: "a"}).added({id: 4})]);
+        expect(c.types()).toEqual(["s", "q", "q", "e", "e"]);
+    });
+
     test("a server with remote hooks refuses handlers", () => {
         expect(() => server(new TestBus()).server.handle(handled())).toThrow(/remote hooks/);
     });
