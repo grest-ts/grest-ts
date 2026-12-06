@@ -1,5 +1,6 @@
-import {callOn, GGTest} from "@grest-ts/testkit";
-import {VALIDATION_ERROR, SERVER_ERROR} from "@grest-ts/schema";
+import http from "node:http";
+import {callOn, GG_TEST_RUNNER, GGTest} from "@grest-ts/testkit";
+import {PAYLOAD_TOO_LARGE, VALIDATION_ERROR, SERVER_ERROR} from "@grest-ts/schema";
 import {FileUploadTestApi} from "../src/api/FileUploadTestApi";
 import {MainRuntime} from "../src/main";
 import {GGTestFile} from "@grest-ts/schema-file/testkit";
@@ -131,6 +132,26 @@ describe("File upload tests", async () => {
             .toBeError(VALIDATION_ERROR);
     }, 10_000); // 6MB upload can exceed the 5s default under full-suite parallel load
 
+    test('upload past the route\'s maxBodyBytes is refused as too large', async () => {
+        const largeImage = GGTestFile.random(9 * 1024 * 1024, 'large.png', 'image/png');
+
+        await api
+            .uploadImage({image: largeImage})
+            .toBeError(PAYLOAD_TOO_LARGE);
+    }, 10_000);
+
+    test('upload past the default cap is refused without being held in memory', async () => {
+        const before = process.memoryUsage().arrayBuffers;
+        let peak = before;
+        const sampler = setInterval(() => { peak = Math.max(peak, process.memoryUsage().arrayBuffers) }, 10);
+        try {
+            expect(await postMultipartStream("/api/file-upload-test/upload", "file", 200 * 1024 * 1024)).toBe(413);
+        } finally {
+            clearInterval(sampler);
+        }
+        expect(peak - before).toBeLessThan(150 * 1024 * 1024);
+    }, 30_000);
+
     // -------------------------------------------------
     // File nested inside a discriminated union
     // -------------------------------------------------
@@ -253,3 +274,33 @@ describe("File upload tests", async () => {
     });
 
 });
+
+// Streams a multipart body with one `size`-byte file part, reusing one buffer, so the client holds next to nothing.
+function postMultipartStream(path: string, field: string, size: number): Promise<number> {
+    const base = new URL(GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl("FileUploadTestApi"));
+    const boundary = "grest-test-boundary";
+    return new Promise((resolve, reject) => {
+        const req = http.request({
+            hostname: base.hostname,
+            port: Number(base.port),
+            path,
+            method: "POST",
+            headers: {"Content-Type": `multipart/form-data; boundary=${boundary}`, "Transfer-Encoding": "chunked"},
+        }, res => {
+            res.resume();
+            res.on("end", () => resolve(res.statusCode ?? 0));
+        });
+        req.on("error", reject);
+        req.write(`--${boundary}\r\nContent-Disposition: form-data; name="${field}"; filename="big.bin"\r\nContent-Type: application/octet-stream\r\n\r\n`);
+        const chunk = Buffer.alloc(1024 * 1024, 1);
+        let sent = 0;
+        const pump = () => {
+            while (sent < size) {
+                sent += chunk.length;
+                if (!req.write(chunk)) return void req.once("drain", pump);
+            }
+            req.end(`\r\n--${boundary}--\r\n`);
+        };
+        pump();
+    });
+}
