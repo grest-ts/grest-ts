@@ -1,6 +1,6 @@
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GGRawSocketContract, GGRawSocketContractDefinition} from "@grest-ts/schema";
-import {expandWireAlternatives, GGCookie} from "@grest-ts/http";
+import {DEFAULT_MAX_BODY_BYTES, expandWireAlternatives, GGCookie} from "@grest-ts/http";
 import {assertValidSocketPath} from "./socketPath";
 
 export interface GGRawWebSocketSchemaConfig<TDef> {
@@ -50,6 +50,6 @@ export class GGRawWebSocketSchema<TDef> {
         this.contract = contract;
         this.customClient = contract.customClient;
         this.protocols = contract.protocols ? Object.freeze([...contract.protocols]) : undefined;
-        this.maxFrameBytes = contract.maxFrameBytes;
+        this.maxFrameBytes = contract.maxFrameBytes ?? DEFAULT_MAX_BODY_BYTES;
     }
 }

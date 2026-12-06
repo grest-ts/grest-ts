@@ -10,8 +10,6 @@ export interface GGRawSocketContractDefinition {
     maxFrameBytes?: number
 }
 
-const DEFAULT_MAX_FRAME_BYTES = 1024 * 1024;
-
 /**
  * Byte-stream socket contract — sibling of GGDuplexContract. Documents only `connect`
  * (path/auth/query/connect-errors); the body is opaque bytes, so there are no message maps.
@@ -26,7 +24,7 @@ export class GGRawSocketContract<TDef extends GGRawSocketContractDefinition> {
     public readonly connect: GGContractFunction<TDef["connect"]>
     public readonly customClient: boolean
     public readonly protocols?: readonly string[]
-    public readonly maxFrameBytes: number
+    public readonly maxFrameBytes?: number
 
     constructor(name: string, def: TDef) {
         this.name = name;
@@ -34,8 +32,10 @@ export class GGRawSocketContract<TDef extends GGRawSocketContractDefinition> {
         this.connect = new GGContractFunction(def.connect);
         this.customClient = def.customClient === true;
         this.protocols = def.protocols;
-        this.maxFrameBytes = def.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES;
-        if (!Number.isInteger(this.maxFrameBytes) || this.maxFrameBytes <= 0) throw new Error(`${name}.maxFrameBytes must be a positive integer`);
+        this.maxFrameBytes = def.maxFrameBytes;
+        if (def.maxFrameBytes !== undefined && (!Number.isInteger(def.maxFrameBytes) || def.maxFrameBytes <= 0)) {
+            throw new Error(`${name}.maxFrameBytes must be a positive integer`);
+        }
         Object.freeze(this);
     }
 }

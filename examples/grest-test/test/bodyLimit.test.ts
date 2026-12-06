@@ -31,13 +31,15 @@ describe("HTTP request body size limit", () => {
         expect(((await res.json()) as any).success).toBe(true)
     })
 
-    test("over-default-limit body (declared Content-Length) → 413 PAYLOAD_TOO_LARGE", async () => {
+    test("over-default-limit body (declared Content-Length) → 413 PAYLOAD_TOO_LARGE, not logged as an error", async () => {
+        const cursor = await t.logs.cursor()
         const res = await postString("api/body-limit/echo-default", jsonOfSize(1024 * 1024 + 5000))
         expect(res.status).toBe(413)
         expect(await res.json()).toMatchObject({
             type: "PAYLOAD_TOO_LARGE",
             context: {displayMessage: `Request body exceeds the limit of ${1024 * 1024} bytes`},
         })
+        expect(await cursor.retrieve({minLevel: LogLevel.ERROR})).toEqual([])
     })
 
     test("chunked body with no Content-Length is still capped by the streaming counter", async () => {
@@ -85,13 +87,7 @@ describe("HTTP request body size limit", () => {
         const res = await postString("api/body-limit/echo-default", body, contentType)
         expect(res.status).toBe(422)
         expect(await res.json()).toMatchObject({type: "VALIDATION_ERROR", context: {displayMessage}})
-        expect((await cursor.retrieve()).filter(l => l.level === LogLevel.ERROR)).toEqual([])
-    })
-
-    test("an over-limit body isn't logged as an error", async () => {
-        const cursor = await t.logs.cursor()
-        expect((await postString("api/body-limit/echo-small", jsonOfSize(4096))).status).toBe(413)
-        expect((await cursor.retrieve()).filter(l => l.level === LogLevel.ERROR)).toEqual([])
+        expect(await cursor.retrieve({minLevel: LogLevel.ERROR})).toEqual([])
     })
 
     test("a method without input never reads its body", async () => {
