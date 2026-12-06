@@ -564,6 +564,36 @@ describe("GGChannelServer.handle", () => {
         expect(c.types()).toEqual(["s", "q", "q", "e", "e"]);
     });
 
+    test("a raised channel's queue holds an event at its cap, with the envelope a queued event adds", async () => {
+        const Padded = new GGChannel("items", {
+            events: new GGContractClass("PaddedEvents", {added: {input: IsObject({id: IsNumber, pad: IsString})}}),
+            key: Items.key,
+            snapshot: Items.snapshot,
+            limits: {maxMessageChars: 2048},
+        });
+        const reads: Deferred<{ids: number}>[] = [];
+        const s = new GGChannelServer({
+            bus: new TestBus(),
+            principal: () => undefined,
+            limits: {maxQueuedBytes: 40, resyncSpreadMs: 0},
+            channels: [Padded.handle({
+                resolve: (params: {list: string}) => ({key: params}),
+                snapshot: () => { const d = deferred<{ids: number}>(); reads.push(d); return d.promise; },
+            })],
+        });
+        const c = connect(s);
+        await c.subscribe(1);
+        await tick();
+        const pad = "x".repeat(2048 - JSON.stringify({e: "added", d: {id: 1, pad: ""}}).length);
+        const full = Padded.frame({list: "a"}).added({id: 1, pad});
+        expect(full.m?.length).toBe(2048);
+        await s.publish([full]);
+        reads[0].resolve({ids: 1});
+        await tick();
+        expect(reads).toHaveLength(1);
+        expect(c.types()).toEqual(["s", "q"]);
+    });
+
     test("a server with remote hooks refuses handlers", () => {
         expect(() => server(new TestBus()).server.handle(handled())).toThrow(/remote hooks/);
     });

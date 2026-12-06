@@ -747,7 +747,8 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
     private highWaterBytes(): number {
         const {highWaterBytes, maxQueuedBytes} = this.limits;
         if (!this.router) return highWaterBytes;
-        return Math.max(highWaterBytes, this.router.maxSnapshotChars + Math.max(maxQueuedBytes, queueRoomFor(this.router.maxMessageChars)));
+        const syncRoom = this.router.maxSnapshotChars + FRAME_ENVELOPE_CHARS + Math.max(maxQueuedBytes, queueRoomFor(this.router.maxMessageChars));
+        return Math.max(highWaterBytes, syncRoom);
     }
 
     /** Stop sending events to a connection that can't keep up; resync its subscriptions one by one once it drains. */
@@ -927,10 +928,11 @@ function withDeadline<T>(promise: Promise<T>, ms: number, message: string, timeo
 
 /** A queued event is its data plus `"m":`, a replay flag and headers (a traceparent): room for one of the largest. */
 function queueRoomFor(maxMessageChars: number): number {
-    return maxMessageChars === 0 ? 0 : maxMessageChars + QUEUED_EVENT_ENVELOPE_CHARS;
+    return maxMessageChars === 0 ? 0 : maxMessageChars + FRAME_ENVELOPE_CHARS;
 }
 
-const QUEUED_EVENT_ENVELOPE_CHARS = 4096;
+/** Room for what wraps a frame's data: its subscription id, key, flags and headers. */
+const FRAME_ENVELOPE_CHARS = 4096;
 
 function fitsSnapshot(settings: {highWaterBytes?: number, maxQueuedBytes?: number}): boolean {
     const {highWaterBytes, maxQueuedBytes} = {...DEFAULT_CHANNEL_LIMITS, ...settings};
