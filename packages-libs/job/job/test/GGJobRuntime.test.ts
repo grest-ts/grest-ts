@@ -35,17 +35,23 @@ describe("GGJobRunner in a GGTest runtime", () => {
     })
 
     test("t.jobs.start runs them on their schedule, and settings apply live", async () => {
+        await GGTest.clock.freeze()
         await t.jobs.start()
+        // Past the lock a failed run of an earlier test may still hold.
+        await GGTest.clock.advance(COUNTING.timeoutMs)
         const started = processed.length
-        await vi.waitFor(() => expect(processed.length).toBeGreaterThan(started + 1))
+        await GGTest.clock.advance(COUNTING.intervalMs)
+        await GGTest.clock.advance(COUNTING.intervalMs)
+        expect(processed.length).toBeGreaterThan(started + 1)
 
         await t.config.update(JobTestConfig.counting, {...COUNTING, enabled: false})
-        await sleep(100)
         const count = processed.length
-        await sleep(300)
+        await GGTest.clock.advance(COUNTING.intervalMs)
+        await GGTest.clock.advance(COUNTING.intervalMs)
         expect(processed.length).toBe(count)
 
         await t.config.update(JobTestConfig.counting, {...COUNTING, enabled: true})
-        await vi.waitFor(() => expect(processed.length).toBeGreaterThan(count))
+        await GGTest.clock.advance(COUNTING.intervalMs)
+        expect(processed.length).toBeGreaterThan(count)
     })
 })
