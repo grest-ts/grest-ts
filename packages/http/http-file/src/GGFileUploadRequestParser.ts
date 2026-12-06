@@ -1,11 +1,14 @@
 import type http from "http";
 import type {HttpMethod} from "@grest-ts/common";
-import {GGContractExecutor, GGContractMethod, GGSchemaBinaryData} from "@grest-ts/schema";
+import {GGContractExecutor, GGContractMethod, GGSchemaBinaryData, PAYLOAD_TOO_LARGE} from "@grest-ts/schema";
 import {ClientHttpRouteToRpcTransformServerConfig, applyRequestMiddleware} from "@grest-ts/http";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import Busboy from "busboy";
 
 type NonJsonDecoder = (raw: GGSchemaBinaryData) => Promise<unknown>;
+
+/** The cap on an upload's whole multipart body when its contract method sets no `maxBodyBytes`. */
+const DEFAULT_MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 export class GGFileUploadRequestParser {
 
@@ -54,15 +57,14 @@ export class GGFileUploadRequestParser {
 
         // Decode each binary part and set at its path in the parsed object
         const decodePromises: Promise<void>[] = [];
-        for (const {fieldName, buffer, filename, mimeType} of files) {
-            const decoder = this.findDecoder(fieldName);
+        for (const {path, blob, filename} of files) {
+            const decoder = this.findDecoder(path);
             if (!decoder) continue;
 
-            const blob = new Blob([new Uint8Array(buffer)], {type: mimeType});
-            const raw: GGSchemaBinaryData = {path: fieldName, blob, filename};
+            const raw: GGSchemaBinaryData = {path, blob, filename};
             decodePromises.push(
                 decoder(raw).then(value => {
-                    setAtPath(parsed, fieldName, value);
+                    setAtPath(parsed, path, value);
                 })
             );
         }
@@ -85,15 +87,24 @@ export class GGFileUploadRequestParser {
         return undefined;
     }
 
-    private parseBusboy(req: http.IncomingMessage): Promise<{
-        jsonStr: string | undefined,
-        files: { fieldName: string, buffer: Buffer, filename: string, mimeType: string }[]
-    }> {
+    private parseBusboy(req: http.IncomingMessage): Promise<{jsonStr: string | undefined, files: GGSchemaBinaryData[]}> {
+        const maxBytes = this.contract.maxBodyBytes ?? DEFAULT_MAX_UPLOAD_BYTES;
         return new Promise((resolve, reject) => {
             let jsonStr: string | undefined;
-            const files: { fieldName: string, buffer: Buffer, filename: string, mimeType: string }[] = [];
+            const files: GGSchemaBinaryData[] = [];
+            const busboy = Busboy({headers: req.headers, limits: {fieldSize: maxBytes}});
 
-            const busboy = Busboy({headers: req.headers});
+            let total = 0;
+            const count = (chunk: Buffer) => {
+                total += chunk.length;
+                if (total <= maxBytes) return;
+                // Past the cap the rest isn't parsed, but it's read to its end so the 413 reaches the client, through a
+                // proxy too.
+                req.off('data', count).unpipe(busboy).resume();
+                req.once('end', () => reject(new PAYLOAD_TOO_LARGE({displayMessage: `Upload exceeds the limit of ${maxBytes} bytes`})));
+            };
+            req.on('data', count);
+            req.on('error', reject);
 
             busboy.on('field', (fieldName: string, value: string) => {
                 if (fieldName === '__json') {
@@ -101,24 +112,14 @@ export class GGFileUploadRequestParser {
                 }
             });
 
-            busboy.on('file', (fieldName: string, stream: NodeJS.ReadableStream, info: { filename: string, encoding: string, mimeType: string }) => {
-                const chunks: Buffer[] = [];
-                stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+            // An application/octet-stream part with no filename is a file too.
+            busboy.on('file', (fieldName: string, stream: NodeJS.ReadableStream, info: { filename?: string, encoding: string, mimeType: string }) => {
+                const chunks: Buffer<ArrayBuffer>[] = [];
+                stream.on('data', (chunk: Buffer<ArrayBuffer>) => chunks.push(chunk));
                 stream.on('end', () => {
                     // Busboy decodes filenames as Latin-1, but browsers send UTF-8.
-                    // Re-decode from Latin-1 bytes back to UTF-8.
-                    let filename = info.filename;
-                    try {
-                        const latin1 = Buffer.from(filename, 'latin1');
-                        const utf8 = latin1.toString('utf-8');
-                        if (utf8 !== filename) filename = utf8;
-                    } catch {}
-                    files.push({
-                        fieldName,
-                        buffer: Buffer.concat(chunks),
-                        filename,
-                        mimeType: info.mimeType
-                    });
+                    const filename = info.filename && Buffer.from(info.filename, 'latin1').toString('utf-8');
+                    files.push({path: fieldName, blob: new Blob(chunks, {type: info.mimeType}), filename});
                 });
             });
 

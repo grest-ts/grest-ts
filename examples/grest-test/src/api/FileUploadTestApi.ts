@@ -1,6 +1,6 @@
 import {GGHttpSchema} from "@grest-ts/http"
 import {GGFileUpload, GGFileDownload} from "@grest-ts/http-file"
-import {GGContractClass, IsArray, IsLiteral, IsNumber, IsObject, IsString, IsUnion, GG_NO_PERMISSIONS } from "@grest-ts/schema";
+import {GGContractClass, IsArray, IsLiteral, IsNumber, IsObject, IsString, IsUnion, GG_NO_PERMISSIONS, PAYLOAD_TOO_LARGE } from "@grest-ts/schema";
 import {IsFile} from "@grest-ts/schema-file";
 
 // ---------------------------------------------------------
@@ -108,7 +108,9 @@ export const FileUploadTestApiContract = new GGContractClass("FileUploadTestApi"
     uploadImage: {
         input: IsUploadImageRequest,
         success: IsUploadImageResponse,
-        permission: GG_NO_PERMISSIONS
+        errors: [PAYLOAD_TOO_LARGE],
+        permission: GG_NO_PERMISSIONS,
+        maxBodyBytes: 8 * 1024 * 1024
     },
     uploadViaUnion: {
         input: IsUploadViaUnionRequest,
