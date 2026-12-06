@@ -11,7 +11,7 @@ import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GG_COOKIE_WRITES} from "../schema/GGCookie";
 import {GGHttpServer} from "./GGHttpServer";
 import {GGLog} from "@grest-ts/logger";
-import {contractMethodCall} from "./contractMethodCall";
+import {contractMethodCall, isServerFault} from "./contractMethodCall";
 import {markRefusal} from "./refusal";
 import {abortedOnClose, GGCall} from "./GGCall";
 import {wireChallengeOf} from "../schema/GGWireContextKey.node.js";
@@ -117,7 +117,7 @@ function setupRoutes<TContract extends GGContractApiDefinition>(
                     rpcResult = ERROR.fromUnknown(unlisted)
                     await requestParser.sendResponse(res, rpcResult)
                 })
-                GGLog.error(httpSchema, rpcResult)
+                if (isServerFault(rpcResult)) GGLog.error(httpSchema, rpcResult)
             }
             return rpcResult.type
         }, `${httpSchema.name}.${methodName}`, {api: httpSchema.name, method: codec.path})

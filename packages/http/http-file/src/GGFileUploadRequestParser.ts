@@ -1,7 +1,7 @@
 import type http from "http";
 import type {HttpMethod} from "@grest-ts/common";
-import {GGContractExecutor, GGContractMethod, GGSchemaBinaryData, PAYLOAD_TOO_LARGE} from "@grest-ts/schema";
-import {ClientHttpRouteToRpcTransformServerConfig, applyRequestMiddleware} from "@grest-ts/http";
+import {GGContractExecutor, GGContractMethod, GGSchemaBinaryData, PAYLOAD_TOO_LARGE, VALIDATION_ERROR} from "@grest-ts/schema";
+import {ClientHttpRouteToRpcTransformServerConfig, applyRequestMiddleware, bodyEndedEarly} from "@grest-ts/http";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import Busboy from "busboy";
 
@@ -53,7 +53,7 @@ export class GGFileUploadRequestParser {
     private async parseMultipartBody(req: http.IncomingMessage): Promise<unknown> {
         const {jsonStr, files} = await this.parseBusboy(req);
 
-        const parsed = jsonStr ? JSON.parse(jsonStr) : {};
+        const parsed = jsonStr ? parseJsonPart(jsonStr) : {};
 
         // Decode each binary part and set at its path in the parsed object
         const decodePromises: Promise<void>[] = [];
@@ -90,9 +90,17 @@ export class GGFileUploadRequestParser {
     private parseBusboy(req: http.IncomingMessage): Promise<{jsonStr: string | undefined, files: GGSchemaBinaryData[]}> {
         const maxBytes = this.contract.maxBodyBytes ?? DEFAULT_MAX_UPLOAD_BYTES;
         return new Promise((resolve, reject) => {
+            // A request the client dropped before this read began emits nothing more.
+            if (req.destroyed) return reject(bodyEndedEarly());
             let jsonStr: string | undefined;
             const files: GGSchemaBinaryData[] = [];
-            const busboy = Busboy({headers: req.headers, limits: {fieldSize: maxBytes}});
+            let busboy: Busboy.Busboy;
+            try {
+                busboy = Busboy({headers: req.headers, limits: {fieldSize: maxBytes}});
+            } catch {
+                // Busboy throws on a content type it can't parse: not multipart, or no boundary.
+                throw new VALIDATION_ERROR([], {displayMessage: "Upload body is not multipart/form-data"});
+            }
 
             let total = 0;
             const count = (chunk: Buffer) => {
@@ -104,7 +112,7 @@ export class GGFileUploadRequestParser {
                 req.once('end', () => reject(new PAYLOAD_TOO_LARGE({displayMessage: `Upload exceeds the limit of ${maxBytes} bytes`})));
             };
             req.on('data', count);
-            req.on('error', reject);
+            req.on('error', () => reject(bodyEndedEarly()));
 
             busboy.on('field', (fieldName: string, value: string) => {
                 if (fieldName === '__json') {
@@ -124,10 +132,18 @@ export class GGFileUploadRequestParser {
             });
 
             busboy.on('finish', () => resolve({jsonStr, files}));
-            busboy.on('error', reject);
+            busboy.on('error', () => reject(new VALIDATION_ERROR([], {displayMessage: "Upload body is not valid multipart/form-data"})));
 
             req.pipe(busboy);
         });
+    }
+}
+
+function parseJsonPart(jsonStr: string): unknown {
+    try {
+        return JSON.parse(jsonStr);
+    } catch {
+        throw new VALIDATION_ERROR([], {displayMessage: "Upload's __json part is not valid JSON"});
     }
 }
 

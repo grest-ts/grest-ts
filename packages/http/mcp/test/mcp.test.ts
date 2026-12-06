@@ -233,12 +233,15 @@ describe("MCP 2026-07-28 over HTTP", () => {
         expect((await call("clock_echo", {text: big})).result.content[0].text).toHaveLength(big.length + 2)
         const tooBig = await post("tools/call", {params: {name: "clock_echo", arguments: {text: "x".repeat(2 * 1024 * 1024 + 70_000)}}})
         expect(tooBig.status).toBe(413)
-        expect(await json(tooBig)).toEqual({error: "PAYLOAD_TOO_LARGE", message: "PAYLOAD_TOO_LARGE"})
+        expect(await json(tooBig)).toEqual({error: "PAYLOAD_TOO_LARGE", message: `Request body exceeds the limit of ${2 * 1024 * 1024 + 64 * 1024} bytes`})
         expect((await call("clock_length", {text: "x".repeat(200)})).result.content).toEqual([{type: "text", text: "200"}])
-        for (const text of ["x".repeat(300), "x".repeat(70_000)]) {
+        for (const [text, message] of [
+            ["x".repeat(300), "clock_length's arguments exceed its limit of 256 bytes"],
+            ["x".repeat(70_000), `Request body exceeds the limit of ${256 + 64 * 1024} bytes`],
+        ]) {
             const overOwn = await post("tools/call", {params: {name: "clock_length", arguments: {text}}})
             expect(overOwn.status).toBe(413)
-            expect(await json(overOwn)).toEqual({error: "PAYLOAD_TOO_LARGE", message: "PAYLOAD_TOO_LARGE"})
+            expect(await json(overOwn)).toEqual({error: "PAYLOAD_TOO_LARGE", message})
         }
     })
 

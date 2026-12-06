@@ -58,6 +58,17 @@ describe("WebSocket extendable schemas (pooled path)", () => {
         }
     })
 
+    test("the shared socket takes the largest frame cap of its siblings, though the first bound has the default", async () => {
+        const messaging = MessagingSocket.createClient({url: chatUrl()})
+        await messaging.connect()
+        try {
+            const text = "t".repeat(2 * 1024 * 1024)
+            expect(await messaging.outgoing.send({text})).toEqual({echoed: text})
+        } finally {
+            await messaging.disconnect()
+        }
+    })
+
     test("two extended clients share exactly one physical socket", async () => {
         GGSocketPool.__clearForTesting()
 

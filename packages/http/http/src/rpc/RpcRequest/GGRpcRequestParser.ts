@@ -1,6 +1,6 @@
 import type http from "http";
 import type {HttpMethod} from "@grest-ts/common";
-import {GGContractExecutor, GGContractMethod, PAYLOAD_TOO_LARGE} from "@grest-ts/schema";
+import {ERROR, GGContractExecutor, GGContractMethod, PAYLOAD_TOO_LARGE, VALIDATION_ERROR} from "@grest-ts/schema";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {ClientHttpRouteToRpcTransformServerConfig} from "../../schema/GGHttpSchema";
 import {applyRequestMiddleware} from "../../server/applyRequestMiddleware";
@@ -80,24 +80,32 @@ export class GGRpcRequestParser {
     }
 
     private async parseBody(req: http.IncomingMessage): Promise<unknown> {
+        // A method without input never sees its body, so it's not read: it can't fail on one.
+        if (!this.contract.input) return void req.resume()
         const contentType = req.headers['content-type'] || ''
-        const isMultipart = contentType.toLowerCase().startsWith('multipart/form-data')
-        if (isMultipart) {
-            throw new Error("Received multipart request on a JSON-only route. Use GGRpc.MULTIPART_POST for routes with file uploads.")
-        } else {
-            const rawBody = await readBody(req, this.contract.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES)
-            if (rawBody && rawBody.length > 0) {
-                return JSON.parse(rawBody.toString('utf-8'))
-            } else {
-                return undefined
-            }
+        if (contentType.toLowerCase().startsWith('multipart/form-data')) {
+            throw new VALIDATION_ERROR([], {displayMessage: "This route takes a JSON body, not multipart/form-data"})
+        }
+        const rawBody = await readBody(req, this.contract.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES)
+        if (rawBody.length === 0) return undefined
+        try {
+            return JSON.parse(rawBody.toString('utf-8'))
+        } catch {
+            throw new VALIDATION_ERROR([], {displayMessage: "Request body is not valid JSON"})
         }
     }
 }
 
-/** The request body; PAYLOAD_TOO_LARGE past `maxBytes`. */
+/** A body the client stopped sending part way, by hanging up: unreadable, and the client's doing. */
+export function bodyEndedEarly(): ERROR<"VALIDATION_ERROR", unknown> {
+    return new VALIDATION_ERROR([], {displayMessage: "The request body ended before it was complete"})
+}
+
+/** The request body; PAYLOAD_TOO_LARGE past `maxBytes`, VALIDATION_ERROR when the client hangs up before its end. */
 export function readBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
     return new Promise((resolve, reject) => {
+        // A request the client dropped before this read began (a slow wire ran first) emits nothing more.
+        if (req.destroyed) return reject(bodyEndedEarly())
         const chunks: Buffer[] = []
         let total = 0
         req.on('data', (chunk: Buffer) => {
@@ -109,9 +117,9 @@ export function readBody(req: http.IncomingMessage, maxBytes: number): Promise<B
             else chunks.push(chunk)
         })
         req.on('end', () => {
-            if (total > maxBytes) reject(new PAYLOAD_TOO_LARGE({debugMessage: `Request body exceeds limit of ${maxBytes} bytes`}))
+            if (total > maxBytes) reject(new PAYLOAD_TOO_LARGE({displayMessage: `Request body exceeds the limit of ${maxBytes} bytes`}))
             else resolve(Buffer.concat(chunks))
         })
-        req.on('error', reject)
+        req.on('error', () => reject(bodyEndedEarly()))
     })
 }

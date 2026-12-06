@@ -36,6 +36,7 @@ describe("raw socket (GGRawWebSocketSchema)", () => {
         send(data: string): void
         next(): Promise<string>
         close(): void
+        closeCode: Promise<number>
     }
 
     /**
@@ -50,6 +51,7 @@ describe("raw socket (GGRawWebSocketSchema)", () => {
     ): Promise<RawConn> =>
         new Promise<RawConn>((resolve, reject) => {
             const ws = new WebSocket(rawUrl(room === null ? undefined : room))
+            const closeCode = new Promise<number>(res => ws.on("close", (code: number) => res(code)))
             let open = false
             let settled = false
             const inbox: string[] = []
@@ -79,6 +81,7 @@ describe("raw socket (GGRawWebSocketSchema)", () => {
                                 else waiter = res
                             }),
                             close: () => ws.close(),
+                            closeCode,
                         })
                     } else if (text.startsWith(HANDSHAKE_ERR + DELIM)) {
                         settled = true
@@ -104,6 +107,14 @@ describe("raw socket (GGRawWebSocketSchema)", () => {
         } finally {
             conn.close()
         }
+    })
+
+    test("a frame past the contract's maxFrameBytes (1 MiB default) closes the connection with 1009", async () => {
+        const conn = await openRaw("secret-alice")
+        conn.send("x".repeat(1024 * 1024))
+        expect(await conn.next()).toBe(`alice@room1:${"x".repeat(1024 * 1024)}`)
+        conn.send("x".repeat(1024 * 1024 + 1))
+        expect(await conn.closeCode).toBe(1009)
     })
 
     test("a different valid token authenticates as that user", async () => {

@@ -172,6 +172,11 @@ export const MyApiContract = new GGContractClass("MyApi", {
 })
 ```
 
+The body is capped by the method's `maxBodyBytes`, 1 MiB when unset; past it the call fails with `PAYLOAD_TOO_LARGE`
+(413). A body that isn't valid JSON, or a multipart body on a JSON route, fails with `VALIDATION_ERROR` (422). A method
+without `input` never reads its body. Neither failure, nor a refused wire or a client hanging up mid-body, is logged
+as a server error.
+
 ## Permissions
 
 Contract methods may declare a `permission`. The framework gates every request against the declared permission **before the handler runs**, so missing or wrong scopes can never reach service code. The caller's scopes come from the **wires** the schema lists in `use: [...]` (see "Authentication & Context" below) — a smart wire verifies the credential and exposes the caller's grants via its `permissions()` resolver. There is no separate `.usePermissions(...)` step and no auth-middleware chain; the schema's wires ARE the source of scopes.

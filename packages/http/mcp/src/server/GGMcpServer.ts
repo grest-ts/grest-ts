@@ -255,7 +255,7 @@ class McpEndpoint {
         // The body may be over the tool's limit by the envelope; its arguments, as over HTTP, may not.
         const limit = tool.tool.def.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
         if (bodyBytes > limit && Buffer.byteLength(JSON.stringify(args ?? {})) > limit) {
-            throw new PAYLOAD_TOO_LARGE({debugMessage: `${name}'s arguments exceed its limit of ${limit} bytes`});
+            throw new PAYLOAD_TOO_LARGE({displayMessage: `${name}'s arguments exceed its limit of ${limit} bytes`});
         }
 
         const send = (message: JsonObject) => {

@@ -7,6 +7,7 @@ import {GGRawWebSocketSchema} from "../schema/GGRawWebSocketSchema"
 import {GGSocketServer, type GGWsUpgrade} from "./GGSocketServer"
 import {GGConnectQuery, GGRawSocketContractDefinition} from "@grest-ts/schema"
 import {SocketServerConfig, prepareSocketServer} from "./prepareSocketServer"
+import {DEFAULT_MAX_BODY_BYTES} from "@grest-ts/http"
 
 export type GGRawWebSocketHandler<TDef extends GGRawSocketContractDefinition> = (
     socket: GGRawSocket,
@@ -30,6 +31,7 @@ export function startRawWebSocketServer(
         raw: true,
         customClient: schema.customClient,
         protocols: schema.protocols,
+        maxFrameBytes: schema.contract.maxFrameBytes ?? DEFAULT_MAX_BODY_BYTES,
     })
 
     socketServer.onConnection(async (socket, queryArgs, upgrade): Promise<void> => {

@@ -27,6 +27,12 @@ export interface GGContractMethodCallConfig {
 /** Runs one call of a contract method once its transport has read the request and run its middleware. Never throws. */
 export type GGContractMethodCall = (rawInput: unknown) => Promise<OK<unknown> | ERROR<string, unknown>>
 
+/** Whether a failed call is logged as the server's error: a SERVER_ERROR, or an error carrying debug context. A client's
+ *  own mistake (a refused wire, a body too large or unreadable, an invalid input) isn't. */
+export function isServerFault(error: ERROR<string, unknown>): boolean {
+    return error.hasDebugContext() || error instanceof SERVER_ERROR;
+}
+
 /**
  * The pipeline every transport runs a contract method through: the wires' scopes, input validation, the authority,
  * then the implementation. Throws at construction when the implementation lacks the method.
@@ -64,7 +70,7 @@ export function contractMethodCall(config: GGContractMethodCallConfig): GGContra
         } catch (error: unknown) {
             const failed: ERROR<string, unknown> = ERROR.fromUnknown(error);
             if (!ranImplementation) markRefusal(failed);
-            if (failed instanceof SERVER_ERROR || (failed as ERROR<string, unknown>).hasDebugContext()) GGLog.error(logAs, failed);
+            if (isServerFault(failed)) GGLog.error(logAs, failed);
             result = failed;
         }
         if (GG_METRICS.has()) {

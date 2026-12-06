@@ -71,15 +71,14 @@ Fixed: HTTP servers stop taking requests and drain before business services are 
 - Document idempotent handlers and a DLQ.
 - Longer term, add an outbox helper for "DB write + publish".
 
-## 5. WebSocket: no backpressure, no `maxPayload`, no reconnect jitter, no cross-instance fan-out
+## 5. WebSocket: no backpressure, no reconnect jitter, no cross-instance fan-out
 
-**Where:** `packages/http/websocket/src/adapter/NodeSocketAdapter.ts:22-23` (`ws.send` with no `bufferedAmount` check), `server/GGSocketServer.ts:193` (no `maxPayload`, so the `ws` default of 100 MiB applies), `:177` (process-local `activeSockets`), `:223-227` (closes every socket at once), `src/client/reconnectConnector.ts:304-307` (500 ms ×2, 30 s cap, no jitter)
+**Where:** `packages/http/websocket/src/adapter/NodeSocketAdapter.ts:22-23` (`ws.send` with no `bufferedAmount` check), `server/GGSocketServer.ts:177` (process-local `activeSockets`), `:223-227` (closes every socket at once), `src/client/reconnectConnector.ts:304-307` (500 ms ×2, 30 s cap, no jitter)
 
-**Breaks:** slow or hostile clients grow server memory without bound. Every deploy causes a synchronized reconnect storm. There's no way to push to a user connected to another instance.
+**Breaks:** slow clients grow server memory without bound. Every deploy causes a synchronized reconnect storm. There's no way to push to a user connected to another instance.
 
 **Fix:**
 - Add a `bufferedAmount` high-water mark per socket that drops or closes past the limit.
-- Set a sensible default `maxPayload`, configurable per schema.
 - Add full jitter to reconnects, and stagger closes on teardown.
 - Document or provide a cross-instance broadcast pattern via `@grest-ts/events`.
 
