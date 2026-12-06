@@ -176,15 +176,15 @@ class Subject {
     public readonly name: string;
     public readonly channel: string;
     public readonly key: GGChannelKey;
-    /** A member's queue holds at least one event this big; 0 when the server doesn't handle the channel itself. */
-    public readonly maxMessageChars: number;
+    /** A member's queue holds at least this much: one of its largest events; 0 when the server doesn't handle the channel. */
+    public readonly minQueueChars: number;
     public unwatch?: () => void;
 
-    constructor(name: string, channel: string, key: GGChannelKey, maxMessageChars: number, subscribe: (subject: Subject) => GGChannelBusSubscription) {
+    constructor(name: string, channel: string, key: GGChannelKey, minQueueChars: number, subscribe: (subject: Subject) => GGChannelBusSubscription) {
         this.name = name;
         this.channel = channel;
         this.key = key;
-        this.maxMessageChars = maxMessageChars;
+        this.minQueueChars = minQueueChars;
         this.sub = subscribe(this);
         this.keyJson = JSON.stringify(key);
         this.eventHead = '"t":' + JSON.stringify(channel) + ',"k":' + this.keyJson;
@@ -496,7 +496,7 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
         const name = this.subjectName(channel, key);
         let subject = this.subjects.get(name);
         if (subject) return subject;
-        const created = new Subject(name, channel, key, this.router?.maxMessageCharsOf(channel) ?? 0, subject => this.config.bus.subscribe(name, {
+        const created = new Subject(name, channel, key, queueRoomFor(this.router?.maxMessageCharsOf(channel) ?? 0), subject => this.config.bus.subscribe(name, {
             message: message => this.onBusMessage(subject, message),
             gap: () => this.onBusGap(subject),
         }));
@@ -553,7 +553,7 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
                 // gives it only to listeners whose state the coming snapshot sets.
                 const queued = member.conn.lastMessage === seq ? '"r":1,' + part : part;
                 member.queueBytes += queued.length;
-                if (member.queueBytes > Math.max(this.limits.maxQueuedBytes, subject.maxMessageChars)) {
+                if (member.queueBytes > Math.max(this.limits.maxQueuedBytes, subject.minQueueChars)) {
                     member.overflow = true;
                     member.invalidated++;
                     member.forAll = true;
@@ -747,7 +747,7 @@ export class GGChannelServer<TPrincipal = unknown> implements GGChannelPublisher
     private highWaterBytes(): number {
         const {highWaterBytes, maxQueuedBytes} = this.limits;
         if (!this.router) return highWaterBytes;
-        return Math.max(highWaterBytes, this.router.maxSnapshotChars + Math.max(maxQueuedBytes, this.router.maxMessageChars));
+        return Math.max(highWaterBytes, this.router.maxSnapshotChars + Math.max(maxQueuedBytes, queueRoomFor(this.router.maxMessageChars)));
     }
 
     /** Stop sending events to a connection that can't keep up; resync its subscriptions one by one once it drains. */
@@ -924,6 +924,13 @@ function withDeadline<T>(promise: Promise<T>, ms: number, message: string, timeo
     });
     return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
 }
+
+/** A queued event is its data plus `"m":`, a replay flag and headers (a traceparent): room for one of the largest. */
+function queueRoomFor(maxMessageChars: number): number {
+    return maxMessageChars === 0 ? 0 : maxMessageChars + QUEUED_EVENT_ENVELOPE_CHARS;
+}
+
+const QUEUED_EVENT_ENVELOPE_CHARS = 4096;
 
 function fitsSnapshot(settings: {highWaterBytes?: number, maxQueuedBytes?: number}): boolean {
     const {highWaterBytes, maxQueuedBytes} = {...DEFAULT_CHANNEL_LIMITS, ...settings};

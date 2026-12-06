@@ -531,7 +531,7 @@ describe("GGChannelServer.handle", () => {
         expect(() => s.handle(handled())).toThrow(/handled twice/);
     });
 
-    test("a channel with raised caps: its queue holds one of its events, and its snapshot doesn't mark the connection slow", async () => {
+    test("a channel with raised caps: its queue holds its events, and a full send buffer below its snapshot's room neither delays the sync nor marks it slow", async () => {
         const Big = new GGChannel("items", {
             events: Items.events,
             key: Items.key,
@@ -552,12 +552,12 @@ describe("GGChannelServer.handle", () => {
         await c.subscribe(1);
         await tick();
         await s.publish([Big.frame({list: "a"}).added({id: 1}), Big.frame({list: "a"}).added({id: 2})]);
+        c.state.buffered = 6 * 1024 * 1024;
         reads[0].resolve({ids: 2});
         await tick();
         expect(reads).toHaveLength(1);
         expect(c.types()).toEqual(["s", "q", "q"]);
 
-        c.state.buffered = 6 * 1024 * 1024;
         await s.publish([Big.frame({list: "a"}).added({id: 3})]);
         expect(c.types()).toEqual(["s", "q", "q", "e"]);
         await s.publish([Big.frame({list: "a"}).added({id: 4})]);
