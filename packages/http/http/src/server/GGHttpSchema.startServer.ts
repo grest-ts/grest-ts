@@ -117,7 +117,8 @@ function setupRoutes<TContract extends GGContractApiDefinition>(
                     rpcResult = ERROR.fromUnknown(unlisted)
                     await requestParser.sendResponse(res, rpcResult)
                 })
-                if (isServerFault(rpcResult)) GGLog.error(httpSchema, rpcResult)
+                // A client that hung up mid-body broke the read itself: that's not the server's error either.
+                if (isServerFault(rpcResult) && !req.readableAborted) GGLog.error(httpSchema, rpcResult)
             }
             return rpcResult.type
         }, `${httpSchema.name}.${methodName}`, {api: httpSchema.name, method: codec.path})

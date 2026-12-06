@@ -90,6 +90,24 @@ describe("HTTP request body size limit", () => {
         expect(await cursor.retrieve({minLevel: LogLevel.ERROR})).toEqual([])
     })
 
+    test("a client that hangs up mid-body isn't logged as an error", async () => {
+        const cursor = await t.logs.cursor()
+        const base = new URL(urlFor("BodyLimit"))
+        const req = http.request({
+            hostname: base.hostname,
+            port: Number(base.port),
+            path: "/api/body-limit/echo-default",
+            method: "POST",
+            headers: {"Content-Type": "application/json", "Transfer-Encoding": "chunked"},
+        })
+        req.on("error", () => {})
+        req.write(`{"data":"${"x".repeat(1000)}`)
+        await new Promise(resolve => setTimeout(resolve, 100))
+        req.destroy()
+        await new Promise(resolve => setTimeout(resolve, 200))
+        expect(await cursor.retrieve({minLevel: LogLevel.ERROR})).toEqual([])
+    })
+
     test("a method without input never reads its body", async () => {
         const res = await postString("api/body-limit/ping", "not json at all " + "x".repeat(2 * 1024 * 1024))
         expect(res.status).toBe(200)

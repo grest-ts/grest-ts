@@ -57,8 +57,12 @@ export function startWebSocketServer(
         }
     }
 
-    const methods: Record<string, GGContractMethod> = contract.clientToServer.methods
-    const maxFrameBytes = Math.max(...Object.values(methods).map(m => m.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES), DEFAULT_MAX_BODY_BYTES)
+    // The server receives a clientToServer method's input and the client's reply to a serverToClient request.
+    const received: GGContractMethod[] = [
+        ...Object.values<GGContractMethod>(contract.clientToServer.methods),
+        ...Object.values<GGContractMethod>(contract.serverToClient.methods).filter(m => m.success),
+    ]
+    const maxFrameBytes = (received.length ? Math.max(...received.map(m => m.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES)) : DEFAULT_MAX_BODY_BYTES)
         + ENVELOPE_BYTES
     const socketServer = groupSocketServer(schema.group, config.http, () => new GGSocketServer(config.http, {
         apiName: schemaName,
