@@ -132,13 +132,28 @@ describe("File upload tests", async () => {
             .toBeError(VALIDATION_ERROR);
     }, 10_000); // 6MB upload can exceed the 5s default under full-suite parallel load
 
+    test('an octet-stream part with no filename is still a file', async () => {
+        const {status, body} = await postMultipartStream("/api/file-upload-test/upload", 5);
+        expect(status).toBe(200);
+        expect(JSON.parse(body)).toMatchObject({success: true, data: {fileName: 'file', size: 5}});
+    });
+
     test('upload past the route\'s maxBodyBytes is refused as too large', async () => {
         const largeImage = GGTestFile.random(9 * 1024 * 1024, 'large.png', 'image/png');
 
         await api
             .uploadImage({image: largeImage})
-            .toBeError(PAYLOAD_TOO_LARGE);
+            .toBeError(PAYLOAD_TOO_LARGE)
+            .withContext({displayMessage: `Upload exceeds the limit of ${8 * 1024 * 1024} bytes`});
     }, 10_000);
+
+    test('JSON fields past busboy\'s 1 MiB default field size arrive whole', async () => {
+        const description = 'd'.repeat(1024 * 1024 + 100);
+
+        await api
+            .uploadFile({file: GGTestFile.fromString('x', 'x.txt'), description})
+            .toMatchObject({fileName: 'x.txt', description});
+    });
 
     test('upload past the default cap is refused without being held in memory', async () => {
         const size = 200 * 1024 * 1024;
@@ -146,7 +161,7 @@ describe("File upload tests", async () => {
         let peak = before;
         const sampler = setInterval(() => { peak = Math.max(peak, process.memoryUsage().arrayBuffers) }, 10);
         try {
-            expect(await postMultipartStream("/api/file-upload-test/upload", "file", size)).toBe(413);
+            expect((await postMultipartStream("/api/file-upload-test/upload", size)).status).toBe(413);
         } finally {
             clearInterval(sampler);
         }
@@ -277,29 +292,28 @@ describe("File upload tests", async () => {
 
 });
 
-// Streams a multipart body with one `size`-byte file part, reusing one buffer, so the client holds next to nothing.
-function postMultipartStream(path: string, field: string, size: number): Promise<number> {
-    const base = new URL(GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl("FileUploadTestApi"));
+// Streams a multipart body with one `size`-byte "file" part (no filename), reusing one buffer, so the client holds next to nothing.
+function postMultipartStream(path: string, size: number): Promise<{status: number, body: string}> {
+    const url = new URL(path, GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl("FileUploadTestApi"));
     const boundary = "grest-test-boundary";
     return new Promise((resolve, reject) => {
-        const req = http.request({
-            hostname: base.hostname,
-            port: Number(base.port),
-            path,
+        const req = http.request(url, {
             method: "POST",
             headers: {"Content-Type": `multipart/form-data; boundary=${boundary}`, "Transfer-Encoding": "chunked"},
         }, res => {
-            res.resume();
-            res.on("end", () => resolve(res.statusCode ?? 0));
+            let body = "";
+            res.setEncoding("utf8").on("data", (part: string) => body += part);
+            res.on("end", () => resolve({status: res.statusCode ?? 0, body}));
         });
         req.on("error", reject);
-        req.write(`--${boundary}\r\nContent-Disposition: form-data; name="${field}"; filename="big.bin"\r\nContent-Type: application/octet-stream\r\n\r\n`);
-        const chunk = Buffer.alloc(1024 * 1024, 1);
+        req.write(`--${boundary}\r\nContent-Disposition: form-data; name="file"\r\nContent-Type: application/octet-stream\r\n\r\n`);
+        const chunk = Buffer.alloc(Math.min(1024 * 1024, size), 1);
         let sent = 0;
         const pump = () => {
             while (sent < size) {
-                sent += chunk.length;
-                if (!req.write(chunk)) return void req.once("drain", pump);
+                const piece = chunk.subarray(0, Math.min(chunk.length, size - sent));
+                sent += piece.length;
+                if (!req.write(piece)) return void req.once("drain", pump);
             }
             req.end(`\r\n--${boundary}--\r\n`);
         };
