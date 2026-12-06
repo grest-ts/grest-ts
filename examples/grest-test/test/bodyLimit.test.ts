@@ -100,7 +100,7 @@ describe("HTTP request body size limit", () => {
             method: "POST",
             headers: {"Content-Type": "application/json", "Transfer-Encoding": "chunked"},
         })
-        req.on("error", () => {})
+        req.on("error", () => {}) // the hang-up below is the point
         req.write(`{"data":"${"x".repeat(1000)}`)
         await new Promise(resolve => setTimeout(resolve, 100))
         req.destroy()

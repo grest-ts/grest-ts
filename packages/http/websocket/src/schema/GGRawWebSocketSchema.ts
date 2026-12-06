@@ -1,6 +1,6 @@
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GGRawSocketContract, GGRawSocketContractDefinition} from "@grest-ts/schema";
-import {DEFAULT_MAX_BODY_BYTES, expandWireAlternatives, GGCookie} from "@grest-ts/http";
+import {expandWireAlternatives, GGCookie} from "@grest-ts/http";
 import {assertValidSocketPath} from "./socketPath";
 
 export interface GGRawWebSocketSchemaConfig<TDef> {
@@ -24,7 +24,6 @@ export class GGRawWebSocketSchema<TDef> {
     public readonly contract: GGRawSocketContract<TDef & GGRawSocketContractDefinition>;
     public readonly customClient: boolean;
     public readonly protocols?: readonly string[];
-    public readonly maxFrameBytes: number;
     public readonly raw = true as const;
 
     constructor(config: GGRawWebSocketSchemaConfig<TDef>) {
@@ -50,6 +49,5 @@ export class GGRawWebSocketSchema<TDef> {
         this.contract = contract;
         this.customClient = contract.customClient;
         this.protocols = contract.protocols ? Object.freeze([...contract.protocols]) : undefined;
-        this.maxFrameBytes = contract.maxFrameBytes ?? DEFAULT_MAX_BODY_BYTES;
     }
 }

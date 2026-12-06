@@ -1,7 +1,7 @@
 import type http from "http";
 import type {HttpMethod} from "@grest-ts/common";
 import {GGContractExecutor, GGContractMethod, GGSchemaBinaryData, PAYLOAD_TOO_LARGE, VALIDATION_ERROR} from "@grest-ts/schema";
-import {ClientHttpRouteToRpcTransformServerConfig, applyRequestMiddleware} from "@grest-ts/http";
+import {ClientHttpRouteToRpcTransformServerConfig, applyRequestMiddleware, bodyEndedEarly} from "@grest-ts/http";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import Busboy from "busboy";
 
@@ -90,6 +90,8 @@ export class GGFileUploadRequestParser {
     private parseBusboy(req: http.IncomingMessage): Promise<{jsonStr: string | undefined, files: GGSchemaBinaryData[]}> {
         const maxBytes = this.contract.maxBodyBytes ?? DEFAULT_MAX_UPLOAD_BYTES;
         return new Promise((resolve, reject) => {
+            // A request the client dropped before this read began emits nothing more.
+            if (req.destroyed) return reject(bodyEndedEarly());
             let jsonStr: string | undefined;
             const files: GGSchemaBinaryData[] = [];
             let busboy: Busboy.Busboy;
@@ -110,7 +112,7 @@ export class GGFileUploadRequestParser {
                 req.once('end', () => reject(new PAYLOAD_TOO_LARGE({displayMessage: `Upload exceeds the limit of ${maxBytes} bytes`})));
             };
             req.on('data', count);
-            req.on('error', reject);
+            req.on('error', () => reject(bodyEndedEarly()));
 
             busboy.on('field', (fieldName: string, value: string) => {
                 if (fieldName === '__json') {

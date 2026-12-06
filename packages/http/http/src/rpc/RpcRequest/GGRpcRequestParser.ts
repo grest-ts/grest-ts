@@ -1,6 +1,6 @@
 import type http from "http";
 import type {HttpMethod} from "@grest-ts/common";
-import {GGContractExecutor, GGContractMethod, PAYLOAD_TOO_LARGE, VALIDATION_ERROR} from "@grest-ts/schema";
+import {ERROR, GGContractExecutor, GGContractMethod, PAYLOAD_TOO_LARGE, VALIDATION_ERROR} from "@grest-ts/schema";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {ClientHttpRouteToRpcTransformServerConfig} from "../../schema/GGHttpSchema";
 import {applyRequestMiddleware} from "../../server/applyRequestMiddleware";
@@ -96,9 +96,16 @@ export class GGRpcRequestParser {
     }
 }
 
-/** The request body; PAYLOAD_TOO_LARGE past `maxBytes`. */
+/** A body the client stopped sending part way, by hanging up: unreadable, and the client's doing. */
+export function bodyEndedEarly(): ERROR<"VALIDATION_ERROR", unknown> {
+    return new VALIDATION_ERROR([], {displayMessage: "The request body ended before it was complete"})
+}
+
+/** The request body; PAYLOAD_TOO_LARGE past `maxBytes`, VALIDATION_ERROR when the client hangs up before its end. */
 export function readBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
     return new Promise((resolve, reject) => {
+        // A request the client dropped before this read began (a slow wire ran first) emits nothing more.
+        if (req.destroyed) return reject(bodyEndedEarly())
         const chunks: Buffer[] = []
         let total = 0
         req.on('data', (chunk: Buffer) => {
@@ -113,6 +120,6 @@ export function readBody(req: http.IncomingMessage, maxBytes: number): Promise<B
             if (total > maxBytes) reject(new PAYLOAD_TOO_LARGE({displayMessage: `Request body exceeds the limit of ${maxBytes} bytes`}))
             else resolve(Buffer.concat(chunks))
         })
-        req.on('error', reject)
+        req.on('error', () => reject(bodyEndedEarly()))
     })
 }
