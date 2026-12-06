@@ -731,6 +731,13 @@ Under the hood, WebSocket communication uses a lightweight text-based protocol:
 
 Messages are serialized as: `type:path:id:jsonData`
 
+### Frame size
+
+A typed socket accepts frames up to the largest `maxBodyBytes` of its `clientToServer` methods (1 MiB when unset), plus
+16 KiB for the envelope; schemas sharing one socket through `.extend()` share the largest. A byte-stream socket takes
+`maxFrameBytes` on its contract (1 MiB default). A bigger frame closes the connection with 1009, failing its pending
+requests.
+
 ## Error Handling
 
 ### Contract Errors

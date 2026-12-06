@@ -5,7 +5,7 @@
 import http from "http";
 import {GGLocator} from "@grest-ts/locator";
 import {ClientHttpRouteToRpcTransformServerCodec, GGHttpCodec, GGHttpSchema} from "../schema/GGHttpSchema";
-import {ERROR, GGContractApiDefinition, GGContractImplementation, GGContractMethod, OK} from "@grest-ts/schema";
+import {ERROR, GGContractApiDefinition, GGContractImplementation, GGContractMethod, OK, SERVER_ERROR} from "@grest-ts/schema";
 import {GG_DISCOVERY} from "@grest-ts/discovery";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GG_COOKIE_WRITES} from "../schema/GGCookie";
@@ -117,7 +117,8 @@ function setupRoutes<TContract extends GGContractApiDefinition>(
                     rpcResult = ERROR.fromUnknown(unlisted)
                     await requestParser.sendResponse(res, rpcResult)
                 })
-                GGLog.error(httpSchema, rpcResult)
+                // A client's own mistake (a refused wire, a body too large or unreadable) isn't the server's error.
+                if (rpcResult instanceof SERVER_ERROR || (rpcResult as ERROR<string, unknown>).hasDebugContext()) GGLog.error(httpSchema, rpcResult)
             }
             return rpcResult.type
         }, `${httpSchema.name}.${methodName}`, {api: httpSchema.name, method: codec.path})

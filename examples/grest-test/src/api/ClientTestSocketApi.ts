@@ -43,7 +43,8 @@ export const ClientTestSocketApiContract = new GGDuplexContract("ClientTestSocke
         echo: {
             input: IsEchoRequest,
             success: IsEchoResponse,
-            permission: GG_NO_PERMISSIONS
+            permission: GG_NO_PERMISSIONS,
+            maxBodyBytes: 4 * 1024 * 1024,
         },
         // Fire-and-forget: client → server, no response expected
         setCounter: {

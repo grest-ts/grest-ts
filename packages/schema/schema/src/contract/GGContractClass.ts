@@ -19,7 +19,8 @@ export interface GGContractMethod<Request = any, Response = any, ErrorsUnion ext
     success?: GGSchema<Response>;
     errors?: ErrorsUnion[];
     permission?: GGPermission;
-    /** The request body's cap: 1 MiB by default, 50 MiB for a file upload. Past it the call fails with PAYLOAD_TOO_LARGE. */
+    /** The request body's cap: 1 MiB by default, 50 MiB for a file upload. Past it the call fails with PAYLOAD_TOO_LARGE.
+     *  On a socket it caps every frame: the largest of its methods' caps, past which the connection closes (1009). */
     maxBodyBytes?: number;
     /** What the method does, for a reader who sees only the contract at runtime: API docs, a tool catalog. */
     description?: string;

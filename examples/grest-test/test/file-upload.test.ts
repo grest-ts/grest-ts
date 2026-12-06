@@ -169,6 +169,17 @@ describe("File upload tests", async () => {
         expect(peak - before).toBeLessThan(size);
     }, 30_000);
 
+    test.each([
+        ["a body that isn't multipart", "application/json", "{}", "Upload body is not multipart/form-data"],
+        ["broken multipart framing", "multipart/form-data; boundary=b", "--b\r\nContent-Disposition: form-data; name=\"file\"", "Upload body is not valid multipart/form-data"],
+        ["a __json part that isn't JSON", "multipart/form-data; boundary=b", "--b\r\nContent-Disposition: form-data; name=\"__json\"\r\n\r\n{bad\r\n--b--\r\n", "Upload's __json part is not valid JSON"],
+    ])('%s is refused as VALIDATION_ERROR', async (_, contentType, body, displayMessage) => {
+        const url = new URL("/api/file-upload-test/upload", GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl("FileUploadTestApi"));
+        const res = await fetch(url, {method: "POST", headers: {"Content-Type": contentType}, body});
+        expect(res.status).toBe(422);
+        expect(await res.json()).toMatchObject({type: "VALIDATION_ERROR", context: {displayMessage}});
+    });
+
     // -------------------------------------------------
     // File nested inside a discriminated union
     // -------------------------------------------------

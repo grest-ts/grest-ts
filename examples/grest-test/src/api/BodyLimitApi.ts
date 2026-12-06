@@ -5,6 +5,7 @@ import {GGContractClass, IsNumber, IsObject, IsString} from "@grest-ts/schema"
 // - echoDefault uses the transport default cap (DEFAULT_MAX_BODY_BYTES)
 // - echoSmall tightens it via per-route maxBodyBytes
 // - echoBig raises it via per-route maxBodyBytes
+// - ping takes no input, so its body is never read
 export const BodyLimitContract = new GGContractClass("BodyLimit", {
     echoDefault: {
         input: IsObject({data: IsString}),
@@ -20,6 +21,9 @@ export const BodyLimitContract = new GGContractClass("BodyLimit", {
         success: IsNumber,
         maxBodyBytes: 4 * 1024 * 1024,
     },
+    ping: {
+        success: IsString,
+    },
 })
 
 export const BodyLimitApi = new GGHttpSchema({
@@ -29,5 +33,6 @@ export const BodyLimitApi = new GGHttpSchema({
         echoDefault: GGRpc.POST("echo-default"),
         echoSmall: GGRpc.POST("echo-small"),
         echoBig: GGRpc.POST("echo-big"),
+        ping: GGRpc.POST("ping"),
     },
 })

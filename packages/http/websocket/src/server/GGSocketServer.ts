@@ -75,6 +75,8 @@ export interface GGSocketServerConfig<Query> {
     customClient?: boolean;
     /** Subprotocols to echo (customClient); first client-requested match wins. */
     protocols?: readonly string[];
+    /** The largest frame a client may send; a bigger one closes its connection (1009). */
+    maxFrameBytes: number;
     /**
      * On teardown, close the sockets spread evenly over this window instead of all at once, so the clients a
      * deploy drops don't all reconnect in the same instant. Default 0 (all at once).
@@ -205,6 +207,7 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
         const protocols = config.protocols;
         this.wss = new WebSocketServer({
             noServer: true,
+            maxPayload: config.maxFrameBytes,
             // Custom (foreign) clients (e.g. noVNC) refuse a connection whose requested
             // Sec-WebSocket-Protocol isn't echoed. Echo the first offered protocol we allow.
             ...(protocols && protocols.length
@@ -241,6 +244,11 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
                 await Promise.allSettled(spread(Array.from(this.activeSockets), this.teardownSpreadMs, socket => socket.teardown()));
                 GGLog.info(this, "WebSocket server stopped");
             });
+    }
+
+    /** Raises the frame cap for connections made from now on; ws reads it at each upgrade. */
+    public allowFrameBytes(bytes: number): void {
+        this.wss.options.maxPayload = Math.max(this.wss.options.maxPayload ?? 0, bytes);
     }
 
     public onConnection(handler: (socket: TSocket, query: Query, upgrade: GGWsUpgrade) => Promise<void>): void {

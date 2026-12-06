@@ -6,8 +6,8 @@ import type {GGSocket} from "../socket/GGSocket"
 import {GGWebSocketSchema} from "../schema/GGWebSocketSchema";
 import {GGSocketServer} from "./GGSocketServer";
 import {WebSocketIncoming, WebSocketOutgoing} from "../socket/WebSocketTypes";
-import {GGConnectQuery, GGContractClient, GGContractExecutor, GGContractImplementation, GGDuplexContractDefinition, GGPromise} from "@grest-ts/schema";
-import {contractMethodCall, isUnlistedRefusal} from "@grest-ts/http";
+import {GGConnectQuery, GGContractClient, GGContractExecutor, GGContractImplementation, GGContractMethod, GGDuplexContractDefinition, GGPromise} from "@grest-ts/schema";
+import {contractMethodCall, DEFAULT_MAX_BODY_BYTES, isUnlistedRefusal} from "@grest-ts/http";
 import {GGLog} from "@grest-ts/logger";
 import {SocketServerConfig, prepareSocketServer} from "./prepareSocketServer";
 import {GG_METRICS} from "@grest-ts/metrics";
@@ -19,6 +19,9 @@ export type GGWebSocketHandler<TDef extends GGDuplexContractDefinition> = (
     outgoing: WebSocketOutgoing<GGContractClient<TDef["serverToClient"]>>,
     query: GGConnectQuery<TDef["connect"]>
 ) => void
+
+// Room in a frame for the message's path, id and JSON framing around the input maxBodyBytes counts.
+const ENVELOPE_BYTES = 16 * 1024;
 
 // Schemas sharing a `group` (extensions of one GGWebSocketExtendableSchema) multiplex over a
 // single GGSocketServer: the first one bound creates it (registering the path once); later
@@ -54,6 +57,9 @@ export function startWebSocketServer(
         }
     }
 
+    const methods: Record<string, GGContractMethod> = contract.clientToServer.methods
+    const maxFrameBytes = Math.max(...Object.values(methods).map(m => m.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES), DEFAULT_MAX_BODY_BYTES)
+        + ENVELOPE_BYTES
     const socketServer = groupSocketServer(schema.group, config.http, () => new GGSocketServer(config.http, {
         apiName: schemaName,
         path: normalizedPath,
@@ -61,7 +67,10 @@ export function startWebSocketServer(
         queryValidator,
         heartbeat: config.heartbeat,
         teardownSpreadMs: config.teardownSpreadMs,
+        maxFrameBytes,
     }));
+    // Siblings share the server, so its cap is the largest any of them needs.
+    socketServer.allowFrameBytes(maxFrameBytes);
 
     socketServer.onConnection(async (socket: GGSocket, queryArgs: any): Promise<void> => {
         const clientToServerContract = contract.clientToServer

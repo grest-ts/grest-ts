@@ -30,6 +30,7 @@ export function startRawWebSocketServer(
         raw: true,
         customClient: schema.customClient,
         protocols: schema.protocols,
+        maxFrameBytes: schema.maxFrameBytes,
     })
 
     socketServer.onConnection(async (socket, queryArgs, upgrade): Promise<void> => {

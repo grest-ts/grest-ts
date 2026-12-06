@@ -9,7 +9,7 @@ HTTP codecs for file uploads and downloads in the Grest framework. Handles multi
 
 ## In-memory files — when to use
 
-Both `GGFileUpload` and `GGFileDownload` buffer the entire file in Node.js process memory. On upload, Busboy collects all chunks into a `Buffer`; on download, the full file is written to the response at once. This is simple and works great for prototyping, internal tools, and smaller applications.
+Both `GGFileUpload` and `GGFileDownload` buffer the entire file in Node.js process memory. On upload, Busboy collects the file's chunks; on download, the full file is written to the response at once. An upload's whole body is capped by its contract method's `maxBodyBytes`, 50 MiB when unset: past it the call fails with `PAYLOAD_TOO_LARGE` (413), and nothing past the cap is kept. A file's `IsFile.maxSize` is checked once the body is read, so set `maxBodyBytes` near it to bound what a request can make the server hold. A body that isn't multipart, has broken framing, or carries a `__json` part that isn't JSON fails with `VALIDATION_ERROR` (422). This is simple and works great for prototyping, internal tools, and smaller applications.
 
 For production systems handling large files or high throughput, consider uploading directly to an object store (S3, GCS, R2, etc.) — for example via presigned URLs — and passing only the resulting key/URL through your API. This keeps memory usage predictable and avoids OOM under load.
 

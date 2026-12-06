@@ -35,6 +35,18 @@ describe("WebSocket createClient (production client)", () => {
         }
     })
 
+    test("a frame within the socket's largest maxBodyBytes is accepted; a bigger one closes the connection", async () => {
+        const client = ClientTestSocketApi.createClient({url: clientUrl()})
+        await client.connect()
+        try {
+            const message = "m".repeat(2 * 1024 * 1024)
+            expect(await client.outgoing.echo({message})).toEqual({message, echoedBy: "server"})
+            await expect(client.outgoing.echo({message: "m".repeat(5 * 1024 * 1024)})).rejects.toMatchObject({type: "SERVER_ERROR"})
+        } finally {
+            await client.disconnect()
+        }
+    })
+
     test("clientToServer fire-and-forget — setCounter arrives, verified via getCounter", async () => {
         const client = ClientTestSocketApi.createClient({url: clientUrl()})
         await client.connect()

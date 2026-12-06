@@ -6,6 +6,7 @@ class BodyLimitImpl {
     public echoDefault = async ({data}: {data: string}) => data.length
     public echoSmall = async ({data}: {data: string}) => data.length
     public echoBig = async ({data}: {data: string}) => data.length
+    public ping = async () => "pong"
 }
 
 export class BodyLimitRuntime extends GGRuntime {
