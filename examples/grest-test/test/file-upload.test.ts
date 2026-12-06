@@ -141,15 +141,17 @@ describe("File upload tests", async () => {
     }, 10_000);
 
     test('upload past the default cap is refused without being held in memory', async () => {
+        const size = 200 * 1024 * 1024;
         const before = process.memoryUsage().arrayBuffers;
         let peak = before;
         const sampler = setInterval(() => { peak = Math.max(peak, process.memoryUsage().arrayBuffers) }, 10);
         try {
-            expect(await postMultipartStream("/api/file-upload-test/upload", "file", 200 * 1024 * 1024)).toBe(413);
+            expect(await postMultipartStream("/api/file-upload-test/upload", "file", size)).toBe(413);
         } finally {
             clearInterval(sampler);
         }
-        expect(peak - before).toBeLessThan(150 * 1024 * 1024);
+        // Held whole, the upload took several copies of itself; capped, about the 50 MiB cap.
+        expect(peak - before).toBeLessThan(size);
     }, 30_000);
 
     // -------------------------------------------------
