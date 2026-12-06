@@ -1,7 +1,7 @@
 import {GGContractClass, IsArray, IsNumber, IsObject, IsString, NOT_FOUND, VALIDATION_ERROR} from "@grest-ts/schema";
 import {canonicalJson} from "./canonicalKey";
 import {GGChannel, GGChannelRouter} from "./GGChannel";
-import {GGChannelSnapshot} from "./frames";
+import {GGChannelSnapshot, MAX_MESSAGE_CHARS, MAX_SNAPSHOT_CHARS} from "./frames";
 
 const IsItem = IsObject({id: IsNumber, title: IsString});
 
@@ -87,6 +87,23 @@ describe("frames", () => {
     test("snapshots are validated and encoded", () => {
         expect(ListChannel.snapshotOf({items: [{id: 1, title: "a"}]})).toEqual({d: '{"items":[{"id":1,"title":"a"}]}'});
         expect(() => ListChannel.snapshotOf({items: [{id: "x"}]} as any)).toThrow();
+    });
+
+    test("size caps: the defaults, or a channel's own limits, which its extensions share", () => {
+        const Events = new GGContractClass("BlobEvents", {blob: {input: IsObject({s: IsString})}});
+        const Snapshot = IsObject({s: IsString});
+        const big = "x".repeat(MAX_SNAPSHOT_CHARS);
+        const Default = new GGChannel("blob.default", {events: Events, snapshot: Snapshot});
+        expect(() => Default.frame().blob({s: big.slice(0, MAX_MESSAGE_CHARS)})).toThrow(/more than 262144/);
+        expect(() => Default.snapshotOf({s: big})).toThrow(/more than 1048576/);
+
+        const limits = {maxMessageChars: 2 * MAX_SNAPSHOT_CHARS, maxSnapshotChars: 2 * MAX_SNAPSHOT_CHARS};
+        const Raised = new GGChannel("blob.raised", {events: Events, snapshot: Snapshot, limits});
+        expect(Raised.frame().blob({s: big}).m).toHaveLength(big.length + '{"e":"blob","d":{"s":""}}'.length);
+        expect(Raised.snapshotOf({s: big}).d).toHaveLength(big.length + '{"s":""}'.length);
+        expect(() => Raised.snapshotOf({s: big + big})).toThrow(/more than 2097152/);
+        const Extension = Raised.extend("more", {events: Events});
+        expect(Extension.frame().blob({s: big}).m).toHaveLength(big.length + '{"e":"more:blob","d":{"s":""}}'.length);
     });
 
     test("a channel without a snapshot schema has none", () => {

@@ -28,6 +28,13 @@ export interface GGChannelDef<TEvents extends GGContractApiDefinition, TKey, TPa
      * late event older than its snapshot, not only one older than an event it already applied.
      */
     snapshotVersions?: (snapshot: TSnapshot) => Iterable<{id: string | number, v: number}>
+    /**
+     * Raise the size caps for this channel only (extensions share them). The defaults, `MAX_MESSAGE_CHARS` and
+     * `MAX_SNAPSHOT_CHARS`, are what `IsChannelFrame` / `IsChannelSnapshot` carry, so a raised channel must not travel
+     * through a contract using those; and its `GGChannelServer` needs `highWaterBytes` of at least `maxSnapshotChars`
+     * plus `maxQueuedBytes`, and `maxQueuedBytes` of at least `maxMessageChars`.
+     */
+    limits?: {maxMessageChars?: number, maxSnapshotChars?: number}
 }
 
 export interface GGChannelFrameOptions {
@@ -115,6 +122,8 @@ export class GGChannel<
     public readonly base: GGChannel<any, any, any, any>
     /** The name `extend()` gave this channel; its events travel as `{extension}:{event}`. */
     public readonly extension?: string
+    public readonly maxMessageChars: number
+    public readonly maxSnapshotChars: number
 
     /** @param extensionOf internal: `extend()` passes the base channel and the extension's name. */
     constructor(name: string, def: GGChannelDef<TEvents, TKey, TParams, TSnapshot>, extensionOf?: {base: GGChannel<any, any, any, any>, name: string}) {
@@ -136,6 +145,8 @@ export class GGChannel<
         this.snapshotVersions = def.snapshotVersions;
         this.base = extensionOf?.base ?? this;
         this.extension = extensionOf?.name;
+        this.maxMessageChars = def.limits?.maxMessageChars ?? MAX_MESSAGE_CHARS;
+        this.maxSnapshotChars = def.limits?.maxSnapshotChars ?? MAX_SNAPSHOT_CHARS;
         Object.freeze(this);
     }
 
@@ -147,7 +158,8 @@ export class GGChannel<
     public extend<E extends GGContractApiDefinition>(name: string, def: {events: GGContractClass<E>}): GGChannel<E, TKey, TParams, void> {
         if (this.extension !== undefined) throw new Error(`Channel ${this.name}: an extension can't be extended`);
         if (!EXTENSION_NAME_PATTERN.test(name)) throw new Error(`Channel ${this.name}: extension name "${name}" must match ${EXTENSION_NAME_PATTERN}`);
-        return new GGChannel<E, TKey, TParams, void>(this.name, {events: def.events, key: this.key, params: this.params}, {base: this, name});
+        const limits = {maxMessageChars: this.maxMessageChars, maxSnapshotChars: this.maxSnapshotChars};
+        return new GGChannel<E, TKey, TParams, void>(this.name, {events: def.events, key: this.key, params: this.params, limits}, {base: this, name});
     }
 
     /** The event's name in this channel when `e` (an encoded event's name) is one of its events. */
@@ -190,8 +202,8 @@ export class GGChannel<
                 if (input) message.d = GGContractExecutor.parseInput(input, data);
                 if (options.version !== undefined) message.ver = options.version;
                 const m = JSON.stringify(message);
-                if (m.length > MAX_MESSAGE_CHARS) {
-                    throw new Error(`Channel ${this.name}.${event}: encoded event is ${m.length} chars, more than ${MAX_MESSAGE_CHARS}`);
+                if (m.length > this.maxMessageChars) {
+                    throw new Error(`Channel ${this.name}.${event}: encoded event is ${m.length} chars, more than ${this.maxMessageChars}`);
                 }
                 return this.envelope(k, m, options.headers, undefined, undefined);
             };
@@ -203,8 +215,8 @@ export class GGChannel<
     public snapshotOf(data: TSnapshot): GGChannelSnapshot {
         if (!this.snapshot) return GGChannelSnapshot.none;
         const d = JSON.stringify(this.snapshot.parse(data));
-        if (d.length > MAX_SNAPSHOT_CHARS) {
-            throw new Error(`Channel ${this.name}: snapshot is ${d.length} chars, more than ${MAX_SNAPSHOT_CHARS}`);
+        if (d.length > this.maxSnapshotChars) {
+            throw new Error(`Channel ${this.name}: snapshot is ${d.length} chars, more than ${this.maxSnapshotChars}`);
         }
         return {d} as GGChannelSnapshot;
     }
