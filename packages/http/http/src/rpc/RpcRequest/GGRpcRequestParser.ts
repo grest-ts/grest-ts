@@ -80,8 +80,8 @@ export class GGRpcRequestParser {
     }
 
     private async parseBody(req: http.IncomingMessage): Promise<unknown> {
-        // A method without input never sees its body, so it's not read: it can't fail on one.
-        if (!this.contract.input) return void req.resume()
+        // A method without input never sees its body, so it can't fail on one; it is still drained before answering.
+        if (!this.contract.input) return void await drainBody(req)
         const contentType = req.headers['content-type'] || ''
         if (contentType.toLowerCase().startsWith('multipart/form-data')) {
             throw new VALIDATION_ERROR([], {displayMessage: "This route takes a JSON body, not multipart/form-data"})
@@ -99,6 +99,20 @@ export class GGRpcRequestParser {
 /** A body the client stopped sending part way, by hanging up: unreadable, and the client's doing. */
 export function bodyEndedEarly(): ERROR<"VALIDATION_ERROR", unknown> {
     return new VALIDATION_ERROR([], {displayMessage: "The request body ended before it was complete"})
+}
+
+/**
+ * Reads the request body to its end without keeping it; VALIDATION_ERROR when the client hangs up first. Answering
+ * before the end closes a `Connection: close` request (as proxies send) on a body still arriving, and the proxy then
+ * fails its write with a broken pipe instead of passing the answer on.
+ */
+function drainBody(req: http.IncomingMessage): Promise<void> {
+    return new Promise((resolve, reject) => {
+        if (req.destroyed) return reject(bodyEndedEarly())
+        req.on('end', () => resolve())
+        req.on('error', () => reject(bodyEndedEarly()))
+        req.resume()
+    })
 }
 
 /** The request body; PAYLOAD_TOO_LARGE past `maxBytes`, VALIDATION_ERROR when the client hangs up before its end. */

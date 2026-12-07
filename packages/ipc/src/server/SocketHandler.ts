@@ -1,7 +1,7 @@
 import * as http from 'http';
 import {WebSocket, WebSocketServer} from 'ws';
 import {GGLog} from "@grest-ts/logger";
-import {Duplex} from "stream";
+import {Duplex, Readable} from "stream";
 import {IPCSocket} from "../common/IPCSocket";
 import httpProxy from "http-proxy";
 
@@ -40,6 +40,11 @@ export class SocketHandler {
         this.wss = new WebSocketServer({noServer: true});
         // Targets are services on this machine, often with self-signed certificates.
         this.proxy = httpProxy.createProxyServer({secure: false});
+        // When the target closes first (e.g. refusing a frame over its cap), the pipe leaves the client side paused
+        // with the client still sending, so the client never flushes its close: read and drop what it still sends.
+        this.proxy.on("open", (proxySocket) => {
+            proxySocket.on("unpipe", (client: Readable) => client.resume());
+        });
     }
 
     public setRouteResolver(routeResolver: (path: string) => string) {

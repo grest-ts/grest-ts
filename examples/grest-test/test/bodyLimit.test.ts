@@ -113,4 +113,12 @@ describe("HTTP request body size limit", () => {
         expect(res.status).toBe(200)
         expect(await res.json()).toMatchObject({success: true, data: "pong"})
     })
+
+    test("a method without input answers through the router after a body bigger than the socket buffers", async () => {
+        // The router asks for Connection: close, so a reply sent before the body's end closes the connection
+        // while the router is still writing the body, and it answers 502.
+        const res = await postString("api/body-limit/ping", "x".repeat(16 * 1024 * 1024))
+        expect(res.status).toBe(200)
+        expect(await res.json()).toMatchObject({success: true, data: "pong"})
+    })
 })

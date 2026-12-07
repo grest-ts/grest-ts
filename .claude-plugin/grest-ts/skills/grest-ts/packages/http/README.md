@@ -174,7 +174,8 @@ export const MyApiContract = new GGContractClass("MyApi", {
 
 The body is capped by the method's `maxBodyBytes`, 1 MiB when unset; past it the call fails with `PAYLOAD_TOO_LARGE`
 (413). A body that isn't valid JSON, or a multipart body on a JSON route, fails with `VALIDATION_ERROR` (422). A method
-without `input` never reads its body. Neither failure, nor a refused wire or a client hanging up mid-body, is logged
+without `input` never parses its body: it reads it to the end and drops it, so a proxy still sending it gets the
+answer. Neither failure, nor a refused wire or a client hanging up mid-body, is logged
 as a server error.
 
 ## Permissions
