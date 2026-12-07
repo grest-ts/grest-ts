@@ -47,6 +47,17 @@ describe("WebSocket createClient (production client)", () => {
         }
     })
 
+    test("a frame bigger than the socket buffers still closes the connection through the router", async () => {
+        // The client is still sending when the server closes, so the router must keep reading it for the close to finish.
+        const client = ClientTestSocketApi.createClient({url: clientUrl()})
+        await client.connect()
+        try {
+            await expect(client.outgoing.echo({message: "m".repeat(32 * 1024 * 1024)})).rejects.toMatchObject({type: "SERVER_ERROR"})
+        } finally {
+            await client.disconnect()
+        }
+    })
+
     test("clientToServer fire-and-forget — setCounter arrives, verified via getCounter", async () => {
         const client = ClientTestSocketApi.createClient({url: clientUrl()})
         await client.connect()
