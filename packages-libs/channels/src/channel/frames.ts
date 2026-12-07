@@ -1,5 +1,9 @@
-import {IsLiteral, IsObject, IsRecord, IsString} from "@grest-ts/schema";
+import {ERROR, IsLiteral, IsObject, IsRecord, IsString} from "@grest-ts/schema";
 import {MAX_KEY_BYTES} from "./canonicalKey";
+
+/** The page runs an older or newer build than the server: a channel the server doesn't handle, or a snapshot that doesn't
+ *  match the page's schema. Reloading the page fixes it. */
+export const CHANNEL_INCOMPATIBLE = ERROR.define("CHANNEL_INCOMPATIBLE", 409);
 
 export const CHANNEL_NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/;
 

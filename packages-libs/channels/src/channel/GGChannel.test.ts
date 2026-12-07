@@ -1,7 +1,7 @@
-import {GGContractClass, IsArray, IsNumber, IsObject, IsString, NOT_FOUND, VALIDATION_ERROR} from "@grest-ts/schema";
+import {GGContractClass, IsArray, IsNumber, IsObject, IsString, VALIDATION_ERROR} from "@grest-ts/schema";
 import {canonicalJson} from "./canonicalKey";
 import {GGChannel, GGChannelRouter} from "./GGChannel";
-import {GGChannelSnapshot, MAX_MESSAGE_CHARS, MAX_SNAPSHOT_CHARS} from "./frames";
+import {CHANNEL_INCOMPATIBLE, GGChannelSnapshot, MAX_MESSAGE_CHARS, MAX_SNAPSHOT_CHARS} from "./frames";
 
 const IsItem = IsObject({id: IsNumber, title: IsString});
 
@@ -140,13 +140,14 @@ describe("frames", () => {
         expect(router.watch("unknown", "" as never)).toBeUndefined();
     });
 
-    test("a router sends each channel to its handler; an unknown one is NOT_FOUND", async () => {
+    test("a router sends each channel to its handler; an unknown one is CHANNEL_INCOMPATIBLE", async () => {
         const router = new GGChannelRouter([ListChannel.handle<{tenant: string}>({
             resolve: ({listId}, user) => ({key: {tenant: user.tenant, listId}}),
             snapshot: () => ({items: []}),
         })]);
         expect((await router.resolve("orders.list", {listId: 1}, {tenant: "t"})).key).toBe('{"listId":1,"tenant":"t"}');
-        await expect(router.resolve("nope", {}, {tenant: "t"})).rejects.toBeInstanceOf(NOT_FOUND);
+        await expect(router.resolve("nope", {}, {tenant: "t"})).rejects.toBeInstanceOf(CHANNEL_INCOMPATIBLE);
+        await expect(router.snapshot("nope", "" as never)).rejects.toBeInstanceOf(CHANNEL_INCOMPATIBLE);
     });
 
     test("extend(): events of another contract on the same channel, key and params", () => {

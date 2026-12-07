@@ -1,7 +1,7 @@
 import {GGContextKey, GGOutbound, GGInbound, GGTransportMiddleware} from "@grest-ts/context"
 import {GGHeader, GGHttpSchema, GGRpc} from "@grest-ts/http"
 import {GGInternalOnly} from "@grest-ts/service-auth"
-import {GGChannel, GGChannelSchema, IsChannelFrame, IsChannelKey, IsChannelSnapshot} from "@grest-ts/channels"
+import {CHANNEL_INCOMPATIBLE, GGChannel, GGChannelSchema, IsChannelFrame, IsChannelKey, IsChannelSnapshot} from "@grest-ts/channels"
 import {
     FORBIDDEN,
     GGContractClass,
@@ -133,12 +133,12 @@ export const ChannelBackchannelApi = new GGHttpSchema({
         resolve: {
             input: IsObject({channel: IsString, params: IsUnknown.orUndefined, user: IsChannelUser}),
             success: IsObject({key: IsChannelKey, tags: IsRecord(IsString, IsString).orUndefined}),
-            errors: [NOT_FOUND, NOT_AUTHORIZED],
+            errors: [NOT_FOUND, NOT_AUTHORIZED, CHANNEL_INCOMPATIBLE],
         },
         snapshot: {
             input: IsObject({channel: IsString, key: IsChannelKey}),
             success: IsObject({snapshot: IsChannelSnapshot}),
-            errors: [NOT_FOUND, NOT_AUTHORIZED],
+            errors: [NOT_FOUND, NOT_AUTHORIZED, CHANNEL_INCOMPATIBLE],
         },
     }),
     pathPrefix: "internal/channel-backchannel",

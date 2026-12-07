@@ -1,12 +1,9 @@
 import {ERROR, GGContractApiDefinition, GGContractExecutor, SERVER_ERROR} from "@grest-ts/schema";
 import type {GGReconnectConfig, GGWebSocketClient, GGWebSocketClientConfig} from "@grest-ts/websocket";
 import type {GGChannel, GGChannelDecoded, GGChannelEventData} from "../channel/GGChannel";
-import type {ChannelMessage} from "../channel/frames";
+import {CHANNEL_INCOMPATIBLE, type ChannelMessage} from "../channel/frames";
 import {canonicalJson} from "../channel/canonicalKey";
-import {CHANNEL_PROTOCOL_VERSION, GGChannelSchema, PERMANENT_CHANNEL_ERRORS} from "../schema/GGChannelSchema";
-
-/** A snapshot that doesn't match the channel's schema: the page runs an older or newer build than the server. */
-export const CHANNEL_INCOMPATIBLE = ERROR.define("CHANNEL_INCOMPATIBLE", 409);
+import {CHANNEL_PROTOCOL_VERSION, GGChannelSchema, GGChannelsContract, PERMANENT_CHANNEL_ERRORS} from "../schema/GGChannelSchema";
 
 export type GGChannelHandlers<C> = C extends GGChannel<infer E extends GGContractApiDefinition, any, any, infer S>
     ? {snapshot?: (data: S) => void} & {[K in keyof E]?: (data: GGChannelEventData<E[K]>) => void}
@@ -29,7 +26,7 @@ export type GGChannelConnectionState = "connected" | "disconnected" | "idle" | "
 export type GGChannelSubscriptionState = "subscribing" | "live" | "stale" | "closed";
 
 export interface GGChannelSubscribeOptions {
-    /** A permanent refusal (NOT_FOUND, FORBIDDEN, NOT_AUTHORIZED, a revoke) or an incompatible snapshot. Ends the subscription. */
+    /** A permanent refusal (NOT_FOUND, FORBIDDEN, NOT_AUTHORIZED, a revoke) or CHANNEL_INCOMPATIBLE. Ends the subscription. */
     onError?: (error: ERROR<any, any>) => void
     /**
      * Ask for a fresh snapshot this often while live, e.g. to bound how stale the state can get when a publisher
@@ -397,7 +394,7 @@ export class GGChannelClient {
         const wire = this.byId.get(frame.i);
         if (!wire) return;
         if (frame.permanent) {
-            this.failWire(wire, GGContractExecutor.createErrorObj(frame.error));
+            this.failWire(wire, GGContractExecutor.createErrorObj(frame.error, GGChannelsContract.clientToServer.methods.subscribe.errors));
             return;
         }
         // Events may be lost meanwhile: whichever snapshot comes next replaces every listener's state.

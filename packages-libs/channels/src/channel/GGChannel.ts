@@ -1,6 +1,7 @@
-import {GGContractApiDefinition, GGContractClass, GGContractExecutor, GGSchema, NOT_FOUND} from "@grest-ts/schema";
+import {GGContractApiDefinition, GGContractClass, GGContractExecutor, GGSchema} from "@grest-ts/schema";
 import {assertKeySize, canonicalJson} from "./canonicalKey";
 import {
+    CHANNEL_INCOMPATIBLE,
     channelFrame,
     CHANNEL_NAME_PATTERN,
     ChannelMessage,
@@ -278,7 +279,7 @@ export class GGChannel<
 
 /**
  * Routes untyped `(channel, params)` to the handled channels: the service that owns the data serves its backchannel
- * with it when the socket server is a separate service. Unknown channels are NOT_FOUND.
+ * with it when the socket server is a separate service. Unknown channels are CHANNEL_INCOMPATIBLE.
  */
 export class GGChannelRouter<TPrincipal> {
 
@@ -325,7 +326,7 @@ export class GGChannelRouter<TPrincipal> {
 
     private get(channel: string): GGChannelHandled<TPrincipal> {
         const handled = this.byName.get(channel);
-        if (!handled) throw new NOT_FOUND({displayMessage: `No channel ${channel}`});
+        if (!handled) throw new CHANNEL_INCOMPATIBLE({displayMessage: `No channel ${channel}`});
         return handled;
     }
 }

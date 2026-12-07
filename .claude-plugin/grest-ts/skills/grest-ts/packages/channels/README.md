@@ -118,7 +118,8 @@ client.close()
 - **Reconnects** (with jittered backoff) resubscribe everything, and each subscription gets a fresh snapshot before
   any event.
 - **`onError` gets permanent failures:** `NOT_FOUND`, `FORBIDDEN`, `VALIDATION_ERROR` (params the server no longer
-  accepts), a revoke, `CHANNEL_INCOMPATIBLE` (the page is older or newer than the server), or the socket giving up for
+  accepts), a revoke, `CHANNEL_INCOMPATIBLE` (the page is older or newer than the server: a snapshot it can't parse,
+  or a channel the server doesn't have, e.g. one renamed in a deploy), or the socket giving up for
   good (with the handshake's error, e.g. `NOT_AUTHORIZED`). They end the subscription. After the socket gave up, the
   next `subscribe` opens a new one.
 - **`onSubscriptionEnded(channel, error)`** in the client's config hears every such end once per channel + params,
@@ -218,8 +219,10 @@ const publisher = new GGChannelRemotePublisher(frames => notify.publish({frames}
 await publisher.publish([OrderListChannel.frame(key).upserted(order)]).orResync()
 ```
 
-`IsChannelFrame`, `IsChannelKey` and `IsChannelSnapshot` are the schemas for those contracts. `examples/grest-test`
-has the complete setup: `src/channels`, `src/api/ChannelsExampleApi.ts`.
+`IsChannelFrame`, `IsChannelKey` and `IsChannelSnapshot` are the schemas for those contracts. List
+`CHANNEL_INCOMPATIBLE` in the errors of `resolve` and `snapshot`: unlisted, a channel the data service doesn't have
+reaches the browser as a `SERVER_ERROR`, which it retries instead of ending. `examples/grest-test` has the complete
+setup: `src/channels`, `src/api/ChannelsExampleApi.ts`.
 
 The socket service checks the frame envelope and that each event is one JSON object. Event data is checked where
 it is published and in the browser.

@@ -1,6 +1,7 @@
 import {sleep} from "@grest-ts/common";
 import {GGContractClass, IsArray, IsNumber, IsObject, IsString, NOT_AUTHORIZED} from "@grest-ts/schema";
 import {GGChannel} from "../channel/GGChannel";
+import {CHANNEL_INCOMPATIBLE} from "../channel/frames";
 import type {GGChannelSchema} from "../schema/GGChannelSchema";
 import {GGChannelClient, type GGChannelClientConfig, type GGChannelConnectionState} from "./GGChannelClient";
 
@@ -191,6 +192,16 @@ describe("GGChannelClient", () => {
         const sub = f.client.subscribe(Items, {list: "a"}, {}, {onError});
         await flush();
         expect(onError).toHaveBeenCalledWith(expect.objectContaining({type: "NOT_FOUND"}));
+        expect(sub.state).toBe("closed");
+    });
+
+    test("a failure frame keeps CHANNEL_INCOMPATIBLE's type and ends the subscription", async () => {
+        const f = fakeSocket();
+        const onError = vi.fn();
+        const sub = f.client.subscribe(Items, {list: "a"}, {}, {onError});
+        await flush();
+        await f.frame("x", {i: f.lastId(), error: {type: "CHANNEL_INCOMPATIBLE", success: false}, permanent: true});
+        expect(onError.mock.calls[0][0]).toBeInstanceOf(CHANNEL_INCOMPATIBLE);
         expect(sub.state).toBe("closed");
     });
 
