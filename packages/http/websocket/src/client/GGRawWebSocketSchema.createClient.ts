@@ -123,7 +123,7 @@ GGRawWebSocketSchema.prototype.createClient = function (
             const url = buildWsUrl(domain, normalizedPath, validateWsQuery(queryValidator, params.query))
             const AdapterClass = await getDefaultAdapter()
             return openClientConnection({
-                adapter: new AdapterClass(url),
+                adapter: new AdapterClass(url, {socketPath: params.connectionSettings?.socketPath}),
                 domain,
                 middlewares: [...schemaMiddlewares, ...(params.middlewares ?? [])],
                 contextName: "ws-raw-client-connection",

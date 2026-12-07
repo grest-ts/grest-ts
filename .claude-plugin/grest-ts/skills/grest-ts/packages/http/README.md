@@ -174,7 +174,8 @@ export const MyApiContract = new GGContractClass("MyApi", {
 
 The body is capped by the method's `maxBodyBytes`, 1 MiB when unset; past it the call fails with `PAYLOAD_TOO_LARGE`
 (413). A body that isn't valid JSON, or a multipart body on a JSON route, fails with `VALIDATION_ERROR` (422). A method
-without `input` never reads its body. Neither failure, nor a refused wire, is logged as a server error.
+without `input` never reads its body. Neither failure, nor a refused wire or a client hanging up mid-body, is logged
+as a server error.
 
 ## Permissions
 
@@ -589,6 +590,26 @@ protected compose(): void {
 }
 ```
 
+### Unix socket
+
+A server can listen on a unix socket instead of a port, for processes on the same machine. Contracts,
+raw routes and every WebSocket server attached to it (`.ws`, `.wsRaw`, `.channels`) work over it unchanged.
+
+```typescript
+new GGHttp(new GGHttpServer({ socketPath: "/run/app/api.sock", socketMode: 0o660 }))
+    .http(LocalApi, localService)
+```
+
+- `socketMode` is applied before anyone can connect: the server binds in a private directory next to the
+  path, sets the mode, then renames the socket into place. Without it the mode comes from the umask.
+- A stale socket at the path (nobody listening) is replaced. A live one, a symlink (never followed) or any
+  other file fails `start()`.
+- On stop the socket is removed, unless something else has taken its path since.
+- It is not announced to service discovery and has no `port`: clients dial it with
+  `connectionSettings: { socketPath }` (see "Connection settings"); a raw route's caller passes the same
+  settings to `nodeDefaultTransport(url, init)`, the node client's fetch. Requests carry no peer address, so
+  `GG_LOOPBACK` refuses them; restrict who can connect with `socketMode` and the directory's permissions.
+
 ### CORS Headers
 
 CORS `Access-Control-Allow-Headers` are auto-discovered from the wires and middleware a
@@ -819,7 +840,8 @@ const title = await client.get({ id: "item-123" }).map(item => item.title)
 ### Connection settings — TLS / dialing (node only)
 
 For node service-to-service calls, `connectionSettings` controls where a client dials and how it
-secures the connection: `host`/`port` (dial target), `tlsPin: { fingerprint256, servername? }`
+secures the connection: `host`/`port` (dial target), `socketPath` (dial a unix socket; the `url` still
+gives the path and `Host` header), `tlsPin: { fingerprint256, servername? }`
 (pin a self-signed cert by SHA-256), `ca` (verify against a private CA), `clientCert: { cert, key,
 passphrase? }` (mTLS). Provide it per-client (config) or per-request (a `GGConnectionSettingsKey`
 set in context); when both are set the per-request value wins.
@@ -829,6 +851,8 @@ set in context); when both are set the per-request value wins.
 MyApi.createClient({ url: "", connectionSettings: { host: "10.0.0.4", port: 9600, tlsPin: { fingerprint256: "ab:cd:…" } } })
 // or: ca / mTLS against a URL
 MyApi.createClient({ url: "https://service.example", connectionSettings: { ca: caPem, clientCert: { cert, key } } })
+// or: a server on a unix socket (GGHttpServer({socketPath}))
+MyApi.createClient({ url: "http://localhost", connectionSettings: { socketPath: "/run/app/api.sock" } })
 
 // per-request: app-owned key on the schema (use: [CONN]), set inside the request scope
 const CONN = new GGConnectionSettingsKey("conn")

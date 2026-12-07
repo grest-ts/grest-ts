@@ -572,10 +572,19 @@ await client.connect(({incoming}) => incoming.on({newMessage: (m) => render(m)})
 interface GGWebSocketClientConfig<TQuery> {
     url?: string       // "ws://host:port". If omitted, uses @grest-ts/discovery.
     query?: TQuery     // Handshake query, typed from the contract's connect.input.
+    connectionSettings?: {socketPath?: string}   // Node only: dial a unix socket.
 }
 ```
 
 Omitting `url` triggers service discovery via `@grest-ts/discovery` (Node only). In browsers, pass an explicit URL (use `""` for same-origin).
+
+A server on a unix socket (`new GGHttpServer({socketPath})`, see `@grest-ts/http` → "Unix socket") is dialed with
+`connectionSettings: {socketPath}`; the `url` still gives the path and `Host` header. The same option works on raw
+socket clients, channel clients and in `beforeConnect`'s result:
+
+```typescript
+const client = ChatApi.createClient({url: "ws://localhost", connectionSettings: {socketPath: "/run/app/api.sock"}})
+```
 
 ### `beforeConnect` — rotating credentials
 
@@ -733,8 +742,9 @@ Messages are serialized as: `type:path:id:jsonData`
 
 ### Frame size
 
-A typed socket accepts frames up to the largest `maxBodyBytes` of its `clientToServer` methods (1 MiB when unset), plus
-16 KiB for the envelope; schemas sharing one socket through `.extend()` share the largest. A byte-stream socket takes
+A typed socket accepts frames up to the largest `maxBodyBytes` of its methods (1 MiB when unset), plus 16 KiB for the
+envelope: a `clientToServer` method's caps its input, a `serverToClient` method's with `success` the client's reply.
+Schemas sharing one socket through `.extend()` share the largest. A byte-stream socket takes
 `maxFrameBytes` on its contract (1 MiB default). A bigger frame closes the connection with 1009, failing its pending
 requests.
 

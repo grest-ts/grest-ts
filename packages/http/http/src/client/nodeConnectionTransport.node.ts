@@ -21,14 +21,15 @@ function normalizeFingerprint(input: string): string {
     return input.replace(/:/g, "").toLowerCase()
 }
 
-/** Which settings shape the TLS connection (and therefore the dispatcher). */
+/** Which settings shape the connection (and therefore the dispatcher). */
 function needsDispatcher(s: GGConnectionSettings): boolean {
-    return !!(s.tlsPin || s.ca || s.clientCert)
+    return !!(s.tlsPin || s.ca || s.clientCert || s.socketPath)
 }
 
-/** tls.connect options shared by both the pinned and the standard connector. */
+/** Connect options shared by both the pinned and the standard connector. */
 function connectOptions(s: GGConnectionSettings) {
     return {
+        socketPath: s.socketPath,
         ca: s.ca,
         cert: s.clientCert?.cert,
         key: s.clientCert?.key,
@@ -37,7 +38,7 @@ function connectOptions(s: GGConnectionSettings) {
 }
 
 /**
- * Build the undici Agent for a set of TLS settings.
+ * Build the undici Agent for a set of connection settings (`socketPath` dials that unix socket).
  *  - tlsPin → self-signed pinning: `rejectUnauthorized: false` (skip the CA chain — the fingerprint
  *    replaces it) + verify the peer cert's fingerprint once connected, destroying the socket on
  *    mismatch before any request bytes flow. TLS session caching is off (`maxCachedSessions: 0`):
@@ -85,14 +86,15 @@ function buildAgent(s: GGConnectionSettings): Agent {
 }
 
 /**
- * Stable key per distinct TLS config, so each pools its own connections. Pin-only (the common,
- * high-frequency case) keys off the cheap fingerprint; CA/mTLS hash the (larger) PEM material.
+ * Stable key per distinct connection config, so each pools its own connections. A pin or a socket path
+ * (the common, high-frequency cases) keys off the cheap strings; CA/mTLS hash the (larger) PEM material.
  */
 function agentKey(s: GGConnectionSettings): string {
     const pin = s.tlsPin ? `${normalizeFingerprint(s.tlsPin.fingerprint256)}|${s.tlsPin.servername ?? ""}` : ""
-    if (!s.ca && !s.clientCert) return `pin:${pin}`
+    if (!s.ca && !s.clientCert) return `dial:${pin}|${s.socketPath ?? ""}`
     return "tls:" + createHash("sha256").update(JSON.stringify([
         pin,
+        s.socketPath ?? null,
         s.ca ?? null,
         s.clientCert?.cert ?? null,
         s.clientCert?.key ?? null,
@@ -100,10 +102,10 @@ function agentKey(s: GGConnectionSettings): string {
     ])).digest("hex")
 }
 
-// One Agent per distinct TLS config. Pinned fingerprints rotate per server start, so those entries
+// One Agent per distinct connection config. Pinned fingerprints rotate per server start, so those entries
 // are per-server-run; invalidate() drops them after a restart, and the LRU cap + idle TTL bound the
 // map for long-lived multi-target processes that never invalidate.
-class TlsAgentCache {
+class AgentCache {
 
     private readonly agents = new Map<string, {agent: Agent; fingerprint?: string; lastUsed: number}>()
     private readonly sweepTimer: NodeJS.Timeout
@@ -156,14 +158,14 @@ class TlsAgentCache {
     }
 }
 
-const AGENT_CACHE = new TlsAgentCache()
+const AGENT_CACHE = new AgentCache()
 
 /** Drop the pooled dispatcher(s) for a pinned fingerprint so stale sockets don't linger after a restart. */
 export function invalidateTlsPinAgent(fingerprint256: string): void {
     AGENT_CACHE.invalidateFingerprint(fingerprint256)
 }
 
-/** Drop the pooled dispatcher for exactly these settings, whatever kind of TLS setup they describe. */
+/** Drop the pooled dispatcher for exactly these settings, whatever kind of connection they describe. */
 export function invalidateTlsAgent(settings: GGConnectionSettings): void {
     if (needsDispatcher(settings)) AGENT_CACHE.drop(agentKey(settings))
 }

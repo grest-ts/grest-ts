@@ -10,7 +10,7 @@
  */
 
 import {FORBIDDEN, NOT_AUTHORIZED, SERVER_ERROR, VALIDATION_ERROR} from "@grest-ts/schema"
-import type {GGTransportMiddleware} from "@grest-ts/context"
+import type {GGConnectionSettings, GGTransportMiddleware} from "@grest-ts/context"
 import type {GGHeartbeatConfig} from "../socket/GGSocket"
 import {GGWsLogMode} from "./GGWsLogMode"
 import {log} from "./wsLog"
@@ -27,13 +27,15 @@ export interface GGConnectParams<TQuery = undefined> {
     query?: TQuery
     /** Extra middlewares on top of the schema's, in order (e.g. a static auth token). */
     middlewares?: GGTransportMiddleware[]
+    /** Node only: dial the unix socket at `socketPath` instead of the url's host; the url still gives the path and Host header. */
+    connectionSettings?: Pick<GGConnectionSettings, "socketPath">
 }
 
 /**
  * Connection params come from exactly ONE of two mutually-exclusive sources — the union makes
  * setting a static field alongside `beforeConnect` a compile error:
  *
- * - static `url` / `query` / `middlewares`, captured once;
+ * - static `url` / `query` / `middlewares` / `connectionSettings`, captured once;
  * - `beforeConnect`, resolved before EVERY connect attempt (first + every reconnect) — for
  *   short-lived / rotating credentials. Returns the complete `GGConnectParams` each time, so a
  *   minted token / signed URL is never stale.
@@ -45,6 +47,7 @@ export type GGWsConnectSource<TQuery = undefined> =
         url?: never
         query?: never
         middlewares?: never
+        connectionSettings?: never
     }
 
 /** Resolve one attempt's connect params: `beforeConnect` (sole source) if set, else the static config. */

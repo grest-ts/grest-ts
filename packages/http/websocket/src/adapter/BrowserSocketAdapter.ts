@@ -5,7 +5,10 @@ export class BrowserSocketAdapter implements SocketAdapter {
     private messageWrappers = new WeakMap<(data: string) => void, (event: MessageEvent) => void>();
     private errorWrappers = new WeakMap<(error: Error) => void, (event: Event) => void>();
 
-    constructor(url: string) {
+    constructor(url: string, options?: {socketPath?: string}) {
+        if (options?.socketPath !== undefined) {
+            throw new Error("connectionSettings.socketPath is node-only: a browser can't dial a unix socket.");
+        }
         this.ws = new WebSocket(url);
         // Binary frames surface as ArrayBuffer (raw sockets); text frames are unaffected,
         // so the typed Message path keeps receiving strings.

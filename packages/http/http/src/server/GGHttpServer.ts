@@ -17,6 +17,7 @@ import {runInFreshContext} from "@grest-ts/trace";
 import {GG_HTTP_REQUEST, requestPeer} from "./GG_HTTP_REQUEST";
 import {GG_METRICS} from "@grest-ts/metrics";
 import {GGHttpMetrics} from "./GGHttpMetrics";
+import {listenOnUnixSocket, removeUnixSocket, type GGBoundUnixSocket} from "./listenOnUnixSocket";
 // Forward declaration — actual type lives in @grest-ts/websocket to avoid circular dep.
 // GGHttpServer only stores the array; callers cast as needed. `contract` is absent for
 // byte-stream schemas (they carry no per-message methods).
@@ -59,6 +60,14 @@ export interface GGHttpServerAdapterConfig {
     /** Interface to bind. Defaults to `0.0.0.0`; pass `127.0.0.1` for a loopback-only listener. */
     host?: string;
     /**
+     * Listen on this unix socket path instead of `host`/`port`. A stale socket there is replaced; a live one, a
+     * symlink or another file fails `start()`. The socket is removed on stop. Not announced to service discovery:
+     * clients dial it with `connectionSettings: {socketPath}`.
+     */
+    socketPath?: string;
+    /** File mode of the `socketPath` socket (e.g. `0o660`), set before anyone can connect. Default: from the umask. */
+    socketMode?: number;
+    /**
      * Cross-origin policy. Omitted (default) keeps the permissive
      * `Access-Control-Allow-Origin: *` with no credentials — backward compatible.
      * When set, switches to allowlisted mode: only an Origin in `origins` is echoed
@@ -88,6 +97,9 @@ export class GGHttpServer {
     protected readonly runtimeName: string;
     private readonly configuredPort: number;
     private readonly configuredHost: string;
+    private readonly configuredSocketPath?: string;
+    private readonly socketMode?: number;
+    private boundSocket: GGBoundUnixSocket | undefined;
     private readonly cors?: GGCorsConfig;
     private readonly drainTimeoutMs: number;
 
@@ -121,6 +133,14 @@ export class GGHttpServer {
         this.runtimeName = this.scope.serviceName;
         this.configuredPort = config?.port ?? (process.env.PORT ? Number(process.env.PORT) : 0);
         this.configuredHost = config?.host ?? '0.0.0.0';
+        if (config?.socketPath !== undefined && (config.port !== undefined || config.host !== undefined)) {
+            throw new Error("GGHttpServer: give socketPath or port/host, not both.");
+        }
+        if (config?.socketMode !== undefined && config.socketPath === undefined) {
+            throw new Error("GGHttpServer: socketMode needs a socketPath.");
+        }
+        this.configuredSocketPath = config?.socketPath;
+        this.socketMode = config?.socketMode;
         this.cors = config?.cors;
         this.drainTimeoutMs = config?.drainTimeoutMs ?? 3000;
 
@@ -244,6 +264,11 @@ export class GGHttpServer {
         return this.configuredHost;
     }
 
+    /** The unix socket path the server listens on instead of a port, if configured. */
+    get socketPath(): string | undefined {
+        return this.configuredSocketPath;
+    }
+
     get protocol(): "http" | "https" {
         return this.httpServer instanceof https.Server ? "https" : "http";
     }
@@ -318,16 +343,23 @@ export class GGHttpServer {
         checkWireConflicts(surfaces, this.registeredWebSocketSchemas);
         checkWiresImplemented(surfaces, this.registeredWebSocketSchemas);
         checkPermissionsAtStart(surfaces, this.registeredWebSocketSchemas);
-        this._port = await new Promise((resolve, reject) => {
-            this.httpServer.once('error', reject);
-            this.httpServer.listen(this.configuredPort, this.configuredHost, () => {
-                this.httpServer.removeListener('error', reject);
-                const port = (this.httpServer.address() as any).port;
-                resolve(port);
+        if (this.configuredSocketPath !== undefined) {
+            this.boundSocket = await listenOnUnixSocket(this.httpServer, this.configuredSocketPath, this.socketMode);
+        } else {
+            this._port = await new Promise((resolve, reject) => {
+                this.httpServer.once('error', reject);
+                this.httpServer.listen(this.configuredPort, this.configuredHost, () => {
+                    this.httpServer.removeListener('error', reject);
+                    const port = (this.httpServer.address() as any).port;
+                    resolve(port);
+                });
             });
-        });
+        }
         this._onStart.forEach(callback => callback());
-        GGLog.info(this, `HTTP server started`, {
+        GGLog.info(this, `HTTP server started`, this.boundSocket ? {
+            socketPath: this.boundSocket.path,
+            runtime: this.runtimeName
+        } : {
             host: this.configuredHost,
             port: this._port,
             runtime: this.runtimeName
@@ -345,6 +377,7 @@ export class GGHttpServer {
             while (this.activeRequests > 0 && performance.now() < deadline) {
                 await new Promise(resolve => setTimeout(resolve, 25));
             }
+            if (this.boundSocket) await removeUnixSocket(this.boundSocket);
             GGLog.info(this, `HTTP server stopped`);
         })();
     }
@@ -357,6 +390,7 @@ export class GGHttpServer {
         // A route pattern announces its static part: `x/:id` and `x/*` as `/x`.
         const pathPrefix = path.replace(/\/[*:].*$/, "");
         this.onStart(() => {
+            if (this.configuredSocketPath !== undefined) return;
             // Discovery keys routes by api name: one per prefix, or announcements replace each other.
             GG_DISCOVERY.tryGet()?.registerRoutes([{
                 runtime: this.scope.serviceName,

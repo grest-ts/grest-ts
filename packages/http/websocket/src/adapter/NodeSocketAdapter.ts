@@ -1,8 +1,18 @@
 import WebSocket from "ws";
+import type {Socket} from "net";
 import {SocketAdapter} from "../socket/SocketAdapter";
 
 export interface NodeSocketAdapterOptions {
     headers?: Record<string, string>;
+    /** Dial this unix socket instead of the URL's host; the URL still gives the path and Host header. */
+    socketPath?: string;
+}
+
+// Registered by the node entry: getDefaultAdapter's import() brings this file into the browser bundle, so no `net` here.
+let connectUnix: ((socketPath: string) => Socket) | undefined;
+
+export function _registerUnixConnect(connect: (socketPath: string) => Socket): void {
+    connectUnix = connect;
 }
 
 export class NodeSocketAdapter implements SocketAdapter {
@@ -11,8 +21,13 @@ export class NodeSocketAdapter implements SocketAdapter {
 
     constructor(urlOrSocket: string | WebSocket, options?: NodeSocketAdapterOptions) {
         if (typeof urlOrSocket === 'string') {
+            const socketPath = options?.socketPath;
             this.ws = new WebSocket(urlOrSocket, {
-                headers: options?.headers
+                headers: options?.headers,
+                createConnection: socketPath === undefined ? undefined : () => {
+                    if (!connectUnix) throw new Error("WebSocket over a unix socket needs the node entry of @grest-ts/websocket.");
+                    return connectUnix(socketPath);
+                },
             });
         } else {
             this.ws = urlOrSocket;

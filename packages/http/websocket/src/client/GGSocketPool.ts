@@ -11,6 +11,7 @@ export interface GGSocketPoolConfig<Query> {
     query?: Query
     queryValidator?: GGValidator<Query>
     middlewares?: readonly GGTransportMiddleware[]
+    socketPath?: string
 }
 
 /**
@@ -124,7 +125,7 @@ export class GGSocketPool {
         const headers = this.buildHeaders(config);
         const fullUrl = this.buildUrl(config);
         const headerKey = Object.entries(headers).sort().map(([k, v]) => `${k}=${v}`).join('&');
-        return fullUrl + "::" + headerKey;
+        return (config.socketPath ?? "") + "::" + fullUrl + "::" + headerKey;
     }
 
     private static async getOrConnectByKey(key: string, config: GGSocketPoolConfig<any>): Promise<GGSocket> {
@@ -217,7 +218,7 @@ export class GGSocketPool {
         // tokens, user/org session, trace ids…) propagate into WS operations and delivered
         // events — see openClientConnection.
         return openClientConnection({
-            adapter: new adapterClass(fullUrl),
+            adapter: new adapterClass(fullUrl, {socketPath: config.socketPath}),
             domain,
             middlewares: config.middlewares,
             contextName: "ws-client-connection",
