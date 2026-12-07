@@ -56,6 +56,7 @@ function setupRoutes<TContract extends GGContractApiDefinition>(
     }
 
     server.onStart(() => {
+        if (!server.discoverable) return;
         const port = server.port;
         if (port === undefined) throw new Error("HTTP server port is not set; onStart ran before listen completed.");
         GG_DISCOVERY.tryGet()?.registerRoutes([{

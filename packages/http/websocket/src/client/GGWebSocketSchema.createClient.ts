@@ -230,13 +230,14 @@ GGWebSocketSchema.prototype.createClient = function (
         open: async () => {
             // Resolve per-attempt (never captured at createClient time) — that is what keeps a
             // rotating credential fresh across reconnects.
-            const {url, query, middlewares} = await resolveConnectParams(config)
+            const {url, query, middlewares, connectionSettings} = await resolveConnectParams(config)
             const domain = await resolveWsDomain(url, schemaName)
             const poolConfig = {
                 domain,
                 path: normalizedPath,
                 query: validateWsQuery(queryValidator, query),
                 middlewares: [...schemaMiddlewares, ...(middlewares ?? [])],
+                socketPath: connectionSettings?.socketPath,
             }
             if (isPooled) {
                 const {socket, release} = await GGSocketPool.acquirePooled(poolConfig)

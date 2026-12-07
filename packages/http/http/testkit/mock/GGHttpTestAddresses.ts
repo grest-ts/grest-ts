@@ -18,5 +18,6 @@ GGTestRuntimeWorker.onRuntimeStarted(async (worker) => {
     const servers = scope.getKeys()
         .map(name => scope.tryGet(new GGLocatorKey<unknown>(name)))
         .filter((value): value is GGHttpServer => value instanceof GGHttpServer);
-    await worker.ipcClient.sendFrameworkRequest(GGHttpTestIPC.addresses, [...new Set(servers)].map(server => ({host: server.host, port: server.port!})));
+    const addresses = [...new Set(servers)].flatMap(server => server.port === undefined ? [] : [{host: server.host, port: server.port}]);
+    await worker.ipcClient.sendFrameworkRequest(GGHttpTestIPC.addresses, addresses);
 });
