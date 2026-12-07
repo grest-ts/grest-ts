@@ -1,6 +1,7 @@
+import {CHANNEL_INCOMPATIBLE, GGChannel} from "@grest-ts/channels"
 import {GGChannelFeed} from "@grest-ts/channels/testkit"
 import {GG_TEST_RUNNER, GGTest, GGTestContext} from "@grest-ts/testkit"
-import {FORBIDDEN, NOT_FOUND} from "@grest-ts/schema"
+import {FORBIDDEN, GGContractClass, NOT_FOUND} from "@grest-ts/schema"
 import {ChannelsAppRuntime} from "../src/channels/ChannelsAppRuntime"
 import {ChannelsSocketRuntime} from "../src/channels/ChannelsSocketRuntime"
 import {ChannelsSingleRuntime} from "../src/channels/ChannelsSingleRuntime"
@@ -13,6 +14,8 @@ function user(name: string) {
 }
 
 const titles = (events: {data: unknown}[]) => events.map(e => (e.data as Order).title)
+
+const RenamedChannel = new GGChannel("orders.renamed", {events: new GGContractClass("RenamedEvents", {})})
 
 describe("channels: a separate socket service, two instances", () => {
     const t = GGTest.startWorker({app: ChannelsAppRuntime, socket: [ChannelsSocketRuntime, ChannelsSocketRuntime]})
@@ -42,6 +45,10 @@ describe("channels: a separate socket service, two instances", () => {
 
     test("a list the user may not read is NOT_FOUND", async () => {
         await alice.callOn(ChannelSocket).subscribe(OrderListChannel, {listId: 99}).toBeError(NOT_FOUND)
+    })
+
+    test("a channel the server doesn't have is CHANNEL_INCOMPATIBLE, through the backchannel", async () => {
+        await alice.callOn(ChannelSocket).subscribe(RenamedChannel).toBeError(CHANNEL_INCOMPATIBLE)
     })
 
     test("toBeError checks the refusal's type and context, and fails a subscribe that succeeds", async () => {

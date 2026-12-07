@@ -1,8 +1,8 @@
-import {FORBIDDEN, GGContractClass, NOT_FOUND, IsNumber, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema";
+import {FORBIDDEN, GGContractClass, IsNumber, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema";
 import {GG_WS_SOCKET, Message} from "@grest-ts/websocket/internal";
 import type {GGChannelBus, GGChannelBusHandlers, GGChannelBusMessage} from "../bus/GGChannelBus";
 import {GGChannel} from "../channel/GGChannel";
-import {GGChannelSnapshot} from "../channel/frames";
+import {CHANNEL_INCOMPATIBLE, GGChannelSnapshot} from "../channel/frames";
 import {GGChannelServer, GGChannelServerConfig, IsGGChannelServerLimits, type GGChannelServerLimits} from "./GGChannelServer";
 
 const Items = new GGChannel("items", {
@@ -513,9 +513,9 @@ describe("GGChannelServer.handle", () => {
 
     const handled = () => Items.handle({resolve: (params: {list: string}) => ({key: params}), snapshot: () => ({ids: 1})});
 
-    test("a channel handled after construction is NOT_FOUND until then, then served", async () => {
+    test("a channel handled after construction is CHANNEL_INCOMPATIBLE until then, then served", async () => {
         const s = new GGChannelServer({bus: new TestBus(), principal: () => undefined});
-        await expect(connect(s).subscribe(1)).rejects.toBeInstanceOf(NOT_FOUND);
+        await expect(connect(s).subscribe(1)).rejects.toBeInstanceOf(CHANNEL_INCOMPATIBLE);
         s.handle(handled());
         const c = connect(s);
         expect(await c.subscribe(1)).toEqual({key: KEY});
@@ -526,7 +526,7 @@ describe("GGChannelServer.handle", () => {
     test("a channel handled twice throws, as at construction, and none of the call's handlers is added", async () => {
         const s = new GGChannelServer({bus: new TestBus(), principal: () => undefined});
         expect(() => s.handle(handled(), handled())).toThrow(/handled twice/);
-        await expect(connect(s).subscribe(1)).rejects.toBeInstanceOf(NOT_FOUND);
+        await expect(connect(s).subscribe(1)).rejects.toBeInstanceOf(CHANNEL_INCOMPATIBLE);
         s.handle(handled());
         expect(() => s.handle(handled())).toThrow(/handled twice/);
     });

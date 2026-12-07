@@ -11,10 +11,16 @@ import {
     VALIDATION_ERROR,
 } from "@grest-ts/schema";
 import {GGWebSocketSchema} from "@grest-ts/websocket";
-import {CHANNEL_NAME_PATTERN, IsChannelKey} from "../channel/frames";
+import {CHANNEL_INCOMPATIBLE, CHANNEL_NAME_PATTERN, IsChannelKey} from "../channel/frames";
 
 /** Errors that end a subscription for good; any other is retried. */
-export const PERMANENT_CHANNEL_ERRORS: ReadonlySet<string> = new Set([NOT_FOUND.TYPE, FORBIDDEN.TYPE, NOT_AUTHORIZED.TYPE, VALIDATION_ERROR.TYPE]);
+export const PERMANENT_CHANNEL_ERRORS: ReadonlySet<string> = new Set([
+    NOT_FOUND.TYPE,
+    FORBIDDEN.TYPE,
+    NOT_AUTHORIZED.TYPE,
+    VALIDATION_ERROR.TYPE,
+    CHANNEL_INCOMPATIBLE.TYPE,
+]);
 
 /** The channel protocol version a client announces in its connect query. */
 export const CHANNEL_PROTOCOL_VERSION = 1;
@@ -41,7 +47,7 @@ export const GGChannelsContract = new GGDuplexContract("GGChannels", {
         subscribe: {
             input: IsChannelSubscribe,
             success: IsObject({key: IsChannelKey}),
-            errors: [NOT_FOUND, NOT_AUTHORIZED, FORBIDDEN],
+            errors: [NOT_FOUND, NOT_AUTHORIZED, FORBIDDEN, CHANNEL_INCOMPATIBLE],
         },
         unsubscribe: {input: IsChannelId},
         resync: {input: IsChannelId},
