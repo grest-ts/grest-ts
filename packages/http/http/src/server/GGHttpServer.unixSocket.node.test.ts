@@ -1,10 +1,13 @@
 import {afterEach, beforeEach, describe, expect, it} from "vitest";
-import {createServer, type Server} from "node:net";
+import {spawn, type ChildProcess} from "node:child_process";
+import {once} from "node:events";
+import {connect, createServer, type Server, type Socket} from "node:net";
+import {fileURLToPath} from "node:url";
 import {chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {GGLocatorScope} from "@grest-ts/locator";
-import {GGContractClass, IsObject, IsString} from "@grest-ts/schema";
+import {GGContractClass, IsObject, IsString, SERVER_ERROR} from "@grest-ts/schema";
 import {GGHttpSchema} from "../schema/GGHttpSchema";
 import {GGRpc} from "../rpc/GGHttpRouteRPC";
 import {GGHttpServer, type GGHttpServerAdapterConfig} from "./GGHttpServer";
@@ -23,6 +26,7 @@ const EchoApi = new GGHttpSchema({
 let dir: string;
 let socketPath: string;
 const started: GGHttpServer[] = [];
+const children: ChildProcess[] = [];
 
 beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "gg-unix-"));
@@ -31,6 +35,7 @@ beforeEach(() => {
 
 afterEach(async () => {
     await Promise.all(started.splice(0).map(server => server.teardown()));
+    for (const child of children.splice(0)) child.kill();
     rmSync(dir, {recursive: true, force: true});
 });
 
@@ -63,11 +68,28 @@ function close(s: Server): Promise<void> {
     return new Promise(resolve => s.close(() => resolve()));
 }
 
-/** A socket file nobody listens on, as a killed process leaves it. */
-async function staleSocket(path: string): Promise<void> {
+/** Listens on `path`, bound under another name so that closing the server leaves the socket file behind. */
+async function listenAside(path: string): Promise<Server> {
     const s = await listen(path + ".tmp");
     renameSync(path + ".tmp", path);
-    await close(s);
+    return s;
+}
+
+/** A socket file nobody listens on, as a killed process leaves it. */
+async function staleSocket(path: string): Promise<void> {
+    await close(await listenAside(path));
+}
+
+/** Resolves with the child's next IPC message; rejects if it exits first. */
+function nextMessage(child: ChildProcess): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+        const onExit = (code: number | null) => reject(new Error(`child exited with ${code} before sending a message`));
+        child.once("exit", onExit);
+        child.once("message", message => {
+            child.removeListener("exit", onExit);
+            resolve(message);
+        });
+    });
 }
 
 const echo = (text: string) => EchoApi.createClient({url: "http://localhost", connectionSettings: {socketPath}}).echo({text});
@@ -168,8 +190,44 @@ describe("GGHttpServer on a unix socket", () => {
         expect(readFileSync(socketPath, "utf8")).toBe("someone else's");
     });
 
-    it("takes socketPath or port/host, not both", () => {
-        expect(() => server({socketPath, port: 8080})).toThrow(/not both/);
+    it("serves on an inherited listening descriptor, and leaves its socket file on stop", async () => {
+        const listener = await listenAside(socketPath);
+        // Node exposes a listening socket's descriptor only on its internal handle.
+        const fd = (listener as unknown as {_handle: {fd: number}})._handle.fd;
+        const child = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./serveOnInheritedFd.child.ts", import.meta.url))], {
+            stdio: ["ignore", "inherit", "inherit", fd, "ipc"],
+        });
+        children.push(child);
+        // Our copy closes so only the child accepts; it was bound under another name, so this leaves the file.
+        await close(listener);
+        expect(await nextMessage(child)).toBe("started");
+        expect(await echo("inherited")).toBe("inherited");
+
+        const exited = once(child, "exit");
+        child.send("stop");
+        expect(await exited).toEqual([0, null]);
+        expect(lstatSync(socketPath).isSocket()).toBe(true);
+    }, 30_000);
+
+    it("refuses connections past maxConnections", async () => {
+        const s = await start(server({socketPath, maxConnections: 1}));
+        const held = connect(socketPath);
+        const [accepted] = await once(s.httpServer, "connection") as [Socket];
+        const dropped = once(s.httpServer, "drop");
+        await expect(echo("over the limit")).rejects.toBeInstanceOf(SERVER_ERROR);
+        await dropped;
+
+        held.destroy();
+        await once(accepted, "close");
+        expect(await echo("under the limit")).toBe("under the limit");
+    });
+
+    it("takes one of socketPath, socketFd or port/host", () => {
+        const oneOf = /only one of socketPath, socketFd or port\/host/;
+        expect(() => server({socketPath, port: 8080})).toThrow(oneOf);
+        expect(() => server({socketPath, socketFd: 3})).toThrow(oneOf);
+        expect(() => server({socketFd: 3, host: "127.0.0.1"})).toThrow(oneOf);
         expect(() => server({socketMode: 0o600})).toThrow(/needs a socketPath/);
+        expect(() => server({socketFd: 3, socketMode: 0o600})).toThrow(/needs a socketPath/);
     });
 });

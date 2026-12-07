@@ -609,6 +609,12 @@ new GGHttp(new GGHttpServer({ socketPath: "/run/app/api.sock", socketMode: 0o660
   `connectionSettings: { socketPath }` (see "Connection settings"); a raw route's caller passes the same
   settings to `nodeDefaultTransport(url, init)`, the node client's fetch. Requests carry no peer address, so
   `GG_LOOPBACK` refuses them; restrict who can connect with `socketMode` and the directory's permissions.
+- `socketFd: 3` instead of `socketPath` serves on an inherited descriptor, already bound and listening, as
+  systemd socket activation passes it (`LISTEN_FDS`): a process can then serve on a socket in a directory it
+  can't write. The socket belongs to whoever passed it, so the server never chmods or removes it; like
+  `socketPath`, it is not announced and has no `port`. Give one of `socketPath`, `socketFd` or `host`/`port`.
+- `maxConnections` (on any listener) closes connections past that many open ones as they arrive. Default:
+  unlimited.
 
 ### CORS Headers
 

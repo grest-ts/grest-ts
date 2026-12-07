@@ -219,7 +219,7 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
         this.http = http
             .onStart(() => {
                 GGLog.info(this, "WebSocket server started", {api: config.apiName, path: config.path});
-                if (GG_DISCOVERY.has() && http.socketPath === undefined) {
+                if (GG_DISCOVERY.has() && http.discoverable) {
                     GG_DISCOVERY.get().registerRoutes([{
                         runtime: this.scope.serviceName,
                         api: this.apiName,
