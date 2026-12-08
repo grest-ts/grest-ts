@@ -31,6 +31,18 @@ export class GGMcpCall<InputData, SuccessData, ErrorsUnion extends ERROR<any, an
         return this;
     }
 
+    /** Sends the request to the server at `base` (scheme and host), one discovery doesn't find (`discoverable: false`). */
+    public url(base: string): this {
+        this.options.url = base;
+        return this;
+    }
+
+    /** Gives the call `ms` to answer, for a tool that holds it longer than the client's default. */
+    public timeout(ms: number): this {
+        this.options.timeoutMs = ms;
+        return this;
+    }
+
     /** Sends a progress token and calls `listener` with each progress notification, as it arrives. */
     public onProgress(listener: (progress: number, total?: number) => void): this {
         this.options.onProgress = listener;

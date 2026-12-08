@@ -136,7 +136,8 @@ new GGHttp(server)
 - The gateway's own wires run first. The upstream decides again for itself: the gateway's check can be the cheaper one
   (a token's signature, where the upstream also loads its grant).
 - `url` defaults to service discovery of the path. The gateway's endpoint isn't announced, since discovery routes by
-  path and would find either server there: clients reach it by its own host.
+  path and would find either server there: clients reach it by its own host. A gateway that also serves the upstream's
+  other paths (its OAuth resource metadata) runs on `new GGHttpServer({discoverable: false})`, which announces nothing.
 
 ## The protocol
 
@@ -254,6 +255,8 @@ test("sites over MCP", async () => {
 - `listTools(endpoint | schema)` is `tools/list`, every page. `callTool(endpoint, name, args?)` calls a tool by name,
   untyped; a name the endpoint doesn't have is `MCP_UNKNOWN_TOOL`. `discover(endpoint)` is `server/discover`.
 - `.at("work")` sends any of these to `/<path>/work` of an endpoint with `subPaths`.
+- `.url(base)` sends it to a server discovery doesn't find (one on `discoverable: false`); `.timeout(ms)` waits longer
+  than the client's default for a tool that holds the call.
 - `.result()` resolves to the `OK` or the error, without throwing, as on any schema call.
 
 ### One case over HTTP and MCP
