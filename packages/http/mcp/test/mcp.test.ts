@@ -14,6 +14,7 @@ import {
     NotesApi,
     NotesApiContract,
     NotesMcp,
+    OTHER_WIRE,
     TEST_SERVER,
     USER_WIRE,
     TwoEndpointsRuntime,
@@ -131,6 +132,7 @@ describe("MCP 2026-07-28 over HTTP", () => {
         expect(refused).toBeInstanceOf(FORBIDDEN)
         const signedOut = await NotesMcp.createClient({wires: [{wire: USER_WIRE, value: () => "nobody"}]}).list().asResult()
         expect(signedOut).toBeInstanceOf(NOT_AUTHORIZED)
+        expect(() => NotesMcp.createClient({wires: [{wire: OTHER_WIRE, value: () => "x"}]})).toThrow('Wire "mcpTestOther" is not used by MCP NotesApi')
     })
 
     test("progress: notifications on an SSE stream when the client sent a progress token, else plain JSON", async () => {

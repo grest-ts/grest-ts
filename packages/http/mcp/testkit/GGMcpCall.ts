@@ -39,7 +39,7 @@ export class GGMcpCall<InputData, SuccessData, ErrorsUnion extends ERROR<any, an
 
     /** Gives the call `ms` to answer, for a tool that holds it longer than the client's default. */
     public timeout(ms: number): this {
-        this.options.timeoutMs = ms;
+        this.options.timeout = ms;
         return this;
     }
 

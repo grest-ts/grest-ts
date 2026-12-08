@@ -2,6 +2,7 @@ import {GGHeader, GGHttp, GGHttpServer} from "@grest-ts/http"
 import {GGRuntime} from "@grest-ts/runtime"
 import {GG_NO_PERMISSIONS, GGContractClass, IsString, NOT_AUTHORIZED} from "@grest-ts/schema"
 import {GGMcp, GGMcpEndpoint, GGMcpSchema} from "../src/index-node"
+import {TEST_SERVER} from "./McpTestRuntime"
 
 /** The gateway's own check of the caller: any name, which the upstream then checks for itself. */
 export const GATEWAY_WIRE = new GGHeader("authorization", {scheme: "bearer", key: "mcpGatewayUser"})
@@ -14,6 +15,9 @@ const GATEWAY_WIRE_HANDLER = GATEWAY_WIRE.define(() => ({
 
 /** In front of McpTestRuntime's /mcp, at its own port. */
 export const GATEWAY_ENDPOINT = new GGMcpEndpoint({path: "mcp", use: [GATEWAY_WIRE], instructions: "The gateway."})
+
+/** In front of McpTestRuntime's /clock and every path under it, at its URL: only the upstream's tools. */
+export const CLOCK_GATEWAY_ENDPOINT = new GGMcpEndpoint({path: "clock", subPaths: true, use: [GATEWAY_WIRE]})
 
 export const GatewayApiContract = new GGContractClass("GatewayApi", {
     hello: {
@@ -53,6 +57,7 @@ export class McpGatewayRuntime extends GGRuntime {
         new GGHttp(server)
             .mcpUpstream(GATEWAY_ENDPOINT, {})
             .mcp(GatewayMcp, {hello: async () => "hello from the gateway", hidden: async () => "found"})
+            .mcpUpstream(CLOCK_GATEWAY_ENDPOINT, {url: () => `http://127.0.0.1:${TEST_SERVER.port}`})
     }
 }
 

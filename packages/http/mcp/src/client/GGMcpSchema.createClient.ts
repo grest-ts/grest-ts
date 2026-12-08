@@ -1,7 +1,8 @@
-import {GGContext, GGContextStore, type GGOutbound} from "@grest-ts/context";
-import {applyOutboundWires, discoveryUrlResolver, nodeDefaultTransport, type GGHttpClientWire} from "@grest-ts/http";
+import type {GGOutbound} from "@grest-ts/context";
+import {applyOutboundWires, discoveryUrlResolver, expandWireAlternatives, nodeDefaultTransport, withWireValues, type GGHttpClientWire} from "@grest-ts/http";
 import {
     ERROR,
+    type ERROR_JSON,
     GGContractExecutor,
     GGPromise,
     OK,
@@ -24,8 +25,8 @@ export interface GGMcpRequestOptions {
     url?: string
     /** Under the endpoint's path: `work` posts to `/mcp/work`. */
     subPath?: string
-    /** Default 15 s; a held call (one that waits for something) needs more. */
-    timeoutMs?: number
+    /** In ms; default 15 s. A held call (one that waits for something) needs more. */
+    timeout?: number
     /** Sends a progress token; called with each `notifications/progress`. */
     onProgress?: (progress: number, total?: number) => void
     /** Closes the stream: the server aborts the call's GGCall.signal. */
@@ -47,6 +48,11 @@ declare module "../schema/GGMcpSchema" {
 }
 
 GGMcpSchema.prototype.createClient = function (this: GGMcpSchema, config: GGMcpClientConfig = {}) {
+    for (const {wire} of config.wires ?? []) {
+        if (!expandWireAlternatives(this.endpoint.use).includes(wire)) {
+            throw new Error(`Wire "${wire.name}" is not used by MCP ${this.name}, so its value would never be sent.`);
+        }
+    }
     const client: Record<string, (data?: unknown) => GGPromise<unknown, ERROR<string, unknown>>> = {};
     for (const tool of this.tools) {
         client[tool.method] = data => new GGPromise(callMcpTool(this.endpoint, tool.name, data, tool.def, config));
@@ -81,15 +87,18 @@ export async function callMcpTool(
     try {
         const result = await mcpRequest<ToolResult>(endpoint, "tools/call", {name, arguments: args}, options);
         const text = result.content[0]?.text ?? "";
+        let response: OK<unknown> | ERROR_JSON;
         if (result.isError) {
-            const json = errorJsonOf(JSON.parse(text) as GGMcpShownError);
-            return def ? GGContractExecutor.createErrorObj(json, def.errors) : ERROR.fromJson(json);
+            response = errorJsonOf(JSON.parse(text) as GGMcpShownError);
+        } else {
+            // `OK` (unquoted, so no string success) is a method without one.
+            const data = result.structuredContent ?? (text === "OK" ? undefined : JSON.parse(text));
+            // The server writes an optional success's undefined as null, which HTTP's client reads as undefined.
+            const success = def?.success;
+            response = {success: true, type: "OK", data: data === null && success?.def.optional && !success.def.nullable ? undefined : data};
         }
-        // `OK` (unquoted, so no string success) is a method without one.
-        const data = result.structuredContent ?? (text === "OK" ? undefined : JSON.parse(text));
-        // The server writes an optional success's undefined as null, which HTTP's client reads as undefined.
-        const success = def?.success;
-        return {success: true, type: "OK", data: data === null && success?.def.optional && !success.def.nullable ? undefined : data};
+        if (def) return GGContractExecutor.toContractResult(def, response, true);
+        return response.success ? response : ERROR.fromJson(response);
     } catch (error: unknown) {
         return ERROR.fromUnknown(error);
     }
@@ -124,13 +133,14 @@ async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: Js
         },
     };
     if (method === "tools/call") outbound.headers["mcp-name"] = headerValue(String(params.name));
-    const connectionSettings = await withWireValues(options.wires ?? [], () => applyOutboundWires(endpoint.use, outbound));
+    const wire = () => applyOutboundWires(endpoint.use, outbound);
+    const connectionSettings = await (options.wires ? withWireValues(options.wires, wire) : wire());
     const meta = {
         "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
         "io.modelcontextprotocol/clientCapabilities": {},
         ...options.onProgress ? {progressToken: 1} : {},
     };
-    const timeout = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const timeout = AbortSignal.timeout(options.timeout ?? DEFAULT_TIMEOUT_MS);
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
     let status: number;
     let message: JsonObject;
@@ -161,14 +171,6 @@ async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: Js
     }
     if (message.error) throw rpcError(message.error as RpcError);
     return message.result as T;
-}
-
-async function withWireValues<T>(wires: GGHttpClientWire[], fn: () => Promise<T>): Promise<T> {
-    if (wires.length === 0) return fn();
-    const values = await Promise.all(wires.map(w => w.value()));
-    const ctx = new GGContext("mcpClientWires", GGContextStore.tryGetContext());
-    wires.forEach((w, i) => ctx.set(w.wire, values[i]));
-    return ctx.run(fn);
 }
 
 /** The SSE answer's progress notifications, to `onProgress`, then its response. */

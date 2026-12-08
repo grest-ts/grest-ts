@@ -101,8 +101,9 @@ export function mountMcp(schema: GGMcpSchema<any>, implementation: GGContractImp
 
 /** Serves the endpoint with `upstream`'s tools too, before any schema of it is mounted. */
 export function mountMcpUpstream(endpoint: GGMcpEndpoint, upstream: GGMcpUpstream, http: GGHttpServer, middlewares: readonly GGTransportMiddleware[]): void {
+    http._registerContractSurface({name: `MCP upstream /${endpoint.path}`, apiMiddlewares: endpoint.use, contract: {methods: {}}});
     const byEndpoint = endpointsOf(http);
-    if (byEndpoint.has(endpoint)) throw new Error(`MCP /${endpoint.path}: set its upstream before mounting its schemas`);
+    if (byEndpoint.has(endpoint)) throw new Error(`MCP /${endpoint.path}: its upstream is set once, before its schemas are mounted`);
     checkPathFree(byEndpoint, endpoint, "its upstream");
     byEndpoint.set(endpoint, new McpEndpoint(http, endpoint, "its upstream", middlewares, upstream));
 }
@@ -271,7 +272,8 @@ class McpEndpoint {
             tools: tools.slice(start, end),
             nextCursor: end < tools.length ? String(end) : undefined,
             ttlMs: LIST_TTL_MS,
-            cacheScope: "public",
+            // The upstream's tools are the ones it lists to this caller.
+            cacheScope: this.upstream ? "private" : "public",
         };
     }
 
@@ -368,6 +370,7 @@ class McpEndpoint {
             const page = response.status === 200 && response.headers.get("content-type")?.startsWith("application/json") ? JSON.parse(text) as JsonObject : undefined;
             const result = page?.result as {tools: GGMcpListedTool[], nextCursor?: string} | undefined;
             if (!result) throw new UpstreamAnswer(response, text);
+            if (result.nextCursor !== undefined && result.nextCursor === cursor) throw new Error(`Upstream repeated its tools/list cursor ${cursor}`);
             tools.push(...result.tools);
             cursor = result.nextCursor;
         } while (cursor !== undefined);
@@ -377,13 +380,16 @@ class McpEndpoint {
     /** POSTs to the upstream at the request's path, with the MCP headers and the endpoint's wire headers it was sent. */
     private async toUpstream(upstream: GGMcpUpstream, req: http.IncomingMessage, sent: http.IncomingHttpHeaders, body: string, signal: AbortSignal): Promise<Response> {
         const base = upstream.url?.() ?? await discoveryUrlResolver(mcpDiscoveryApi(this.endpoint));
-        const names = ["content-type", "accept", "mcp-protocol-version", "mcp-method", "mcp-name", ...this.wires.flatMap(mw => Object.keys(mw.headers ?? {}))];
+        const names = ["content-type", "accept", "user-agent", "mcp-protocol-version", "mcp-method", "mcp-name", ...this.wires.flatMap(mw => Object.keys(mw.headers ?? {}))];
         const headers: Record<string, string> = {};
         for (const name of names.map(n => n.toLowerCase())) {
             const value = sent[name];
             if (value !== undefined) headers[name] = Array.isArray(value) ? value.join(", ") : value;
         }
-        const path = req.url ?? this.at;
+        // The router matched `${at}/*` on the raw path, which `..` can leave: fetch would resolve it.
+        const {pathname, search} = new URL(req.url ?? this.at, "http://x");
+        if (pathname !== this.at && !pathname.startsWith(this.at + "/")) throw new RpcFailure(INVALID_REQUEST, "Path outside the endpoint");
+        const path = pathname + search;
         return nodeDefaultTransport(base + path, {
             method: "POST",
             headers,

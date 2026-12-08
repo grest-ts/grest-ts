@@ -66,7 +66,7 @@ export const SitesMcp = new GGMcpSchema({
 | `destructive` | `annotations.destructiveHint` |
 | `idempotent` | `annotations.idempotentHint` |
 | `openWorld` | `annotations.openWorldHint` |
-| `listed` | `false` leaves the tool out of `tools/list`; it is still called by name (by another service, not the model) |
+| `listed` | `false` leaves the tool out of `tools/list`; it is still called by name (by another service, not the model). Not access control: anyone may call it |
 
 The schema keeps the map as written in `entries`, typed: `GGMcpToolMethods<typeof SitesMcp.entries>` is the methods
 it serves as tools (`"list" | "setAccess" | "delete"`), which the typed clients offer.
@@ -112,11 +112,10 @@ const list = await sites.list()                                   // typed as th
 const refused = await sites.delete({siteId: "x"}).asResult()      // the contract's error class, as over HTTP
 ```
 
-`createClient(config?)` offers the schema's tools only, each a `GGPromise` like an HTTP client's. `url` defaults to
-service discovery, `wires` to the endpoint's wires read from the context, `timeoutMs` to 15 s (a call that holds
-needs more) and `subPath` to none. An `isError` result is the contract's error again; a tool the endpoint doesn't
-serve is `MCP_UNKNOWN_TOOL`. `callMcpTool`, `listMcpTools` and `discoverMcp` are the same requests by name, with
-`onProgress` and an abort `signal` (closing the stream: `MCP_CANCELLED`).
+`createClient(config?)` offers the schema's tools only, each a `GGPromise` like an HTTP client's: the result is parsed
+by the contract, and an `isError` result is the contract's error again. `url` defaults to service discovery, `wires`
+(each one a wire the endpoint uses) to the endpoint's wires read from the context, `timeout` to 15 000 ms (a call that
+holds needs more) and `subPath` to none. A tool the endpoint doesn't serve is `MCP_UNKNOWN_TOOL`.
 
 ## Front another server: `mcpUpstream` (node)
 
@@ -124,14 +123,14 @@ A gateway serves an endpoint's path in front of the server that has its tools, a
 
 ```typescript
 new GGHttp(server)
-    .mcpUpstream(GATEWAY_MCP, {url: () => config.hubUrl})   // before the endpoint's schemas
-    .mcp(WaitMcp, waits)
+    .mcpUpstream(GATEWAY_MCP, {url: () => config.upstreamUrl})   // once, before the endpoint's schemas
+    .mcp(GatewayMcp, gateway)
 ```
 
 - `tools/list` lists the gateway's own tools, then every upstream tool it has none of by that name, asked of the
-  upstream as the caller (every page); `server/discover` is the gateway's own.
-- A call to a tool the gateway doesn't serve goes to the upstream as sent, at the request's path, with the MCP headers
-  and the endpoint's wire headers; the answer (a progress stream included) comes back as it comes, and closing the
+  upstream as the caller (every page), with `cacheScope: "private"`; `server/discover` is the gateway's own.
+- A call to a tool the gateway doesn't serve goes to the upstream as sent (up to 1 MB), at the request's path, with the
+  MCP headers, `User-Agent` and the endpoint's wire headers; the answer (a progress stream included) comes back as it comes, and closing the
   caller's stream closes the upstream's. The upstream's refusals and errors reach the caller unchanged.
 - The gateway's own wires run first. The upstream decides again for itself: the gateway's check can be the cheaper one
   (a token's signature, where the upstream also loads its grant).
@@ -174,7 +173,7 @@ With a `GGMetricsLoader` in the runtime:
 
 | Metric | Labels |
 |---|---|
-| `/mcp/requests_total`, `/mcp/request_duration_ms` | `endpoint` (`/mcp`), `method` (`server/discover`, `tools/list`, `tools/call`, or `other`), `result` (`OK`, `CANCELLED` for a call its caller left, the refusal's error type such as `NOT_AUTHORIZED`, or the JSON-RPC error such as `INVALID_PARAMS`) |
+| `/mcp/requests_total`, `/mcp/request_duration_ms` | `endpoint` (`/mcp`), `method` (`server/discover`, `tools/list`, `tools/call`, or `other`), `result` (`OK`, `FORWARDED` to the upstream, `CANCELLED` for a call its caller left, the refusal's error type such as `NOT_AUTHORIZED`, or the JSON-RPC error such as `INVALID_PARAMS`) |
 | `/rpc/calls_total`, `/rpc/call_duration_ms` (`@grest-ts/http`) | `api`, `method` (the contract's), `transport` (`mcp`; `http` for the same method over HTTP), `result` (`OK` or the error type) |
 
 A tool call that answers an `isError` result is `OK` in `/mcp/` and its error type in `/rpc/`.

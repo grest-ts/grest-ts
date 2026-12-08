@@ -168,6 +168,7 @@ const orders = new GGChannelState(OrderListChannel, {
 })
 
 const stop = orders.watch(client, () => render(orders.get(client, {listId})), {listId})
+orders.status(client, {listId})                 // the subscription's state ("live", "stale", ...); undefined unwatched
 orders.update(client, prev => prev.filter(o => !o.archived), {listId})   // a local change; the next snapshot wins
 orders.clear()                                  // e.g. on sign-out: drop kept states, close kept-alive subscriptions
 ```
@@ -182,6 +183,10 @@ function OrderList({listId}: {listId: number}) {
 ```
 
 - **Reducers return the next state** from the previous one and the event; returning the same reference notifies no one.
+- **Watchers are called on every change** of the state or of the subscription's `status`. One that throws is logged;
+  the others are still called.
+- **The subscription and its timers run in a context of their own**, not the first watcher's: on a server they outlive
+  the request that started them.
 - **A subscription that ended for good** (refused, the socket gave up) is subscribed again by the next watcher.
 - **Keep `keepLastStateMs` for state that is still true while stale** (a catalog), never for live readings.
 

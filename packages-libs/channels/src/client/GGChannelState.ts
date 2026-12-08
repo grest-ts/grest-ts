@@ -1,6 +1,7 @@
+import {GGContext} from "@grest-ts/context";
 import {canonicalJson} from "../channel/canonicalKey";
 import type {GGChannel} from "../channel/GGChannel";
-import type {GGChannelHandlers, GGChannelParams, GGChannelSubscribeArgs, GGChannelSubscription} from "./GGChannelClient";
+import type {GGChannelHandlers, GGChannelParams, GGChannelSubscribeArgs, GGChannelSubscription, GGChannelSubscriptionState} from "./GGChannelClient";
 
 /** What a `GGChannelState` subscribes through: a `GGChannelClient`, or a wrapper with the same `subscribe`. */
 export interface GGChannelSubscriber {
@@ -40,7 +41,17 @@ class Entry<S> {
     public set(next: S): void {
         if (next === this.state) return;
         this.state = next;
-        for (const listener of this.listeners) listener();
+        this.notify();
+    }
+
+    public notify(): void {
+        for (const listener of this.listeners) {
+            try {
+                listener();
+            } catch (error) {
+                console.error("[GGChannelState] a watcher threw", error);
+            }
+        }
     }
 }
 
@@ -68,6 +79,12 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
         return subscriber ? this.stateOf(subscriber, this.keyOf(params[0])) : this.options.initial;
     }
 
+    /** The subscription's state for `subscriber` and `params`, which watchers are called on too; undefined while no one
+     *  watches (or keeps it alive). */
+    public status(subscriber: GGChannelSubscriber, ...params: GGChannelStateParams<C>): GGChannelSubscriptionState | undefined {
+        return this.entries.get(subscriber)?.get(this.keyOf(params[0]))?.subscription?.state;
+    }
+
     /** A local change to the state while it is subscribed, e.g. dismissing an item; the next snapshot replaces it. */
     public update(subscriber: GGChannelSubscriber, updater: (prev: S) => S, ...params: GGChannelStateParams<C>): void {
         const entry = this.entries.get(subscriber)?.get(this.keyOf(params[0]));
@@ -88,18 +105,19 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
         }
     }
 
-    /** Subscribed while any `listener` watches, which is called on every change; the returned function stops this watch
-     *  (the same listener may watch twice), once. */
+    /** Subscribed while any `listener` watches, which is called on every change of the state or the subscription's
+     *  `status`; the returned function stops this watch (the same listener may watch twice), once. The subscription and
+     *  its timers run in a context of their own: they outlive the watcher that started them. */
     public watch(subscriber: GGChannelSubscriber, listener: () => void, ...params: GGChannelStateParams<C>): () => void {
         const key = this.keyOf(params[0]);
-        let entries = this.entries.get(subscriber);
-        if (!entries) this.entries.set(subscriber, entries = new Map());
+        const entries = this.entries.get(subscriber) ?? new Map<string, Entry<S>>();
         const entry = entries.get(key) ?? new Entry(this.options.initial);
-        entries.set(key, entry);
-        clearTimeout(entry.closeTimer);
-        entry.closeTimer = undefined;
         // A subscription that ended for good (refused, the socket gave up) is tried again by the next watcher.
         if (!entry.subscription || entry.subscription.state === "closed") this.subscribe(subscriber, entry, params[0]);
+        clearTimeout(entry.closeTimer);
+        entry.closeTimer = undefined;
+        entries.set(key, entry);
+        this.entries.set(subscriber, entries);
         const registration = (): void => listener();
         entry.listeners.add(registration);
         let watching = true;
@@ -109,7 +127,7 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
             entry.listeners.delete(registration);
             if (entry.listeners.size > 0) return;
             const keepAliveMs = this.options.keepAliveMs ?? 0;
-            if (keepAliveMs > 0) entry.closeTimer = setTimeout(() => this.close(subscriber, key, entry), keepAliveMs);
+            if (keepAliveMs > 0) entry.closeTimer = detached(() => setTimeout(() => this.close(subscriber, key, entry), keepAliveMs));
             else this.close(subscriber, key, entry);
         };
     }
@@ -128,11 +146,14 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
             handlers[name] = data => entry.set(reduce(entry.state, data));
         }
         const args: unknown[] = this.hasParams ? [params, handlers] : [handlers];
-        const subscription = subscriber.subscribe(this.channel, ...args as GGChannelSubscribeArgs<C>);
+        const subscription = detached(() => subscriber.subscribe(this.channel, ...args as GGChannelSubscribeArgs<C>));
         entry.subscription = subscription;
-        // Ended for good (refused, the socket gave up): a state kept from before must not pass for live.
+        entry.notify();
         subscription.onState(state => {
-            if (state === "closed" && entry.subscription === subscription) entry.set(this.options.initial);
+            if (entry.subscription !== subscription) return;
+            // Ended for good (refused, the socket gave up): a state kept from before must not pass for live.
+            if (state === "closed" && entry.state !== this.options.initial) entry.set(this.options.initial);
+            else entry.notify();
         });
     }
 
@@ -144,7 +165,7 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
         subscription?.close();
         const keepLastStateMs = this.options.keepLastStateMs ?? 0;
         if (keepLastStateMs > 0 && entry.state !== this.options.initial) {
-            entry.closeTimer = setTimeout(() => this.drop(subscriber, key, entry), keepLastStateMs);
+            entry.closeTimer = detached(() => setTimeout(() => this.drop(subscriber, key, entry), keepLastStateMs));
         } else {
             this.drop(subscriber, key, entry);
         }
@@ -156,4 +177,8 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
         entries.delete(key);
         if (entries.size === 0) this.entries.delete(subscriber);
     }
+}
+
+function detached<T>(fn: () => T): T {
+    return new GGContext("GGChannelState").run(fn);
 }
