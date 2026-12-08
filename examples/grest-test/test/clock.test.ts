@@ -308,10 +308,10 @@ describe("GGTest.clock after a file that set it", () => {
 class LinkedAdapter implements SocketAdapter {
     peer!: LinkedAdapter
     private msg: Array<(d: string) => void> = []
-    private cls: Array<() => void> = []
+    private cls: Array<(code: number) => void> = []
     send(m: string): void { const p = this.peer; queueMicrotask(() => p.msg.forEach(h => h(m))) }
-    close(): void { this.cls.forEach(h => h()) }
-    onOpen(): void {} onMessage(h: (d: string) => void): void { this.msg.push(h) } onClose(h: () => void): void { this.cls.push(h) }
+    close(): void { this.cls.forEach(h => h(1000)) }
+    onOpen(): void {} onMessage(h: (d: string) => void): void { this.msg.push(h) } onClose(h: (code: number) => void): void { this.cls.push(h) }
     onError(): void {} offOpen(): void {} offMessage(): void {} offClose(): void {} offError(): void {}
 }
 

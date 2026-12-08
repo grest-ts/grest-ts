@@ -249,19 +249,22 @@ for credentials; use a custom middleware only for ambient context.
 
 ```typescript
 interface GGTransportMiddleware {
-    update?(outbound: GGOutbound): void    // Client: write handshake/request headers
+    update?(outbound: GGOutbound): void    // Client: write handshake/request headers, offered subprotocols
     parse?(inbound: GGInbound): void       // Server: read inbound credentials
     process?(): Promise<void>              // Server: async validation
     respond?(response: GGResponse): void   // Server: response headers (HTTP only; not called on WS)
 }
 
-interface GGInbound  { headers: Record<string, string | undefined>; cookie?: string; query: Record<string, string | undefined> }
-interface GGOutbound { headers: Record<string, string> }
+interface GGInbound  { headers: Record<string, string | undefined>; cookie?: string; query: Record<string, string | undefined>; upgrade?: GGInboundUpgrade }
+interface GGInboundUpgrade { headers: Record<string, string | undefined>; protocols: readonly string[] }
+interface GGOutbound { headers: Record<string, string>; protocols?: string[] }
 ```
 
 All methods are optional — implement only what you need. Throwing in `parse` or `process` rejects the connection. `respond` is an HTTP-only hook — never called on WebSocket, which has no response-header stage.
 
 A middleware (and a `GGCookie` wire) reads the cookie via `inbound.cookie`, not `inbound.headers`. On WebSocket the runtime fills `inbound.cookie` from the real HTTP upgrade request; the in-band handshake message can never set it, so it can't be spoofed.
+
+On WebSocket, `inbound.headers` are the **handshake frame's** headers, which the client writes. The HTTP upgrade request is `inbound.upgrade`: its headers and the subprotocols the client offered, kept apart. A header that a trusted front (a TLS-terminating proxy, an auth gateway) adds to the upgrade is read from `inbound.upgrade.headers`; a client can't put one there through the frame. On HTTP `inbound.upgrade` is `undefined`. On the client, `update()` may push subprotocols onto `outbound.protocols` (`undefined` on HTTP); they are offered on the upgrade (see "Credentials on the upgrade").
 
 A `GGTransportMiddleware` instance goes straight into `use`:
 
@@ -388,6 +391,38 @@ server-side if you need a hard logout.
 
 **Node clients** keep using bearer tokens / discovery; cookie auth on the upgrade is a
 browser concern and is not sent by the Node client.
+
+## Credentials on the upgrade (`GGSocketProtocol`)
+
+A browser can't set headers on a WebSocket upgrade. Its in-band handshake frame (where a `GGHeader` goes) is sent only
+after the upgrade, so a front that authenticates HTTP requests never sees it, and a token in the URL ends up in proxy
+logs. The one other thing a browser can set is `Sec-WebSocket-Protocol`, so `GGSocketProtocol` carries a credential
+there, as an offered subprotocol:
+
+```typescript
+import {GGSocketProtocol} from "@grest-ts/websocket"
+
+export const TOKEN_WIRE = new GGSocketProtocol("app.bearer.")   // offers `app.bearer.<base64url(token)>`
+```
+
+It works like `GGHeader` (`.define()` to verify, `.create()` in `compose()`, the context value is what the client sends)
+on typed, channel and raw schemas, and on a `customClient` schema, whose foreign client offers the entry itself. The
+server reads the one offered entry with the prefix from the upgrade; two entries, or one that doesn't decode, read as
+absent. It is WebSocket-only: on an HTTP schema it sends and reads nothing. `TOKEN_WIRE.entry(value)` is the offered
+entry for a client that writes its own protocols (a middleware with a fixed token, a foreign client);
+`TOKEN_WIRE.read(inbound)` decodes it for a middleware that checks the credential itself.
+
+On the wire:
+- Whenever a client offers any subprotocol, it offers `grest` (`GG_WS_PROTOCOL`) first. Every grest-ts socket server
+  selects `grest` when offered (a `customClient` contract's `protocols` win over it) and never selects anything else, so
+  a credential is never echoed. A browser fails a connection whose offered protocols were all ignored, which is why the
+  plain one is always offered.
+- The client runs its middlewares once per connection attempt (reconnects and `beforeConnect` included): the same
+  result goes on the upgrade and in the handshake frame. Pooled schemas share a socket only when both match.
+- A socket closed with `4001` before the handshake completes fails the connect with `NOT_AUTHORIZED`, exactly like a
+  `HANDSHAKE_ERR` of `NOT_AUTHORIZED`, so `onCredentialsRejected` and the default `shouldRetry` treat a front's refusal
+  and the server's alike. Other close codes before the handshake are unchanged.
+- Nothing in the framework logs offered subprotocols or upgrade headers.
 
 ## Server Setup
 
@@ -681,7 +716,7 @@ are no-ops and `bufferedAmount` still reports the send queue.
 
 ### `customClient: true` — foreign clients
 
-A `customClient` contract has **no grest-ts client** — the foreign client connects with its own WebSocket library, authenticating via the upgrade. Because a foreign client never sends the in-band handshake, the schema enforces an invariant **at build time**: it throws if any `use`d wire delivers its credential in-band (a wire with an `update()` writer, e.g. `GGHeader`), since that credential could never arrive. Only upgrade-readable credentials (a cookie or `?query=`) are legal.
+A `customClient` contract has **no grest-ts client** — the foreign client connects with its own WebSocket library, authenticating via the upgrade. Because a foreign client never sends the in-band handshake, the schema enforces an invariant **at build time**: it throws if any `use`d wire delivers its credential in-band (a wire with an `update()` writer, e.g. `GGHeader`), since that credential could never arrive. Only upgrade-readable credentials (a cookie, a `GGSocketProtocol` or `?query=`) are legal.
 
 ```typescript
 export const DesktopContract = new GGRawSocketContract("Desktop", {
@@ -693,7 +728,7 @@ export const DesktopContract = new GGRawSocketContract("Desktop", {
 export const DesktopApi = new GGRawWebSocketSchema({
     contract: DesktopContract,
     path: "ws/desktop",
-    use: [DESKTOP_TOKEN_QUERY],     // upgrade-readable credential (cookie / ?query=)
+    use: [DESKTOP_TOKEN_QUERY],     // upgrade-readable credential (cookie / GGSocketProtocol / ?query=)
 })
 ```
 
@@ -791,7 +826,9 @@ incoming.on({
 
 ### Connection Rejection
 
-Middleware errors during handshake reject the connection with a `HANDSHAKE_ERR` message and close code `4001`.
+Middleware errors during handshake reject the connection with a `HANDSHAKE_ERR` message and close code `4001`. A
+`customClient` socket, which has no handshake frame, is closed with `4001` (`Unauthorized`) instead; a grest-ts client
+reads a `4001` before the handshake completes as `NOT_AUTHORIZED`.
 
 ## Context Keys
 
