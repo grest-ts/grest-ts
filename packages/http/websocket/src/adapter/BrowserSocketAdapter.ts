@@ -4,12 +4,13 @@ export class BrowserSocketAdapter implements SocketAdapter {
     private ws: globalThis.WebSocket;
     private messageWrappers = new WeakMap<(data: string) => void, (event: MessageEvent) => void>();
     private errorWrappers = new WeakMap<(error: Error) => void, (event: Event) => void>();
+    private closeWrappers = new WeakMap<(code: number) => void, (event: CloseEvent) => void>();
 
-    constructor(url: string, options?: {socketPath?: string}) {
+    constructor(url: string, options?: {socketPath?: string, protocols?: string[]}) {
         if (options?.socketPath !== undefined) {
             throw new Error("connectionSettings.socketPath is node-only: a browser can't dial a unix socket.");
         }
-        this.ws = new WebSocket(url);
+        this.ws = new WebSocket(url, options?.protocols);
         // Binary frames surface as ArrayBuffer (raw sockets); text frames are unaffected,
         // so the typed Message path keeps receiving strings.
         this.ws.binaryType = 'arraybuffer';
@@ -33,8 +34,10 @@ export class BrowserSocketAdapter implements SocketAdapter {
         this.ws.addEventListener('message', wrapper);
     }
 
-    onClose(handler: () => void): void {
-        this.ws.addEventListener('close', handler);
+    onClose(handler: (code: number) => void): void {
+        const wrapper = (event: CloseEvent) => handler(event.code);
+        this.closeWrappers.set(handler, wrapper);
+        this.ws.addEventListener('close', wrapper);
     }
 
     onError(handler: (error: Error) => void): void {
@@ -55,8 +58,12 @@ export class BrowserSocketAdapter implements SocketAdapter {
         }
     }
 
-    offClose(handler: () => void): void {
-        this.ws.removeEventListener('close', handler);
+    offClose(handler: (code: number) => void): void {
+        const wrapper = this.closeWrappers.get(handler);
+        if (wrapper) {
+            this.ws.removeEventListener('close', wrapper);
+            this.closeWrappers.delete(handler);
+        }
     }
 
     offError(handler: (error: Error) => void): void {

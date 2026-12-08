@@ -17,11 +17,12 @@ import {GGSocket, GGSocketLogger, GGSocketMetrics, type GGHeartbeatConfig} from 
 import {GGLocator, GGLocatorScope} from "@grest-ts/locator";
 import {GG_METRICS} from "@grest-ts/metrics";
 import {withTimeout} from "@grest-ts/common";
-import {GGContext, GGContextStore, type GGInbound, type GGTransportMiddleware} from "@grest-ts/context";
+import {GGContext, GGContextStore, type GGInbound, type GGInboundUpgrade, type GGTransportMiddleware} from "@grest-ts/context";
 import {GG_DISCOVERY} from "@grest-ts/discovery";
 import {GGHttpServer, requestPeer} from "@grest-ts/http";
 import {GGRawSocket} from "../socket/GGRawSocket";
 import {wildcardPathBase} from "../schema/socketPath";
+import {GG_WS_PROTOCOL} from "../schema/GGSocketProtocol";
 
 /**
  * Per-connection liveness heartbeat: the server pings each client and reaps sockets
@@ -55,6 +56,11 @@ function toUpgrade(req: http.IncomingMessage): GGWsUpgrade {
     return {path: url.split('?')[0], url, headers, remoteAddress: req.socket.remoteAddress};
 }
 
+function inboundUpgrade(upgrade: GGWsUpgrade): GGInboundUpgrade {
+    const offered = upgrade.headers["sec-websocket-protocol"] ?? "";
+    return {headers: upgrade.headers, protocols: offered.split(",").map(p => p.trim()).filter(p => p !== "")};
+}
+
 export interface GGSocketServerConfig<Query> {
     path: string;
     apiName: string;
@@ -73,7 +79,7 @@ export interface GGSocketServerConfig<Query> {
      * speak the grest-ts handshake. See GGRawSocketContract.customClient.
      */
     customClient?: boolean;
-    /** Subprotocols to echo (customClient); first client-requested match wins. */
+    /** Subprotocols a foreign client may ask for (customClient); the first one offered wins over the plain one. */
     protocols?: readonly string[];
     /** The largest frame a client may send; a bigger one closes its connection (1009). */
     maxFrameBytes: number;
@@ -204,15 +210,14 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
         this.raw = config.raw ?? false;
         this.customClient = config.customClient ?? false;
         this.teardownSpreadMs = config.teardownSpreadMs ?? 0;
-        const protocols = config.protocols;
+        const protocols = config.protocols ?? [];
         this.wss = new WebSocketServer({
             noServer: true,
             maxPayload: config.maxFrameBytes,
-            // Custom (foreign) clients (e.g. noVNC) refuse a connection whose requested
-            // Sec-WebSocket-Protocol isn't echoed. Echo the first offered protocol we allow.
-            ...(protocols && protocols.length
-                ? {handleProtocols: (offered: Set<string>) => protocols.find(p => offered.has(p)) ?? false}
-                : {}),
+            // Never select an arbitrary offered protocol: one may be a credential (GGSocketProtocol). Custom
+            // (foreign) clients (e.g. noVNC) refuse a connection whose requested protocol isn't echoed.
+            handleProtocols: (offered: Set<string>) =>
+                protocols.find(p => offered.has(p)) ?? (offered.has(GG_WS_PROTOCOL) ? GG_WS_PROTOCOL : false),
         });
         this.wss.on('connection', this.scope.wrapWithEnter(this._onConnection));
         attachUpgradeDispatch(http.httpServer, this.path, this.wss);
@@ -384,7 +389,14 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
         cookie: string | undefined
     ): Promise<{ success: true } | { success: false; error: any }> {
         try {
-            const inbound: GGInbound = {headers: upgrade.headers, cookie, query: queryArgs as Record<string, string>, peerAddress: upgrade.remoteAddress, origin: upgrade.headers.origin};
+            const inbound: GGInbound = {
+                headers: upgrade.headers,
+                cookie,
+                query: queryArgs as Record<string, string>,
+                peerAddress: upgrade.remoteAddress,
+                origin: upgrade.headers.origin,
+                upgrade: inboundUpgrade(upgrade),
+            };
             for (const middleware of this.middlewares) middleware.parse?.(inbound);
             try {
                 for (const middleware of this.middlewares) await middleware.process?.();
@@ -504,7 +516,8 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
                                     cookie,
                                     query: queryArgs as Record<string, string>,
                                     peerAddress: upgrade.remoteAddress,
-                                    origin: upgrade.headers.origin
+                                    origin: upgrade.headers.origin,
+                                    upgrade: inboundUpgrade(upgrade),
                                 };
                                 for (const middleware of this.middlewares) middleware.parse?.(inbound);
                                 // Drop ephemeral raw credentials before the connection opens (and even

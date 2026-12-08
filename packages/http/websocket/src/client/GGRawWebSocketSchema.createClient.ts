@@ -1,11 +1,11 @@
 /**
  * Client extension for GGRawWebSocketSchema — adds createClient (the byte-stream client).
  *
- * Symmetric with the typed client: same handshake (in-band auth via each middleware's
- * `update()`), same reconnect + liveness connector — but the payload is opaque bytes, so
- * the surface is `send` / `onMessage` instead of a typed contract. `onMessage` handlers
- * persist across reconnects (re-registered on every fresh socket), and `send` targets the
- * live socket. Works in node and the browser via the shared adapter.
+ * Symmetric with the typed client: same handshake (auth via each middleware's `update()`, on the
+ * upgrade's offered subprotocols and the in-band frame), same reconnect + liveness connector — but
+ * the payload is opaque bytes, so the surface is `send` / `onMessage` instead of a typed contract.
+ * `onMessage` handlers persist across reconnects (re-registered on every fresh socket), and `send`
+ * targets the live socket. Works in node and the browser via the shared adapter.
  *
  * customClient schemas have no client here — their client is foreign by definition.
  */
@@ -15,7 +15,7 @@ import {GGRawWebSocketSchema} from "../schema/GGRawWebSocketSchema"
 import {GGRawSocket} from "../socket/GGRawSocket"
 import type {GGHeartbeatConfig} from "../socket/GGSocket"
 import {getDefaultAdapter} from "../adapter/getDefaultAdapter"
-import {buildWsUrl, openClientConnection, validateWsQuery} from "./clientHandshake"
+import {buildWsUrl, offeredProtocols, openClientConnection, prepareClientAttempt, validateWsQuery} from "./clientHandshake"
 import {
     createConnector,
     normalizeReconnect,
@@ -122,11 +122,10 @@ GGRawWebSocketSchema.prototype.createClient = function (
             const domain = await resolveWsDomain(params.url, schemaName)
             const url = buildWsUrl(domain, normalizedPath, validateWsQuery(queryValidator, params.query))
             const AdapterClass = await getDefaultAdapter()
+            const attempt = await prepareClientAttempt(domain, [...schemaMiddlewares, ...(params.middlewares ?? [])], "ws-raw-client-connection")
             return openClientConnection({
-                adapter: new AdapterClass(url, {socketPath: params.connectionSettings?.socketPath}),
-                domain,
-                middlewares: [...schemaMiddlewares, ...(params.middlewares ?? [])],
-                contextName: "ws-raw-client-connection",
+                adapter: new AdapterClass(url, {socketPath: params.connectionSettings?.socketPath, protocols: offeredProtocols(attempt.outbound)}),
+                attempt,
                 handshakeTimeoutMs,
                 makeSocket: (adapter, context) => new GGRawSocket(adapter, {
                     apiName: schemaName,

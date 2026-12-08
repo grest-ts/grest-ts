@@ -7,7 +7,8 @@ export interface SocketAdapter {
 
     onMessage(handler: (data: string) => void): void;
 
-    onClose(handler: () => void): void;
+    /** `code` is the WebSocket close code (1006 when the link dropped without a close frame). */
+    onClose(handler: (code: number) => void): void;
 
     onError(handler: (error: Error) => void): void;
 
@@ -15,7 +16,7 @@ export interface SocketAdapter {
 
     offMessage(handler: (data: string) => void): void;
 
-    offClose(handler: () => void): void;
+    offClose(handler: (code: number) => void): void;
 
     offError(handler: (error: Error) => void): void;
 

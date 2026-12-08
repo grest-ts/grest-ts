@@ -1,4 +1,4 @@
-import {GGContractExecutor, GGValidator, SERVER_ERROR, VALIDATION_ERROR} from "@grest-ts/schema";
+import {GGContractExecutor, GGValidator, NOT_AUTHORIZED, SERVER_ERROR, VALIDATION_ERROR} from "@grest-ts/schema";
 import {GGContext, GGContextKey, GGContextStore, GGOutbound, type GGTransportMiddleware} from "@grest-ts/context";
 import {GGContextKeySynchronizer, outboundWires} from "@grest-ts/http";
 import {withTimeout} from "@grest-ts/common";
@@ -6,6 +6,7 @@ import {GG_TRACE} from "@grest-ts/trace";
 import {SocketAdapter} from "../socket/SocketAdapter";
 import {GG_WS_CONNECTION} from "../server/GG_WS_CONNECTION";
 import {Message, MessageType} from "../socket/SocketMessage";
+import {GG_WS_PROTOCOL} from "../schema/GGSocketProtocol";
 
 export function buildWsUrl(domain: string, path: string, query: any): string {
     let url = domain + path;
@@ -25,10 +26,12 @@ export function validateWsQuery(validator: GGValidator<any> | undefined, query: 
     return parsed.value;
 }
 
-export function buildHandshakeHeaders(middlewares: readonly GGTransportMiddleware[]): Record<string, string> {
-    const outbound: GGOutbound = {headers: {}};
-    for (const m of middlewares) m.update?.(outbound);
-    return outbound.headers;
+/** What one connection attempt sends: the upgrade's offered subprotocols and the handshake frame's headers. */
+export type GGSocketOutbound = Required<GGOutbound>;
+
+/** The subprotocols to offer: none, or the plain one first and then what the middlewares wrote. */
+export function offeredProtocols(outbound: GGSocketOutbound): string[] | undefined {
+    return outbound.protocols.length > 0 ? [GG_WS_PROTOCOL, ...outbound.protocols] : undefined;
 }
 
 /**
@@ -36,7 +39,7 @@ export function buildHandshakeHeaders(middlewares: readonly GGTransportMiddlewar
  * key, so a freshly-set credential (auth token, session) is read at its current value
  * rather than a stale one. Call before reading middleware keys / building headers.
  */
-export async function gateMiddlewares(middlewares: readonly GGTransportMiddleware[] | undefined): Promise<void> {
+async function gateMiddlewares(middlewares: readonly GGTransportMiddleware[] | undefined): Promise<void> {
     if (!middlewares) return;
     for (const mw of outboundWires(middlewares)) {
         if (mw instanceof GGContextKey) {
@@ -64,43 +67,63 @@ export function reconstructHandshakeError(payload: any): Error {
     });
 }
 
+/** One connection attempt, prepared before the socket opens. */
+export interface ClientAttempt {
+    /** The connection's context, parented to the connecting one so context-keyed credentials resolve. */
+    context: GGContext;
+    /** Built once per attempt: the same values go on the upgrade and in the handshake frame. */
+    outbound: GGSocketOutbound;
+}
+
+/** Run the middlewares for one attempt, inside the connection's fresh context. */
+export function prepareClientAttempt(domain: string, middlewares: readonly GGTransportMiddleware[] | undefined, contextName: string): Promise<ClientAttempt> {
+    const context = new GGContext(contextName, GGContextStore.tryGetContext());
+    return context.run(async () => {
+        GG_TRACE.init();
+        GG_WS_CONNECTION.set({port: undefined, path: domain});
+        await gateMiddlewares(middlewares);
+        const outbound: GGSocketOutbound = {headers: {}, protocols: []};
+        for (const m of middlewares ?? []) m.update?.(outbound);
+        return {context, outbound};
+    });
+}
+
 /**
- * Open one client socket: wait for the transport to connect, then run the in-band handshake
- * inside a fresh context parented to the connecting one (so context-keyed credentials resolve
- * when headers are built), and resolve `makeSocket(adapter, context)` once HANDSHAKE_OK lands.
- * Shared by the typed (GGSocket) and raw (GGRawSocket) clients — they differ only in the
- * context name and what they wrap the live adapter in.
+ * Open one client socket for a prepared attempt: wait for the transport to connect, send the
+ * in-band handshake and resolve `makeSocket(adapter, context)` once HANDSHAKE_OK lands. Shared by
+ * the typed (GGSocket) and raw (GGRawSocket) clients.
  */
 export function openClientConnection<T>(opts: {
     adapter: SocketAdapter;
-    domain: string;
-    middlewares: readonly GGTransportMiddleware[] | undefined;
-    contextName: string;
+    attempt: ClientAttempt;
     handshakeTimeoutMs: number;
     makeSocket: (adapter: SocketAdapter, context: GGContext) => T;
 }): Promise<T> {
-    const {adapter, domain, middlewares, contextName, handshakeTimeoutMs, makeSocket} = opts;
+    const {adapter, attempt: {context, outbound}, handshakeTimeoutMs, makeSocket} = opts;
     return new Promise<T>((resolve, reject) => {
-        adapter.onOpen(async () => {
-            try {
-                const context = new GGContext(contextName, GGContextStore.tryGetContext());
-                await context.run(async () => {
-                    GG_TRACE.init();
-                    GG_WS_CONNECTION.set({port: undefined, path: domain});
-                    await gateMiddlewares(middlewares);
-                    const headers = buildHandshakeHeaders(middlewares ?? []);
-                    adapter.send(Message.create(MessageType.HANDSHAKE, "", "", headers));
+        adapter.onOpen(() => {
+            void context.run(async () => {
+                try {
+                    adapter.send(Message.create(MessageType.HANDSHAKE, "", "", outbound.headers));
                     // Build on OK, not after it: ws can deliver OK and a following server frame
                     // back-to-back, so the socket's listener must exist the instant OK lands.
                     resolve(await awaitHandshakeResponse(adapter, handshakeTimeoutMs, () => makeSocket(adapter, context)));
-                });
-            } catch (error) {
-                reject(error);
-            }
+                } catch (error) {
+                    reject(error);
+                }
+            });
         });
         adapter.onError(reject);
+        // A front that refuses the upgrade's credential completes the upgrade and closes 4001 before any
+        // frame; it means what a HANDSHAKE_ERR of NOT_AUTHORIZED means. After OK this reject is a no-op.
+        adapter.onClose(code => {
+            if (code === UNAUTHORIZED_CLOSE_CODE) reject(new NOT_AUTHORIZED({debugMessage: "Socket closed with 4001 before the handshake completed"}));
+        });
     });
 }
+
+/** The close code a server or a front sends when it refuses a connection's credentials. */
+export const UNAUTHORIZED_CLOSE_CODE = 4001;
 
 /**
  * Listen for the handshake response. The caller actually SENDS the HANDSHAKE frame.

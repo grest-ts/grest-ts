@@ -44,7 +44,8 @@ class FakeAdapter {
 
     close(): void { for (const h of this.closeHandlers) h() }
 
-    onOpen(handler: () => void): void { this.openHandlers.push(handler) }
+    // Opens as soon as the client listens: the middlewares ran before the adapter was built.
+    onOpen(handler: () => void): void { this.openHandlers.push(handler); queueMicrotask(handler) }
     onMessage(handler: (data: string) => void): void { this.messageHandlers.push(handler) }
     onClose(handler: () => void): void { this.closeHandlers.push(handler) }
     onError(handler: (e: Error) => void): void { this.errorHandlers.push(handler) }
@@ -52,8 +53,6 @@ class FakeAdapter {
     offMessage(handler: (data: string) => void): void { this.messageHandlers = this.messageHandlers.filter(h => h !== handler) }
     offClose(handler: () => void): void { this.closeHandlers = this.closeHandlers.filter(h => h !== handler) }
     offError(handler: (e: Error) => void): void { this.errorHandlers = this.errorHandlers.filter(h => h !== handler) }
-
-    triggerOpen(): void { for (const h of this.openHandlers) h() }
 }
 
 let fakeAdapter: FakeAdapter
@@ -72,12 +71,7 @@ afterAll(() => GGSocketPool.__clearForTesting())
 async function connectAndGetHandshakeHeaders(
     config: Parameters<typeof GGSocketPool.connect>[0]
 ): Promise<Record<string, string>> {
-    const connectPromise = GGSocketPool.connect(config)
-    // Yield to the microtask queue so openSocket's internal await resolves and
-    // the onOpen handler gets registered before we fire the open event.
-    await Promise.resolve()
-    fakeAdapter.triggerOpen()
-    const socket = await connectPromise
+    const socket = await GGSocketPool.connect(config)
     socket.close()
 
     const handshakeFrame = fakeAdapter.sent.find(f => f.startsWith(HANDSHAKE + DELIM))

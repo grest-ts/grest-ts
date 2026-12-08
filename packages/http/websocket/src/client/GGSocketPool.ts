@@ -3,7 +3,7 @@ import {SocketAdapter} from "../socket/SocketAdapter";
 import {GGValidator} from "@grest-ts/schema";
 import {type GGTransportMiddleware} from "@grest-ts/context";
 import {getDefaultAdapter} from "../adapter/getDefaultAdapter";
-import {buildHandshakeHeaders, buildWsUrl, gateMiddlewares, openClientConnection} from "./clientHandshake";
+import {buildWsUrl, type ClientAttempt, offeredProtocols, openClientConnection, prepareClientAttempt} from "./clientHandshake";
 
 export interface GGSocketPoolConfig<Query> {
     domain: string,
@@ -16,7 +16,7 @@ export interface GGSocketPoolConfig<Query> {
 
 /**
  * Connection pool for WebSocket connections
- * Reuses existing connections when the same URL + headers combination is requested
+ * Reuses existing connections when the same URL + headers + offered protocols combination is requested
  */
 export class GGSocketPool {
     private static sockets = new Map<string, GGSocket>();
@@ -117,24 +117,23 @@ export class GGSocketPool {
         this.adapterPromise = Promise.resolve(adapter);
     }
 
-    private static buildHeaders(config: GGSocketPoolConfig<any>): Record<string, string> {
-        return buildHandshakeHeaders(config.middlewares ?? []);
-    }
-
-    private static buildPoolKey(config: GGSocketPoolConfig<any>): string {
-        const headers = this.buildHeaders(config);
+    private static buildPoolKey(config: GGSocketPoolConfig<any>, attempt: ClientAttempt): string {
         const fullUrl = this.buildUrl(config);
-        const headerKey = Object.entries(headers).sort().map(([k, v]) => `${k}=${v}`).join('&');
-        return (config.socketPath ?? "") + "::" + fullUrl + "::" + headerKey;
+        const headerKey = Object.entries(attempt.outbound.headers).sort().map(([k, v]) => `${k}=${v}`).join('&');
+        return (config.socketPath ?? "") + "::" + fullUrl + "::" + headerKey + "::" + attempt.outbound.protocols.join(",");
     }
 
-    private static async getOrConnectByKey(key: string, config: GGSocketPoolConfig<any>): Promise<GGSocket> {
+    private static prepare(config: GGSocketPoolConfig<any>): Promise<ClientAttempt> {
+        return prepareClientAttempt(config.domain, config.middlewares, "ws-client-connection");
+    }
+
+    private static async getOrConnectByKey(key: string, config: GGSocketPoolConfig<any>, attempt: ClientAttempt): Promise<GGSocket> {
         const existing = this.sockets.get(key);
         if (existing) return existing;
         const pending = this.pendingSockets.get(key);
         if (pending) return pending;
 
-        const connectionPromise = this.openSocket(this.buildUrl(config), config, config.domain);
+        const connectionPromise = this.openSocket(config, attempt);
         this.pendingSockets.set(key, connectionPromise);
 
         try {
@@ -155,8 +154,8 @@ export class GGSocketPool {
     static async getOrConnect<Query>(
         config: GGSocketPoolConfig<Query>
     ): Promise<GGSocket> {
-        await gateMiddlewares(config.middlewares);
-        return this.getOrConnectByKey(this.buildPoolKey(config), config);
+        const attempt = await this.prepare(config);
+        return this.getOrConnectByKey(this.buildPoolKey(config, attempt), config, attempt);
     }
 
     /**
@@ -167,9 +166,9 @@ export class GGSocketPool {
     static async acquirePooled<Query>(
         config: GGSocketPoolConfig<Query>
     ): Promise<{socket: GGSocket, release: () => Promise<void>}> {
-        await gateMiddlewares(config.middlewares);
-        const key = this.buildPoolKey(config);
-        const socket = await this.getOrConnectByKey(key, config);
+        const attempt = await this.prepare(config);
+        const key = this.buildPoolKey(config, attempt);
+        const socket = await this.getOrConnectByKey(key, config, attempt);
 
         this.poolRefCounts.set(key, (this.poolRefCounts.get(key) ?? 0) + 1);
 
@@ -205,23 +204,18 @@ export class GGSocketPool {
     static async connect<Query>(
         config: GGSocketPoolConfig<Query>
     ): Promise<GGSocket> {
-        return this.openSocket(this.buildUrl(config), config, config.domain);
+        return this.openSocket(config, await this.prepare(config));
     }
 
     private static buildUrl(config: GGSocketPoolConfig<any>): string {
         return buildWsUrl(config.domain, config.path, config.query);
     }
 
-    private static async openSocket(fullUrl: string, config: GGSocketPoolConfig<any>, domain: string): Promise<GGSocket> {
+    private static async openSocket(config: GGSocketPoolConfig<any>, attempt: ClientAttempt): Promise<GGSocket> {
         const adapterClass = await this.ensureAdapter();
-        // The connection's context is parented to the connecting one so context keys (auth
-        // tokens, user/org session, trace ids…) propagate into WS operations and delivered
-        // events — see openClientConnection.
         return openClientConnection({
-            adapter: new adapterClass(fullUrl, {socketPath: config.socketPath}),
-            domain,
-            middlewares: config.middlewares,
-            contextName: "ws-client-connection",
+            adapter: new adapterClass(this.buildUrl(config), {socketPath: config.socketPath, protocols: offeredProtocols(attempt.outbound)}),
+            attempt,
             handshakeTimeoutMs: 5000,
             makeSocket: (adapter, context) => new GGSocket(adapter, {connectionContext: context}),
         });

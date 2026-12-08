@@ -6,6 +6,8 @@ export interface NodeSocketAdapterOptions {
     headers?: Record<string, string>;
     /** Dial this unix socket instead of the URL's host; the URL still gives the path and Host header. */
     socketPath?: string;
+    /** Subprotocols to offer on the upgrade (`Sec-WebSocket-Protocol`). */
+    protocols?: string[];
 }
 
 // Registered by the node entry: getDefaultAdapter's import() brings this file into the browser bundle, so no `net` here.
@@ -22,7 +24,7 @@ export class NodeSocketAdapter implements SocketAdapter {
     constructor(urlOrSocket: string | WebSocket, options?: NodeSocketAdapterOptions) {
         if (typeof urlOrSocket === 'string') {
             const socketPath = options?.socketPath;
-            this.ws = new WebSocket(urlOrSocket, {
+            this.ws = new WebSocket(urlOrSocket, options?.protocols, {
                 headers: options?.headers,
                 createConnection: socketPath === undefined ? undefined : () => {
                     if (!connectUnix) throw new Error("WebSocket over a unix socket needs the node entry of @grest-ts/websocket.");
@@ -52,7 +54,7 @@ export class NodeSocketAdapter implements SocketAdapter {
         this.ws.on('message', wrapper);
     }
 
-    onClose(handler: () => void): void {
+    onClose(handler: (code: number) => void): void {
         this.ws.on('close', handler);
     }
 
@@ -72,7 +74,7 @@ export class NodeSocketAdapter implements SocketAdapter {
         }
     }
 
-    offClose(handler: () => void): void {
+    offClose(handler: (code: number) => void): void {
         this.ws.off('close', handler);
     }
 
