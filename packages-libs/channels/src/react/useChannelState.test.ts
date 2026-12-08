@@ -24,7 +24,12 @@ describe("useChannelState", () => {
         const subscriber = {
             subscribe: (_channel: unknown, handlers: {snapshot: (data: {count: number}) => void}) => {
                 handlers.snapshot({count: 7});
-                return {state: "live", onState: () => () => undefined, resync: () => undefined, close: () => undefined} as GGChannelSubscription;
+                return {
+                    state: "live",
+                    onState: () => () => undefined,
+                    resync: () => undefined,
+                    close: () => undefined,
+                } as GGChannelSubscription;
             },
         } as GGChannelSubscriber;
         const stop = counter.watch(subscriber, () => undefined);

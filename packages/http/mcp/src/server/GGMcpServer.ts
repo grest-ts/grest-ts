@@ -356,7 +356,12 @@ class McpEndpoint {
         const tools: GGMcpListedTool[] = [];
         let cursor: unknown;
         do {
-            const message = {jsonrpc: "2.0", id, method: "tools/list", params: {cursor, _meta: {"io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION}}};
+            const message = {
+                jsonrpc: "2.0",
+                id,
+                method: "tools/list",
+                params: {cursor, _meta: {"io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION}},
+            };
             const headers = {...req.headers, "mcp-method": "tools/list", "mcp-protocol-version": MCP_PROTOCOL_VERSION};
             const response = await this.toUpstream(upstream, req.url ?? this.at, headers, JSON.stringify(message), AbortSignal.timeout(UPSTREAM_LIST_TIMEOUT_MS));
             const text = await response.text();
