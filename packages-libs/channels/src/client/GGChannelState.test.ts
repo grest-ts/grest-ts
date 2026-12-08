@@ -72,6 +72,24 @@ describe("GGChannelState", () => {
         expect(state.get(f.subscriber, {name: "x"})).toBe(0);
     });
 
+    test("the same listener watched twice is two watches; a stop called again does nothing", () => {
+        const f = fakeSubscriber();
+        const state = counter({keepAliveMs: 1_000});
+        const listener = vi.fn();
+        const first = state.watch(f.subscriber, listener, {name: "x"});
+        const second = state.watch(f.subscriber, listener, {name: "x"});
+        first();
+        f.subs[0].handlers.snapshot({count: 1});
+        expect(listener).toHaveBeenCalledTimes(1);
+        first();
+        second();
+        second();
+        const third = state.watch(f.subscriber, () => undefined, {name: "x"});
+        vi.advanceTimersByTime(1_000);
+        expect(f.open()).toHaveLength(1);
+        third();
+    });
+
     test("other params, or another subscriber, are separate", () => {
         const f = fakeSubscriber();
         const g = fakeSubscriber();

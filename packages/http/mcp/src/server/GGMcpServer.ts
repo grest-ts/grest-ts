@@ -337,7 +337,7 @@ class McpEndpoint {
     private async forward(upstream: GGMcpUpstream, req: http.IncomingMessage, res: http.ServerResponse, body: Buffer): Promise<string> {
         const signal = abortedOnClose(res)();
         try {
-            const response = await this.toUpstream(upstream, req.url ?? this.at, req.headers, body.toString("utf8"), signal);
+            const response = await this.toUpstream(upstream, req, req.headers, body.toString("utf8"), signal);
             res.writeHead(response.status, relayedHeaders(response));
             if (response.body) await pipeline(response.body, res);
             else res.end();
@@ -363,7 +363,7 @@ class McpEndpoint {
                 params: {cursor, _meta: {"io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION}},
             };
             const headers = {...req.headers, "mcp-method": "tools/list", "mcp-protocol-version": MCP_PROTOCOL_VERSION};
-            const response = await this.toUpstream(upstream, req.url ?? this.at, headers, JSON.stringify(message), AbortSignal.timeout(UPSTREAM_LIST_TIMEOUT_MS));
+            const response = await this.toUpstream(upstream, req, headers, JSON.stringify(message), AbortSignal.timeout(UPSTREAM_LIST_TIMEOUT_MS));
             const text = await response.text();
             const page = response.status === 200 && response.headers.get("content-type")?.startsWith("application/json") ? JSON.parse(text) as JsonObject : undefined;
             const result = page?.result as {tools: GGMcpListedTool[], nextCursor?: string} | undefined;
@@ -375,7 +375,7 @@ class McpEndpoint {
     }
 
     /** POSTs to the upstream at the request's path, with the MCP headers and the endpoint's wire headers it was sent. */
-    private async toUpstream(upstream: GGMcpUpstream, path: string, sent: http.IncomingHttpHeaders, body: string, signal: AbortSignal): Promise<Response> {
+    private async toUpstream(upstream: GGMcpUpstream, req: http.IncomingMessage, sent: http.IncomingHttpHeaders, body: string, signal: AbortSignal): Promise<Response> {
         const base = upstream.url?.() ?? await discoveryUrlResolver(mcpDiscoveryApi(this.endpoint));
         const names = ["content-type", "accept", "mcp-protocol-version", "mcp-method", "mcp-name", ...this.wires.flatMap(mw => Object.keys(mw.headers ?? {}))];
         const headers: Record<string, string> = {};
@@ -383,6 +383,7 @@ class McpEndpoint {
             const value = sent[name];
             if (value !== undefined) headers[name] = Array.isArray(value) ? value.join(", ") : value;
         }
+        const path = req.url ?? this.at;
         return nodeDefaultTransport(base + path, {
             method: "POST",
             headers,

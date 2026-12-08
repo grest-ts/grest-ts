@@ -88,7 +88,8 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
         }
     }
 
-    /** Subscribed while any `listener` watches, which is called on every change; the returned function stops this one. */
+    /** Subscribed while any `listener` watches, which is called on every change; the returned function stops this watch
+     *  (the same listener may watch twice), once. */
     public watch(subscriber: GGChannelSubscriber, listener: () => void, ...params: GGChannelStateParams<C>): () => void {
         const key = this.keyOf(params[0]);
         let entries = this.entries.get(subscriber);
@@ -99,9 +100,13 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
         entry.closeTimer = undefined;
         // A subscription that ended for good (refused, the socket gave up) is tried again by the next watcher.
         if (!entry.subscription || entry.subscription.state === "closed") this.subscribe(subscriber, entry, params[0]);
-        entry.listeners.add(listener);
+        const registration = (): void => listener();
+        entry.listeners.add(registration);
+        let watching = true;
         return () => {
-            entry.listeners.delete(listener);
+            if (!watching) return;
+            watching = false;
+            entry.listeners.delete(registration);
             if (entry.listeners.size > 0) return;
             const keepAliveMs = this.options.keepAliveMs ?? 0;
             if (keepAliveMs > 0) entry.closeTimer = setTimeout(() => this.close(subscriber, key, entry), keepAliveMs);
