@@ -421,7 +421,8 @@ On the wire:
   result goes on the upgrade and in the handshake frame. Pooled schemas share a socket only when both match.
 - A socket closed with `4001` before the handshake completes fails the connect with `NOT_AUTHORIZED`, exactly like a
   `HANDSHAKE_ERR` of `NOT_AUTHORIZED`, so `onCredentialsRejected` and the default `shouldRetry` treat a front's refusal
-  and the server's alike. Other close codes before the handshake are unchanged.
+  and the server's alike. `4003` fails it with `FORBIDDEN`; any other code with `SERVER_ERROR`, which is retried
+  (see "Connection Rejection").
 - Nothing in the framework logs offered subprotocols or upgrade headers.
 
 ## Server Setup
@@ -826,9 +827,17 @@ incoming.on({
 
 ### Connection Rejection
 
-Middleware errors during handshake reject the connection with a `HANDSHAKE_ERR` message and close code `4001`. A
-`customClient` socket, which has no handshake frame, is closed with `4001` (`Unauthorized`) instead; a grest-ts client
-reads a `4001` before the handshake completes as `NOT_AUTHORIZED`.
+Middleware errors during handshake reject the connection with a `HANDSHAKE_ERR` message carrying the error, then a
+close; a `customClient` socket, which has no handshake frame, gets only the close. The close code says why, and a
+grest-ts client reads it the same way from a front:
+
+| Code   | Reason                | When                                               | Client error     |
+|--------|-----------------------|----------------------------------------------------|------------------|
+| `4001` | `Unauthorized`        | a middleware threw `NOT_AUTHORIZED`                | `NOT_AUTHORIZED` |
+| `4003` | `Forbidden`           | a middleware threw `FORBIDDEN`                     | `FORBIDDEN`      |
+| `4008` | `Handshake timeout`   | no `HANDSHAKE` frame within 5 s                    | `SERVER_ERROR`   |
+| `1011` | `Internal error`      | any other error before the connection opened       | `SERVER_ERROR`   |
+| `4000` | `Invalid query parameters` | the query failed the schema                   | `SERVER_ERROR`   |
 
 ## Context Keys
 

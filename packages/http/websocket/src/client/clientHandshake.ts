@@ -1,4 +1,4 @@
-import {GGContractExecutor, GGValidator, NOT_AUTHORIZED, SERVER_ERROR, VALIDATION_ERROR} from "@grest-ts/schema";
+import {FORBIDDEN, GGContractExecutor, GGValidator, NOT_AUTHORIZED, SERVER_ERROR, VALIDATION_ERROR} from "@grest-ts/schema";
 import {GGContext, GGContextKey, GGContextStore, GGOutbound, type GGTransportMiddleware} from "@grest-ts/context";
 import {GGContextKeySynchronizer, outboundWires} from "@grest-ts/http";
 import {withTimeout} from "@grest-ts/common";
@@ -7,6 +7,7 @@ import {SocketAdapter} from "../socket/SocketAdapter";
 import {GG_WS_CONNECTION} from "../server/GG_WS_CONNECTION";
 import {Message, MessageType} from "../socket/SocketMessage";
 import {GG_WS_PROTOCOL} from "../schema/GGSocketProtocol";
+import {CLOSE_FORBIDDEN, CLOSE_UNAUTHORIZED} from "../socket/closeCodes";
 
 export function buildWsUrl(domain: string, path: string, query: any): string {
     let url = domain + path;
@@ -114,16 +115,18 @@ export function openClientConnection<T>(opts: {
             });
         });
         adapter.onError(reject);
-        // A front that refuses the upgrade's credential completes the upgrade and closes 4001 before any
-        // frame; it means what a HANDSHAKE_ERR of NOT_AUTHORIZED means. After OK this reject is a no-op.
-        adapter.onClose(code => {
-            if (code === UNAUTHORIZED_CLOSE_CODE) reject(new NOT_AUTHORIZED({debugMessage: "Socket closed with 4001 before the handshake completed"}));
-        });
+        // A front that refuses the upgrade completes it and closes before any frame (closeCodes.ts). After a
+        // HANDSHAKE_ERR or OK this reject is a no-op.
+        adapter.onClose(code => reject(closedBeforeHandshake(code)));
     });
 }
 
-/** The close code a server or a front sends when it refuses a connection's credentials. */
-export const UNAUTHORIZED_CLOSE_CODE = 4001;
+function closedBeforeHandshake(code: number): Error {
+    const debugMessage = `Socket closed with ${code} before the handshake completed`;
+    if (code === CLOSE_UNAUTHORIZED) return new NOT_AUTHORIZED({debugMessage});
+    if (code === CLOSE_FORBIDDEN) return new FORBIDDEN({debugMessage});
+    return new SERVER_ERROR({debugMessage});
+}
 
 /**
  * Listen for the handshake response. The caller actually SENDS the HANDSHAKE frame.

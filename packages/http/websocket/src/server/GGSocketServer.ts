@@ -23,6 +23,7 @@ import {GGHttpServer, requestPeer} from "@grest-ts/http";
 import {GGRawSocket} from "../socket/GGRawSocket";
 import {wildcardPathBase} from "../schema/socketPath";
 import {GG_WS_PROTOCOL} from "../schema/GGSocketProtocol";
+import {CLOSE_FORBIDDEN, CLOSE_HANDSHAKE_TIMEOUT, CLOSE_INTERNAL_ERROR, CLOSE_UNAUTHORIZED} from "../socket/closeCodes";
 
 /**
  * Per-connection liveness heartbeat: the server pings each client and reaps sockets
@@ -47,6 +48,16 @@ export interface GGWsUpgrade {
     headers: Record<string, string | undefined>;
     /** Remote peer address of the upgrade TCP socket — e.g. to gate a loopback-only endpoint. */
     remoteAddress?: string;
+}
+
+const INTERNAL_ERROR_CLOSE = [CLOSE_INTERNAL_ERROR, "Internal error"] as const;
+const HANDSHAKE_TIMEOUT_CLOSE = [CLOSE_HANDSHAKE_TIMEOUT, "Handshake timeout"] as const;
+
+/** Only an auth refusal closes 4001/4003: a client reads those as terminal and refreshes credentials on 4001. */
+function refusalClose(error: { type?: unknown }): readonly [number, string] {
+    if (error.type === "NOT_AUTHORIZED") return [CLOSE_UNAUTHORIZED, "Unauthorized"];
+    if (error.type === "FORBIDDEN") return [CLOSE_FORBIDDEN, "Forbidden"];
+    return INTERNAL_ERROR_CLOSE;
 }
 
 function toUpgrade(req: http.IncomingMessage): GGWsUpgrade {
@@ -305,7 +316,7 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
                         if (!authed.success) {
                             GGLog.warn(this, "REJECTED - upgrade auth failed", (authed as { success: false; error: any }).error);
                             if (GG_METRICS.has()) GGWebSocketMetrics.connections.inc(1, {...connectionLabels, result: 'HANDSHAKE_FAILED'});
-                            ws.close(4001, "Unauthorized");
+                            ws.close(...refusalClose(authed.error));
                             return;
                         }
                         await this.openRawConnection(adapter, context, queryArgs, upgrade, connectionLabels, false);
@@ -322,7 +333,7 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
                     GGLog.warn(this, "REJECTED - handshake failed", (handshakeResult as { success: false; error: any }).error);
                     if (GG_METRICS.has()) GGWebSocketMetrics.connections.inc(1, {...connectionLabels, result: 'HANDSHAKE_FAILED'});
                     adapter.send(Message.create(MessageType.HANDSHAKE_ERR, "", "", (handshakeResult as { success: false; error: any }).error));
-                    ws.close(4001, "Handshake failed");
+                    ws.close(...("timedOut" in handshakeResult ? HANDSHAKE_TIMEOUT_CLOSE : refusalClose(handshakeResult.error)));
                     return;
                 }
 
@@ -371,7 +382,7 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
                 if (GG_METRICS.has()) GGWebSocketMetrics.connections.inc(1, {...connectionLabels, result: 'ERROR'});
                 // Only close if socket is still open (fix #5 - avoid double close)
                 if (ws.readyState === ws.OPEN || ws.readyState === ws.CONNECTING) {
-                    ws.close(4001, "Connection rejected");
+                    ws.close(...INTERNAL_ERROR_CLOSE);
                 }
             }
         });
@@ -498,7 +509,7 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
         queryArgs: Query,
         cookie: string | undefined,
         upgrade: GGWsUpgrade
-    ): Promise<{ success: true } | { success: false; error: any }> {
+    ): Promise<{ success: true } | { success: false; error: any } | { success: false; error: any; timedOut: true }> {
         type HandshakeResult = { success: true } | { success: false; error: any };
         return withTimeout<HandshakeResult>(
             new Promise<HandshakeResult>((resolve) => {
@@ -543,9 +554,10 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
             }),
             5000,
             'Handshake timeout'
-        ).catch((error): { success: false; error: any } => ({
+        ).catch((error): { success: false; error: any; timedOut: true } => ({
             success: false,
-            error: {message: error.message || 'Handshake timeout'}
+            error: {message: error.message || 'Handshake timeout'},
+            timedOut: true,
         }));
     }
 }

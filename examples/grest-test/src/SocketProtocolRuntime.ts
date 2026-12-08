@@ -2,7 +2,7 @@ import {GGContextKey} from "@grest-ts/context"
 import {GGChannelMemoryBus, GGChannelServer} from "@grest-ts/channels"
 import {GGHttp, GGHttpServer} from "@grest-ts/http"
 import {GGRuntime} from "@grest-ts/runtime"
-import {IsString, NOT_AUTHORIZED} from "@grest-ts/schema"
+import {FORBIDDEN, IsString, NOT_AUTHORIZED, SERVER_ERROR} from "@grest-ts/schema"
 import {BEARER_WIRE, FRONT_SEEN, ProtocolChannelSchema, ProtocolCustomClientApi, ProtocolRawApi, ProtocolSocketApi, WhoamiChannel} from "./api/SocketProtocolApi"
 
 const PROTOCOL_USER = new GGContextKey("socketProtocolUser", IsString)
@@ -11,6 +11,8 @@ const TOKENS: Record<string, string> = {"alice-token": "alice", "bob-token": "bo
 
 export class SocketProtocolUsers {
     public verify(token: string | undefined): string {
+        if (token === "store-down-token") throw new SERVER_ERROR({debugMessage: "User store unavailable"})
+        if (token === "banned-token") throw new FORBIDDEN({debugMessage: "Banned"})
         const user = TOKENS[token ?? ""]
         if (user === undefined) throw new NOT_AUTHORIZED({debugMessage: "Unknown bearer"})
         return user
