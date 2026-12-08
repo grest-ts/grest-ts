@@ -1,10 +1,12 @@
-import {request} from "node:http"
+import {request, type IncomingMessage} from "node:http"
+import {once} from "node:events"
+import {text} from "node:stream/consumers"
 import {callOn, GGTest, GGTestContext} from "@grest-ts/testkit"
 import {FORBIDDEN, NOT_AUTHORIZED, SERVER_ERROR} from "@grest-ts/schema"
 import {callMcpTool, discoverMcp, listMcpTools, MCP_CANCELLED, MCP_UNKNOWN_TOOL} from "../src/client/GGMcpSchema.createClient"
 import {MCP_PROTOCOL_VERSION} from "../src/index-node"
 import {ClockMcp, ClockSubPathsMcp, MCP_ENDPOINT, McpTestRuntime, NotesMcp, USER_WIRE, WAITING} from "./McpTestRuntime"
-import {CLOCK_GATEWAY_ENDPOINT, GATEWAY_ENDPOINT, GATEWAY_SERVER, GATEWAY_WIRE, LateUpstreamRuntime, McpGatewayRuntime} from "./McpGatewayRuntime"
+import {CLOCK_GATEWAY_ENDPOINT, GATEWAY_ENDPOINT, GATEWAY_SERVER, GATEWAY_WIRE, McpGatewayRuntime} from "./McpGatewayRuntime"
 
 describe("an MCP endpoint in front of an upstream", () => {
     GGTest.startInline({upstream: McpTestRuntime, gateway: McpGatewayRuntime})
@@ -73,30 +75,25 @@ describe("an MCP endpoint in front of an upstream", () => {
             method: "tools/call",
             params: {name: "notes_list", arguments: {}, _meta: {"io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION}},
         })
-        const answer = await new Promise<{status: number, text: string}>((resolve, reject) => {
-            const req = request({
-                host: "127.0.0.1",
-                port: GATEWAY_SERVER.port,
-                path: "/clock/../mcp",
-                method: "POST",
-                headers: {
-                    authorization: "Bearer alice",
-                    "content-type": "application/json",
-                    accept: "application/json, text/event-stream",
-                    "mcp-protocol-version": MCP_PROTOCOL_VERSION,
-                    "mcp-method": "tools/call",
-                    "mcp-name": "notes_list",
-                },
-            }, res => {
-                let text = ""
-                res.on("data", (chunk: Buffer) => text += chunk.toString())
-                res.on("end", () => resolve({status: res.statusCode ?? 0, text}))
-            })
-            req.on("error", reject)
-            req.end(body)
+        // Raw: fetch would resolve the `..` before sending.
+        const req = request({
+            host: "127.0.0.1",
+            port: GATEWAY_SERVER.port,
+            path: "/clock/../mcp",
+            method: "POST",
+            headers: {
+                authorization: "Bearer alice",
+                "content-type": "application/json",
+                accept: "application/json, text/event-stream",
+                "mcp-protocol-version": MCP_PROTOCOL_VERSION,
+                "mcp-method": "tools/call",
+                "mcp-name": "notes_list",
+            },
         })
-        expect(answer.status).toBe(400)
-        expect(JSON.parse(answer.text)).toMatchObject({error: {message: "Path outside the endpoint"}})
+        req.end(body)
+        const [res] = await once(req, "response") as [IncomingMessage]
+        expect(res.statusCode).toBe(400)
+        expect(JSON.parse(await text(res))).toMatchObject({error: {message: "Path outside the endpoint"}})
     })
 
     test("the testkit reaches it with .url, and .timeout ends a call that holds longer", async () => {
@@ -106,12 +103,5 @@ describe("an MCP endpoint in front of an upstream", () => {
         WAITING.reset()
         await callOn(ClockMcp, alice).wait().url(gateway()).timeout(100).toBeError(SERVER_ERROR)
         await WAITING.stopped.promise
-    })
-})
-
-describe("an MCP upstream at compose", () => {
-    test("set after a schema of its endpoint fails", async () => {
-        const failed = await Promise.resolve(GGTest.startInline(LateUpstreamRuntime)).then(() => "started", (error: Error) => error.message)
-        expect(failed).toMatch(/MCP \/mcp: its upstream is set once, before its schemas are mounted/)
     })
 })

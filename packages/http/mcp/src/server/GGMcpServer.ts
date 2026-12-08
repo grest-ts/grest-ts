@@ -223,14 +223,17 @@ class McpEndpoint {
             checkHeaders(req, message);
             const params = message.params ?? {};
             if (message.method === "server/discover") sendJson(res, 200, {jsonrpc: "2.0", id, result: this.discover()});
-            else if (message.method === "tools/list") sendJson(res, 200, {jsonrpc: "2.0", id, result: this.list(params, await this.upstreamTools(req, id))});
+            else if (message.method === "tools/list") {
+                const upstreamTools = await this.upstreamTools(req, res, id);
+                if (!upstreamTools) return "FORWARDED";
+                sendJson(res, 200, {jsonrpc: "2.0", id, result: this.list(params, upstreamTools)});
+            }
             else if (message.method === "tools/call") return await this.call(req, res, id, params, body);
             else throw new RpcFailure(METHOD_NOT_FOUND, `Method not found: ${message.method}`);
             return "OK";
         } catch (error: unknown) {
             // Mid-stream, only the server can end it: it destroys a half-sent response.
             if (res.headersSent) throw error;
-            if (error instanceof UpstreamAnswer) return relay(res, error.response, error.body);
             if (error instanceof PAYLOAD_TOO_LARGE) return refuse(res, error, this.wires);
             const failed = error instanceof RpcFailure ? error : internalError(error);
             sendJson(res, failed.status, {jsonrpc: "2.0", id, error: {code: failed.code, message: failed.message, data: failed.data}});
@@ -339,7 +342,7 @@ class McpEndpoint {
     private async forward(upstream: GGMcpUpstream, req: http.IncomingMessage, res: http.ServerResponse, body: Buffer): Promise<string> {
         const signal = abortedOnClose(res)();
         try {
-            const response = await this.toUpstream(upstream, req, req.headers, body.toString("utf8"), signal);
+            const response = await this.toUpstream(upstream, req, body.toString("utf8"), signal);
             res.writeHead(response.status, relayedHeaders(response));
             if (response.body) await pipeline(response.body, res);
             else res.end();
@@ -350,9 +353,9 @@ class McpEndpoint {
         }
     }
 
-    /** Every page of the upstream's tools/list, asked as the caller in the caller's request id; its answer as it came
-     *  when it isn't a list. */
-    private async upstreamTools(req: http.IncomingMessage, id: RequestId): Promise<GGMcpListedTool[]> {
+    /** Every page of the upstream's tools/list, asked as the caller in the caller's request id; undefined once an answer
+     *  that isn't a list (a refusal, a JSON-RPC error) went to the caller as it came. */
+    private async upstreamTools(req: http.IncomingMessage, res: http.ServerResponse, id: RequestId): Promise<GGMcpListedTool[] | undefined> {
         const upstream = this.upstream;
         if (!upstream) return [];
         const tools: GGMcpListedTool[] = [];
@@ -364,12 +367,14 @@ class McpEndpoint {
                 method: "tools/list",
                 params: {cursor, _meta: {"io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION}},
             };
-            const headers = {...req.headers, "mcp-method": "tools/list", "mcp-protocol-version": MCP_PROTOCOL_VERSION};
-            const response = await this.toUpstream(upstream, req, headers, JSON.stringify(message), AbortSignal.timeout(UPSTREAM_LIST_TIMEOUT_MS));
+            const response = await this.toUpstream(upstream, req, JSON.stringify(message), AbortSignal.timeout(UPSTREAM_LIST_TIMEOUT_MS));
             const text = await response.text();
             const page = response.status === 200 && response.headers.get("content-type")?.startsWith("application/json") ? JSON.parse(text) as JsonObject : undefined;
             const result = page?.result as {tools: GGMcpListedTool[], nextCursor?: string} | undefined;
-            if (!result) throw new UpstreamAnswer(response, text);
+            if (!result) {
+                res.writeHead(response.status, relayedHeaders(response)).end(text);
+                return undefined;
+            }
             if (result.nextCursor !== undefined && result.nextCursor === cursor) throw new Error(`Upstream repeated its tools/list cursor ${cursor}`);
             tools.push(...result.tools);
             cursor = result.nextCursor;
@@ -378,12 +383,12 @@ class McpEndpoint {
     }
 
     /** POSTs to the upstream at the request's path, with the MCP headers and the endpoint's wire headers it was sent. */
-    private async toUpstream(upstream: GGMcpUpstream, req: http.IncomingMessage, sent: http.IncomingHttpHeaders, body: string, signal: AbortSignal): Promise<Response> {
+    private async toUpstream(upstream: GGMcpUpstream, req: http.IncomingMessage, body: string, signal: AbortSignal): Promise<Response> {
         const base = upstream.url?.() ?? await discoveryUrlResolver(mcpDiscoveryApi(this.endpoint));
         const names = ["content-type", "accept", "user-agent", "mcp-protocol-version", "mcp-method", "mcp-name", ...this.wires.flatMap(mw => Object.keys(mw.headers ?? {}))];
         const headers: Record<string, string> = {};
         for (const name of names.map(n => n.toLowerCase())) {
-            const value = sent[name];
+            const value = req.headers[name];
             if (value !== undefined) headers[name] = Array.isArray(value) ? value.join(", ") : value;
         }
         // The router matched `${at}/*` on the raw path, which `..` can leave: fetch would resolve it.
@@ -404,18 +409,6 @@ const UPSTREAM_LIST_TIMEOUT_MS = 15_000;
 /** The upstream's answer headers passed back: what MCP and a refusal carry. */
 const RELAYED_HEADERS = ["content-type", "cache-control", "x-accel-buffering", "www-authenticate", "retry-after"];
 
-/** An upstream answer that isn't a tools/list (a refusal, a JSON-RPC error), for the caller as it came. */
-class UpstreamAnswer extends Error {
-    public readonly response: Response
-    public readonly body: string
-
-    constructor(response: Response, body: string) {
-        super(`Upstream answered ${response.status}`);
-        this.response = response;
-        this.body = body;
-    }
-}
-
 function relayedHeaders(response: Response): Record<string, string> {
     const headers: Record<string, string> = {};
     for (const name of RELAYED_HEADERS) {
@@ -423,11 +416,6 @@ function relayedHeaders(response: Response): Record<string, string> {
         if (value !== null) headers[name] = value;
     }
     return headers;
-}
-
-function relay(res: http.ServerResponse, response: Response, body: string): string {
-    res.writeHead(response.status, relayedHeaders(response)).end(body);
-    return "FORWARDED";
 }
 
 /** The endpoint as `server/discover` describes it. */

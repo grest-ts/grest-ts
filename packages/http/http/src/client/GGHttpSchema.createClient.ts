@@ -169,9 +169,7 @@ export function createClient<TContract extends GGContractApiDefinition>(
 
                 // ---------------------------------------------
                 // Execution
-                const fetchRequest = config.wires
-                    ? await withWireValues(config.wires, () => wireFormat.createRequest(validatedInput))
-                    : await wireFormat.createRequest(validatedInput);
+                const fetchRequest = await withWireValues(config.wires, () => wireFormat.createRequest(validatedInput));
 
                 const connectionSettings = config.connectionSettings || fetchRequest.connectionSettings
                     ? {...config.connectionSettings, ...fetchRequest.connectionSettings}
@@ -227,7 +225,8 @@ const defaultFetchTransport: GGHttpTransport = (url, init) =>
     fetch(url, init as RequestInit)
 
 /** @internal Runs `fn` with the wires' values set, as a client's `wires` config sends them. */
-export async function withWireValues<T>(wires: GGHttpClientWire[], fn: () => T | Promise<T>): Promise<T> {
+export async function withWireValues<T>(wires: GGHttpClientWire[] | undefined, fn: () => T | Promise<T>): Promise<T> {
+    if (!wires) return fn();
     const values = await Promise.all(wires.map(w => w.value()));
     const ctx = new GGContext("httpClientWires", GGContextStore.tryGetContext());
     wires.forEach((w, i) => ctx.set(w.wire, values[i]));

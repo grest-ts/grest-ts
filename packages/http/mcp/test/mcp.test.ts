@@ -20,6 +20,7 @@ import {
     TwoEndpointsRuntime,
     WAITING,
 } from "./McpTestRuntime"
+import {LateUpstreamRuntime} from "./McpGatewayRuntime"
 
 const VERSION = MCP_PROTOCOL_VERSION
 const url = (path = "mcp") => `${GG_TEST_RUNNER.get().discoveryServer.getRoutingUrl(NotesApi.name)}/${path}`
@@ -380,6 +381,10 @@ describe("mounting", () => {
 
     test("a tool's requirements need the MCP schema's authority, checked at start", async () => {
         expect(await startFails(NoAuthorityRuntime)).toMatch(/MCP NotesApi: remove declare requirements/)
+    })
+
+    test("an upstream set after a schema of its endpoint fails", async () => {
+        expect(await startFails(LateUpstreamRuntime)).toMatch(/MCP \/mcp: its upstream is set once, before its schemas are mounted/)
     })
 })
 

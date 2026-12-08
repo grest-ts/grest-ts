@@ -76,7 +76,8 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
 
     /** The current state for `subscriber` and `params`: `initial` without a subscriber, or until the first snapshot. */
     public get(subscriber: GGChannelSubscriber | undefined, ...params: GGChannelStateParams<C>): S {
-        return subscriber ? this.stateOf(subscriber, this.keyOf(params[0])) : this.options.initial;
+        if (!subscriber) return this.options.initial;
+        return this.entries.get(subscriber)?.get(this.keyOf(params[0]))?.state ?? this.options.initial;
     }
 
     /** The subscription's state for `subscriber` and `params`, which watchers are called on too; undefined while no one
@@ -120,12 +121,8 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
         this.entries.set(subscriber, entries);
         const registration = (): void => listener();
         entry.listeners.add(registration);
-        let watching = true;
         return () => {
-            if (!watching) return;
-            watching = false;
-            entry.listeners.delete(registration);
-            if (entry.listeners.size > 0) return;
+            if (!entry.listeners.delete(registration) || entry.listeners.size > 0) return;
             const keepAliveMs = this.options.keepAliveMs ?? 0;
             if (keepAliveMs > 0) entry.closeTimer = detached(() => setTimeout(() => this.close(subscriber, key, entry), keepAliveMs));
             else this.close(subscriber, key, entry);
@@ -134,10 +131,6 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
 
     private keyOf(params: unknown): string {
         return this.hasParams ? canonicalJson(params ?? null) : "";
-    }
-
-    private stateOf(subscriber: GGChannelSubscriber, key: string): S {
-        return this.entries.get(subscriber)?.get(key)?.state ?? this.options.initial;
     }
 
     private subscribe(subscriber: GGChannelSubscriber, entry: Entry<S>, params: unknown): void {

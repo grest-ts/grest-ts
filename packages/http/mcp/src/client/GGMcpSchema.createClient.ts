@@ -133,8 +133,7 @@ async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: Js
         },
     };
     if (method === "tools/call") outbound.headers["mcp-name"] = headerValue(String(params.name));
-    const wire = () => applyOutboundWires(endpoint.use, outbound);
-    const connectionSettings = await (options.wires ? withWireValues(options.wires, wire) : wire());
+    const connectionSettings = await withWireValues(options.wires, () => applyOutboundWires(endpoint.use, outbound));
     const meta = {
         "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
         "io.modelcontextprotocol/clientCapabilities": {},

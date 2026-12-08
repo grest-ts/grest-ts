@@ -110,7 +110,9 @@ export class GGHttpServer {
     private readonly configuredSocketPath?: string;
     private readonly socketMode?: number;
     private readonly socketFd?: number;
-    private readonly configuredDiscoverable: boolean;
+    /** Whether service discovery can route to this server: not when configured so, nor on a `socketPath` or `socketFd`,
+     *  which have no port. */
+    public readonly discoverable: boolean;
     private boundSocket: GGBoundUnixSocket | undefined;
     private readonly cors?: GGCorsConfig;
     private readonly drainTimeoutMs: number;
@@ -155,7 +157,7 @@ export class GGHttpServer {
         this.configuredSocketPath = config?.socketPath;
         this.socketMode = config?.socketMode;
         this.socketFd = config?.socketFd;
-        this.configuredDiscoverable = config?.discoverable ?? true;
+        this.discoverable = (config?.discoverable ?? true) && config?.socketPath === undefined && config?.socketFd === undefined;
         this.cors = config?.cors;
         this.drainTimeoutMs = config?.drainTimeoutMs ?? 3000;
 
@@ -283,11 +285,6 @@ export class GGHttpServer {
     /** The unix socket path the server listens on instead of a port, if configured. */
     get socketPath(): string | undefined {
         return this.configuredSocketPath;
-    }
-
-    /** Whether service discovery can route to this server: false when configured so, and on a `socketPath` or `socketFd`, which have no port. */
-    get discoverable(): boolean {
-        return this.configuredDiscoverable && this.configuredSocketPath === undefined && this.socketFd === undefined;
     }
 
     get protocol(): "http" | "https" {
