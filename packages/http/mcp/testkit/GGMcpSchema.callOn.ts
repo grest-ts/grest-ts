@@ -5,7 +5,7 @@ import {GGMcpEndpoint} from "../src/schema/GGMcpEndpoint";
 import {GGMcpSchema, type GGMcpEntries, type GGMcpToolMethods} from "../src/schema/GGMcpSchema";
 import {GGMcpCall} from "./GGMcpCall";
 import type {GGMcpDiscovery, GGMcpListedTool} from "../src/server/GGMcpServer";
-import {callMcpTool, discoverMcp, listMcpTools, type MCP_CANCELLED, type MCP_UNKNOWN_TOOL} from "./mcpTestClient";
+import {callMcpTool, discoverMcp, listMcpTools, type MCP_CANCELLED, type MCP_UNKNOWN_TOOL} from "../src/client/GGMcpSchema.createClient";
 
 type McpErrors = typeof MCP_UNKNOWN_TOOL.infer | typeof MCP_CANCELLED.infer
 

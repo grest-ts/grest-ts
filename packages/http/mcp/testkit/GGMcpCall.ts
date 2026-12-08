@@ -2,7 +2,7 @@ import type {GGContext} from "@grest-ts/context";
 import {GGHttpCall} from "@grest-ts/http/testkit";
 import {ERROR, GGPromise, OK} from "@grest-ts/schema";
 import type {GGMcpEndpoint} from "../src/schema/GGMcpEndpoint";
-import type {GGMcpRequestOptions} from "./mcpTestClient";
+import type {GGMcpRequestOptions} from "../src/client/GGMcpSchema.createClient";
 
 /** A test's MCP request: GGHttpCall's assertions, and a tool call's progress and cancellation. */
 export class GGMcpCall<InputData, SuccessData, ErrorsUnion extends ERROR<any, any>> extends GGHttpCall<InputData, SuccessData, ErrorsUnion> {

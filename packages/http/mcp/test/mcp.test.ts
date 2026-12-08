@@ -1,7 +1,7 @@
 import {GG_TEST_RUNNER, GGTest} from "@grest-ts/testkit"
 import {GGRpcMetrics} from "@grest-ts/http"
 import "@grest-ts/metrics/testkit"
-import {GG_NO_PERMISSIONS, GGContractClass, IsObject, IsString} from "@grest-ts/schema"
+import {FORBIDDEN, GG_NO_PERMISSIONS, GGContractClass, IsObject, IsString, NOT_AUTHORIZED} from "@grest-ts/schema"
 import {IsFile} from "@grest-ts/schema-file"
 import {GGLocator} from "@grest-ts/locator"
 import {GGMcp, GGMcpEndpoint, GGMcpMetrics, GGMcpSchema, type GGMcpToolMethods, MCP_PROTOCOL_VERSION} from "../src/index-node"
@@ -13,7 +13,9 @@ import {
     NoAuthorityRuntime,
     NotesApi,
     NotesApiContract,
+    NotesMcp,
     TEST_SERVER,
+    USER_WIRE,
     TwoEndpointsRuntime,
     WAITING,
 } from "./McpTestRuntime"
@@ -120,6 +122,15 @@ describe("MCP 2026-07-28 over HTTP", () => {
         expect(await errorOf("notes_get", {})).toMatchObject({error: "VALIDATION_ERROR", message: "Invalid arguments", data: [{path: "id"}]})
         expect(await errorOf("clock_broken")).toEqual({error: "SERVER_ERROR", message: "Invalid response"})
         expect((await call("nope")).error).toEqual({code: -32602, message: "Unknown tool: nope", data: {unknownTool: "nope"}})
+    })
+
+    test("createClient calls the schema's tools as typed methods, its wires sent with every call", async () => {
+        const asCarol = NotesMcp.createClient({wires: [{wire: USER_WIRE, value: () => "carol"}]})
+        expect(await asCarol.get({id: "n1"})).toEqual({id: "n1", text: "hello"})
+        const refused = await asCarol.remove({id: "n1"}).asResult()
+        expect(refused).toBeInstanceOf(FORBIDDEN)
+        const signedOut = await NotesMcp.createClient({wires: [{wire: USER_WIRE, value: () => "nobody"}]}).list().asResult()
+        expect(signedOut).toBeInstanceOf(NOT_AUTHORIZED)
     })
 
     test("progress: notifications on an SSE stream when the client sent a progress token, else plain JSON", async () => {

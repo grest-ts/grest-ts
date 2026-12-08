@@ -1,27 +1,62 @@
-import type {GGOutbound} from "@grest-ts/context";
-import {applyOutboundWires, discoveryUrlResolver, nodeDefaultTransport} from "@grest-ts/http";
-import {ERROR, GGContractExecutor, type GGContractMethod, OK, SERVER_ERROR} from "@grest-ts/schema";
-import type {GGMcpEndpoint} from "../src/schema/GGMcpEndpoint";
-import {errorJsonOf, type GGMcpDiscovery, type GGMcpListedTool, type GGMcpShownError, MCP_PROTOCOL_VERSION, mcpDiscoveryApi, UNKNOWN_TOOL_KEY} from "../src/server/GGMcpServer";
+import {GGContext, GGContextStore, type GGOutbound} from "@grest-ts/context";
+import {applyOutboundWires, discoveryUrlResolver, nodeDefaultTransport, type GGHttpClientWire} from "@grest-ts/http";
+import {
+    ERROR,
+    GGContractExecutor,
+    GGPromise,
+    OK,
+    SERVER_ERROR,
+    type GGContractApiDefinition,
+    type GGContractClient,
+    type GGContractMethod,
+} from "@grest-ts/schema";
+import type {GGMcpEndpoint} from "../schema/GGMcpEndpoint";
+import {GGMcpSchema, type GGMcpEntries, type GGMcpToolMethods} from "../schema/GGMcpSchema";
+import {errorJsonOf, type GGMcpDiscovery, type GGMcpListedTool, type GGMcpShownError, MCP_PROTOCOL_VERSION, mcpDiscoveryApi, UNKNOWN_TOOL_KEY} from "../server/GGMcpServer";
 
 /** The endpoint has no tool of that name. */
 export const MCP_UNKNOWN_TOOL = ERROR.define("MCP_UNKNOWN_TOOL", 404);
-/** The test cancelled the call: its stream was closed before the result. */
+/** The caller cancelled the call: its stream was closed before the result. */
 export const MCP_CANCELLED = ERROR.define("MCP_CANCELLED", 499);
 
 export interface GGMcpRequestOptions {
+    /** The server's base URL; default: service discovery. */
+    url?: string
+    /** Under the endpoint's path: `work` posts to `/mcp/work`. */
+    subPath?: string
+    /** Default 15 s; a held call (one that waits for something) needs more. */
+    timeoutMs?: number
     /** Sends a progress token; called with each `notifications/progress`. */
     onProgress?: (progress: number, total?: number) => void
     /** Closes the stream: the server aborts the call's GGCall.signal. */
     signal?: AbortSignal
-    /** Under the endpoint's path: `work` posts to `/mcp/work`. */
-    subPath?: string
+    /** Wire values attached to the request, as `GGHttpClientConfig.wires`; else the endpoint's wires read the context. */
+    wires?: GGHttpClientWire[]
 }
+
+export type GGMcpClientConfig = Omit<GGMcpRequestOptions, "onProgress" | "signal">
+
+/** A schema's tools as a client: only the methods it serves, typed as their contract methods. */
+export type GGMcpClient<TContract extends GGContractApiDefinition, TEntries> = GGContractClient<Pick<TContract, GGMcpToolMethods<TEntries> & keyof TContract>>
+
+declare module "../schema/GGMcpSchema" {
+    interface GGMcpSchema<TContract extends GGContractApiDefinition, TEntries extends GGMcpEntries<TContract>> {
+        /** Calls the schema's tools on its endpoint over MCP, as another service or a gateway does. Node only. */
+        createClient(config?: GGMcpClientConfig): GGMcpClient<TContract, TEntries>
+    }
+}
+
+GGMcpSchema.prototype.createClient = function (this: GGMcpSchema, config: GGMcpClientConfig = {}) {
+    const client: Record<string, (data?: unknown) => GGPromise<unknown, ERROR<string, unknown>>> = {};
+    for (const tool of this.tools) {
+        client[tool.method] = data => new GGPromise(callMcpTool(this.endpoint, tool.name, data, tool.def, config));
+    }
+    return client as GGMcpClient<GGContractApiDefinition, GGMcpEntries<GGContractApiDefinition>>;
+};
 
 type JsonObject = Record<string, unknown>
 
-/** As GGHttpSchema's createClient: a call that hangs fails, rather than the test timing out. */
-const TIMEOUT_MS = 15_000;
+const DEFAULT_TIMEOUT_MS = 15_000;
 
 interface RpcError {
     code: number
@@ -77,9 +112,9 @@ export async function listMcpTools(endpoint: GGMcpEndpoint, options: GGMcpReques
     return tools;
 }
 
-/** One JSON-RPC request to the endpoint, as the test's caller: its result, or a thrown ERROR. */
+/** One JSON-RPC request to the endpoint: its result, or a thrown ERROR. */
 async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: JsonObject, options: GGMcpRequestOptions): Promise<T> {
-    const baseUrl = await discoveryUrlResolver(mcpDiscoveryApi(endpoint));
+    const baseUrl = options.url ?? await discoveryUrlResolver(mcpDiscoveryApi(endpoint));
     const outbound: GGOutbound = {
         headers: {
             "content-type": "application/json",
@@ -89,13 +124,14 @@ async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: Js
         },
     };
     if (method === "tools/call") outbound.headers["mcp-name"] = headerValue(String(params.name));
-    const connectionSettings = await applyOutboundWires(endpoint.use, outbound);
+    const connectionSettings = await withWireValues(options.wires ?? [], () => applyOutboundWires(endpoint.use, outbound));
     const meta = {
         "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
         "io.modelcontextprotocol/clientCapabilities": {},
         ...options.onProgress ? {progressToken: 1} : {},
     };
-    const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS);
+    const timeout = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
     let status: number;
     let message: JsonObject;
     try {
@@ -125,6 +161,14 @@ async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: Js
     }
     if (message.error) throw rpcError(message.error as RpcError);
     return message.result as T;
+}
+
+async function withWireValues<T>(wires: GGHttpClientWire[], fn: () => Promise<T>): Promise<T> {
+    if (wires.length === 0) return fn();
+    const values = await Promise.all(wires.map(w => w.value()));
+    const ctx = new GGContext("mcpClientWires", GGContextStore.tryGetContext());
+    wires.forEach((w, i) => ctx.set(w.wire, values[i]));
+    return ctx.run(fn);
 }
 
 /** The SSE answer's progress notifications, to `onProgress`, then its response. */

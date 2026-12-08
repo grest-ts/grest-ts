@@ -1,7 +1,7 @@
 import {afterEach, beforeEach, describe, expect, test, vi} from "vitest";
 import {GGContractClass, IsNumber, IsObject, IsString} from "@grest-ts/schema";
 import {GGChannel} from "../channel/GGChannel";
-import type {GGChannelSubscription, GGChannelSubscriptionState} from "../client/GGChannelClient";
+import type {GGChannelSubscription, GGChannelSubscriptionState} from "./GGChannelClient";
 import {GGChannelState, type GGChannelSubscriber} from "./GGChannelState";
 
 const Counter = new GGChannel("counter", {

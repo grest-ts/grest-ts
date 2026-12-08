@@ -150,10 +150,10 @@ client.close()
   already contains it.
 - Replace or upsert; never increment.
 
-### React: `@grest-ts/channels/react`
+### Shared state: `GGChannelState`
 
-`GGChannelState` folds a channel into state that components share: every component using the same client and params
-gets one subscription and one state.
+`GGChannelState` folds a channel into state that its watchers share: every watcher of the same client and params gets
+one subscription and one state. It runs in the browser and on a server (a service that watches another's channels).
 
 ```ts
 const orders = new GGChannelState(OrderListChannel, {
@@ -163,23 +163,27 @@ const orders = new GGChannelState(OrderListChannel, {
         upserted: (prev, order) => [...prev.filter(o => o.id !== order.id), order],
         removed: (prev, {id}) => prev.filter(o => o.id !== id),
     },
-    keepAliveMs: 30_000,        // keep subscribed this long after the last component unmounts (default 0)
+    keepAliveMs: 30_000,        // keep subscribed this long after the last watcher left (default 0)
     keepLastStateMs: 600_000,   // show the last state again on return, until a new snapshot (default 0)
 })
 
-function OrderList({listId}: {listId: number}) {
-    const list = orders.use(client, {listId})    // pass `undefined` for the client to stay unsubscribed: `initial`
-    ...
-}
+const stop = orders.watch(client, () => render(orders.get(client, {listId})), {listId})
 orders.update(client, prev => prev.filter(o => !o.archived), {listId})   // a local change; the next snapshot wins
 orders.clear()                                  // e.g. on sign-out: drop kept states, close kept-alive subscriptions
 ```
 
-- **Reducers return the next state** from the previous one and the event; returning the same reference renders nothing.
-- **A subscription that ended for good** (refused, the socket gave up) is subscribed again by the next component that
-  uses it.
+In React, `useChannelState` from `@grest-ts/channels/react` reads it, subscribed while the component is mounted:
+
+```tsx
+function OrderList({listId}: {listId: number}) {
+    const list = useChannelState(orders, client, {listId})   // `undefined` for the client: unsubscribed, `initial`
+    ...
+}
+```
+
+- **Reducers return the next state** from the previous one and the event; returning the same reference notifies no one.
+- **A subscription that ended for good** (refused, the socket gave up) is subscribed again by the next watcher.
 - **Keep `keepLastStateMs` for state that is still true while stale** (a catalog), never for live readings.
-- `get` and `watch` do the same outside React.
 
 ## 3. Several instances, or sockets in their own service
 

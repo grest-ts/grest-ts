@@ -1,8 +1,9 @@
 import type http from "http";
+import {pipeline} from "node:stream/promises";
 import {ERROR, type ERROR_JSON, FORBIDDEN, GGContractExecutor, GGContractImplementation, GGContractMethod, OK, PAYLOAD_TOO_LARGE, SERVER_ERROR} from "@grest-ts/schema";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GGLocator} from "@grest-ts/locator";
-import {abortedOnClose, announcedApi, applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, DEFAULT_MAX_BODY_BYTES, errorResponseSchema, GGAuthority, GGCall, GGContractMethodCall, GGHttpServer, readBody, wireChallengeOf} from "@grest-ts/http";
+import {abortedOnClose, announcedApi, applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, DEFAULT_MAX_BODY_BYTES, discoveryUrlResolver, errorResponseSchema, GGAuthority, GGCall, GGContractMethodCall, GGHttpServer, nodeDefaultTransport, readBody, wireChallengeOf} from "@grest-ts/http";
 import {schemaDescriptionToOpenApi} from "@grest-ts/openapi";
 import {GGLog} from "@grest-ts/logger";
 import {GG_METRICS} from "@grest-ts/metrics";
@@ -76,6 +77,12 @@ function ownerOf(endpoint: GGMcpEndpoint): string {
 
 const ENDPOINTS = new WeakMap<GGHttpServer, Map<GGMcpEndpoint, McpEndpoint>>();
 
+/** Another server's endpoint at the same path, which this one fronts: its tools are this endpoint's too. */
+export interface GGMcpUpstream {
+    /** The other server's base URL; undefined: service discovery of the path. */
+    url?: () => string | undefined
+}
+
 /** Serves the schema's tools at its endpoint, joining the schemas mounted there before it. */
 export function mountMcp(schema: GGMcpSchema<any>, implementation: GGContractImplementation<any>, http: GGHttpServer, middlewares: readonly GGTransportMiddleware[]): void {
     http._registerContractSurface({
@@ -83,17 +90,33 @@ export function mountMcp(schema: GGMcpSchema<any>, implementation: GGContractImp
         apiMiddlewares: schema.endpoint.use,
         contract: {methods: Object.fromEntries(schema.tools.map(tool => [tool.method, tool.def]))},
     });
-    let byEndpoint = ENDPOINTS.get(http);
-    if (!byEndpoint) ENDPOINTS.set(http, byEndpoint = new Map());
+    const byEndpoint = endpointsOf(http);
     let endpoint = byEndpoint.get(schema.endpoint);
     if (!endpoint) {
-        const path = schema.endpoint.path;
-        if ([...byEndpoint.keys()].some(other => other.path === path)) {
-            throw new Error(`MCP /${path}: ${schema.name}'s GGMcpEndpoint is another one than an earlier schema's on that path; share one GGMcpEndpoint`);
-        }
-        byEndpoint.set(schema.endpoint, endpoint = new McpEndpoint(http, schema, middlewares));
+        checkPathFree(byEndpoint, schema.endpoint, schema.name);
+        byEndpoint.set(schema.endpoint, endpoint = new McpEndpoint(http, schema.endpoint, schema.name, middlewares));
     }
     endpoint.add(schema, implementation, middlewares);
+}
+
+/** Serves the endpoint with `upstream`'s tools too, before any schema of it is mounted. */
+export function mountMcpUpstream(endpoint: GGMcpEndpoint, upstream: GGMcpUpstream, http: GGHttpServer, middlewares: readonly GGTransportMiddleware[]): void {
+    const byEndpoint = endpointsOf(http);
+    if (byEndpoint.has(endpoint)) throw new Error(`MCP /${endpoint.path}: set its upstream before mounting its schemas`);
+    checkPathFree(byEndpoint, endpoint, "its upstream");
+    byEndpoint.set(endpoint, new McpEndpoint(http, endpoint, "its upstream", middlewares, upstream));
+}
+
+function endpointsOf(http: GGHttpServer): Map<GGMcpEndpoint, McpEndpoint> {
+    let byEndpoint = ENDPOINTS.get(http);
+    if (!byEndpoint) ENDPOINTS.set(http, byEndpoint = new Map());
+    return byEndpoint;
+}
+
+function checkPathFree(byEndpoint: Map<GGMcpEndpoint, McpEndpoint>, endpoint: GGMcpEndpoint, name: string): void {
+    if ([...byEndpoint.keys()].some(other => other.path === endpoint.path)) {
+        throw new Error(`MCP /${endpoint.path}: ${name}'s GGMcpEndpoint is another one than an earlier schema's on that path; share one GGMcpEndpoint`);
+    }
 }
 
 class McpEndpoint {
@@ -107,12 +130,14 @@ class McpEndpoint {
     private readonly firstName: string;
     private readonly middlewares: readonly GGTransportMiddleware[];
     private readonly wires: readonly GGTransportMiddleware[];
+    private readonly upstream: GGMcpUpstream | undefined;
 
-    constructor(http: GGHttpServer, first: GGMcpSchema<any>, middlewares: readonly GGTransportMiddleware[]) {
+    constructor(http: GGHttpServer, endpoint: GGMcpEndpoint, firstName: string, middlewares: readonly GGTransportMiddleware[], upstream?: GGMcpUpstream) {
         this.http = http;
-        this.endpoint = first.endpoint;
-        this.firstName = first.name;
+        this.endpoint = endpoint;
+        this.firstName = firstName;
         this.middlewares = middlewares;
+        this.upstream = upstream;
         this.wires = [...this.endpoint.use.filter(mw => !(mw instanceof GGAuthority)), ...middlewares];
         this.at = "/" + this.endpoint.path;
         const owner = ownerOf(this.endpoint);
@@ -130,7 +155,8 @@ class McpEndpoint {
                 }, owner);
             }
         }
-        http.announce(this.at, owner);
+        // Discovery routes by path, and finds the upstream there: a client reaches this server by its own host.
+        if (!upstream) http.announce(this.at, owner);
     }
 
     public add(schema: GGMcpSchema<any>, implementation: GGContractImplementation<any>, middlewares: readonly GGTransportMiddleware[]): void {
@@ -196,13 +222,14 @@ class McpEndpoint {
             checkHeaders(req, message);
             const params = message.params ?? {};
             if (message.method === "server/discover") sendJson(res, 200, {jsonrpc: "2.0", id, result: this.discover()});
-            else if (message.method === "tools/list") sendJson(res, 200, {jsonrpc: "2.0", id, result: this.list(params)});
-            else if (message.method === "tools/call") return await this.call(res, id, params, body.length);
+            else if (message.method === "tools/list") sendJson(res, 200, {jsonrpc: "2.0", id, result: this.list(params, await this.upstreamTools(req, id))});
+            else if (message.method === "tools/call") return await this.call(req, res, id, params, body);
             else throw new RpcFailure(METHOD_NOT_FOUND, `Method not found: ${message.method}`);
             return "OK";
         } catch (error: unknown) {
             // Mid-stream, only the server can end it: it destroys a half-sent response.
             if (res.headersSent) throw error;
+            if (error instanceof UpstreamAnswer) return relay(res, error.response, error.body);
             if (error instanceof PAYLOAD_TOO_LARGE) return refuse(res, error, this.wires);
             const failed = error instanceof RpcFailure ? error : internalError(error);
             sendJson(res, failed.status, {jsonrpc: "2.0", id, error: {code: failed.code, message: failed.message, data: failed.data}});
@@ -229,32 +256,37 @@ class McpEndpoint {
         };
     }
 
-    private list(params: JsonObject): JsonObject {
+    /** This server's listed tools, then the upstream's it doesn't have. */
+    private list(params: JsonObject, upstreamTools: GGMcpListedTool[]): JsonObject {
         const cursor = params.cursor;
         const start = cursor === undefined ? 0 : typeof cursor === "string" && /^\d+$/.test(cursor) ? Number(cursor) : -1;
-        const tools = [...this.tools.values()];
+        const tools = [
+            ...[...this.tools.values()].filter(tool => tool.tool.options.listed !== false).map(tool => tool.listed),
+            ...upstreamTools.filter(tool => !this.tools.has(tool.name)),
+        ];
         if (start < 0 || start > tools.length) throw new RpcFailure(INVALID_PARAMS, "Invalid cursor");
         const end = start + PAGE_SIZE;
         return {
             resultType: "complete",
-            tools: tools.slice(start, end).map(tool => tool.listed),
+            tools: tools.slice(start, end),
             nextCursor: end < tools.length ? String(end) : undefined,
             ttlMs: LIST_TTL_MS,
             cacheScope: "public",
         };
     }
 
-    /** Answers the call; returns its `result` label: OK, or CANCELLED when the caller left first. */
-    private async call(res: http.ServerResponse, id: RequestId, params: JsonObject, bodyBytes: number): Promise<string> {
+    /** Answers the call; returns its `result` label: OK, FORWARDED to the upstream, or CANCELLED when the caller left first. */
+    private async call(req: http.IncomingMessage, res: http.ServerResponse, id: RequestId, params: JsonObject, body: Buffer): Promise<string> {
         const name = params.name;
         const args = params.arguments ?? undefined;
         if (typeof name !== "string") throw new RpcFailure(INVALID_PARAMS, "params.name must be a tool name");
         if (args !== undefined && !isObject(args)) throw new RpcFailure(INVALID_PARAMS, "params.arguments must be an object");
         const tool = this.tools.get(name);
+        if (!tool && this.upstream) return this.forward(this.upstream, req, res, body);
         if (!tool) throw new RpcFailure(INVALID_PARAMS, `Unknown tool: ${name}`, {[UNKNOWN_TOOL_KEY]: name});
         // The body may be over the tool's limit by the envelope; its arguments, as over HTTP, may not.
         const limit = tool.tool.def.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
-        if (bodyBytes > limit && Buffer.byteLength(JSON.stringify(args ?? {})) > limit) {
+        if (body.length > limit && Buffer.byteLength(JSON.stringify(args ?? {})) > limit) {
             throw new PAYLOAD_TOO_LARGE({displayMessage: `${name}'s arguments exceed its limit of ${limit} bytes`});
         }
 
@@ -300,6 +332,91 @@ class McpEndpoint {
         }
         return "OK";
     }
+
+    /** The call as it came, to the upstream; its answer, a progress stream too, back as it comes. */
+    private async forward(upstream: GGMcpUpstream, req: http.IncomingMessage, res: http.ServerResponse, body: Buffer): Promise<string> {
+        const signal = abortedOnClose(res)();
+        try {
+            const response = await this.toUpstream(upstream, req, req.headers, body.toString("utf8"), signal);
+            res.writeHead(response.status, relayedHeaders(response));
+            if (response.body) await pipeline(response.body, res);
+            else res.end();
+            return "FORWARDED";
+        } catch (error: unknown) {
+            if (signal.aborted) return "CANCELLED";
+            throw error;
+        }
+    }
+
+    /** Every page of the upstream's tools/list, asked as the caller in the caller's request id; its answer as it came
+     *  when it isn't a list. */
+    private async upstreamTools(req: http.IncomingMessage, id: RequestId): Promise<GGMcpListedTool[]> {
+        const upstream = this.upstream;
+        if (!upstream) return [];
+        const tools: GGMcpListedTool[] = [];
+        let cursor: unknown;
+        do {
+            const message = {jsonrpc: "2.0", id, method: "tools/list", params: {cursor, _meta: {"io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION}}};
+            const headers = {...req.headers, "mcp-method": "tools/list", "mcp-protocol-version": MCP_PROTOCOL_VERSION};
+            const response = await this.toUpstream(upstream, req, headers, JSON.stringify(message), AbortSignal.timeout(UPSTREAM_LIST_TIMEOUT_MS));
+            const text = await response.text();
+            const page = response.status === 200 && response.headers.get("content-type")?.startsWith("application/json") ? JSON.parse(text) as JsonObject : undefined;
+            const result = page?.result as {tools: GGMcpListedTool[], nextCursor?: string} | undefined;
+            if (!result) throw new UpstreamAnswer(response, text);
+            tools.push(...result.tools);
+            cursor = result.nextCursor;
+        } while (cursor !== undefined);
+        return tools;
+    }
+
+    /** POSTs to the upstream at the request's path, with the MCP headers and the endpoint's wire headers it was sent. */
+    private async toUpstream(upstream: GGMcpUpstream, req: http.IncomingMessage, sent: http.IncomingHttpHeaders, body: string, signal: AbortSignal): Promise<Response> {
+        const base = upstream.url?.() ?? await discoveryUrlResolver(mcpDiscoveryApi(this.endpoint));
+        const names = ["content-type", "accept", "mcp-protocol-version", "mcp-method", "mcp-name", ...this.wires.flatMap(mw => Object.keys(mw.headers ?? {}))];
+        const headers: Record<string, string> = {};
+        for (const name of names.map(n => n.toLowerCase())) {
+            const value = sent[name];
+            if (value !== undefined) headers[name] = Array.isArray(value) ? value.join(", ") : value;
+        }
+        const path = req.url ?? this.at;
+        return nodeDefaultTransport(base + path, {
+            method: "POST",
+            headers,
+            body,
+            signal,
+            path,
+        });
+    }
+}
+
+const UPSTREAM_LIST_TIMEOUT_MS = 15_000;
+/** The upstream's answer headers passed back: what MCP and a refusal carry. */
+const RELAYED_HEADERS = ["content-type", "cache-control", "x-accel-buffering", "www-authenticate", "retry-after"];
+
+/** An upstream answer that isn't a tools/list (a refusal, a JSON-RPC error), for the caller as it came. */
+class UpstreamAnswer extends Error {
+    public readonly response: Response
+    public readonly body: string
+
+    constructor(response: Response, body: string) {
+        super(`Upstream answered ${response.status}`);
+        this.response = response;
+        this.body = body;
+    }
+}
+
+function relayedHeaders(response: Response): Record<string, string> {
+    const headers: Record<string, string> = {};
+    for (const name of RELAYED_HEADERS) {
+        const value = response.headers.get(name);
+        if (value !== null) headers[name] = value;
+    }
+    return headers;
+}
+
+function relay(res: http.ServerResponse, response: Response, body: string): string {
+    res.writeHead(response.status, relayedHeaders(response)).end(body);
+    return "FORWARDED";
 }
 
 /** The endpoint as `server/discover` describes it. */
