@@ -134,6 +134,8 @@ new GGHttp(server)
   caller's stream closes the upstream's. The upstream's refusals and errors reach the caller unchanged.
 - The gateway's own wires run first. The upstream decides again for itself: the gateway's check can be the cheaper one
   (a token's signature, where the upstream also loads its grant).
+- `wires` (as a client's) go with every call to the upstream, over a caller's header of the same name: the gateway's
+  own credential there, e.g. `[GGSharedSecret.attach(GATEWAY_SECRET, secret)]` for an upstream only the gateway may call.
 - `url` defaults to service discovery of the path. The gateway's endpoint isn't announced, since discovery routes by
   path and would find either server there: clients reach it by its own host. A gateway that also serves the upstream's
   other paths (its OAuth resource metadata) runs on `new GGHttpServer({discoverable: false})`, which announces nothing.

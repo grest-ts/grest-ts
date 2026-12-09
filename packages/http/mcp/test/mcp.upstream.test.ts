@@ -61,11 +61,12 @@ describe("an MCP endpoint in front of an upstream", () => {
         await WAITING.stopped.promise
     })
 
-    test("at an upstream URL with sub paths: lists and calls go to the same path there", async () => {
-        const listed = await listMcpTools(CLOCK_GATEWAY_ENDPOINT, {...as("alice"), subPath: "work"})
+    test("at an upstream URL with sub paths: lists and calls go to the same path there, with the gateway's own wires", async () => {
+        const nobody = [{wire: USER_WIRE, value: () => "nobody"}]
+        expect(await ClockSubPathsMcp.createClient({subPath: "work", wires: nobody}).now().asResult()).toBeInstanceOf(NOT_AUTHORIZED)
+        const listed = await listMcpTools(CLOCK_GATEWAY_ENDPOINT, {...as("nobody"), subPath: "work"})
         expect(listed.map(tool => tool.name)).toEqual(["clock_now"])
-        const clock = ClockSubPathsMcp.createClient({url: gateway(), subPath: "work", wires: [{wire: USER_WIRE, value: () => "alice"}]})
-        expect(await clock.now()).toBe("12:00")
+        expect(await ClockSubPathsMcp.createClient({url: gateway(), subPath: "work", wires: nobody}).now()).toBe("12:00")
     })
 
     test("a path that `..` takes out of the endpoint isn't sent to the upstream", async () => {
