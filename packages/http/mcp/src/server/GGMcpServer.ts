@@ -3,7 +3,7 @@ import {pipeline} from "node:stream/promises";
 import {ERROR, type ERROR_JSON, FORBIDDEN, GGContractExecutor, GGContractImplementation, GGContractMethod, OK, PAYLOAD_TOO_LARGE, SERVER_ERROR} from "@grest-ts/schema";
 import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GGLocator} from "@grest-ts/locator";
-import {abortedOnClose, announcedApi, applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, DEFAULT_MAX_BODY_BYTES, discoveryUrlResolver, errorResponseSchema, GGAuthority, GGCall, GGContractMethodCall, GGHttpServer, nodeDefaultTransport, readBody, wireChallengeOf} from "@grest-ts/http";
+import {abortedOnClose, announcedApi, applyOutboundWires, applyRequestMiddleware, applyResponseMiddleware, contractMethodCall, DEFAULT_MAX_BODY_BYTES, discoveryUrlResolver, errorResponseSchema, GGAuthority, GGCall, GGContractMethodCall, type GGHttpClientWire, GGHttpServer, nodeDefaultTransport, readBody, wireChallengeOf, withWireValues} from "@grest-ts/http";
 import {schemaDescriptionToOpenApi} from "@grest-ts/openapi";
 import {GGLog} from "@grest-ts/logger";
 import {GG_METRICS} from "@grest-ts/metrics";
@@ -81,6 +81,8 @@ const ENDPOINTS = new WeakMap<GGHttpServer, Map<GGMcpEndpoint, McpEndpoint>>();
 export interface GGMcpUpstream {
     /** The other server's base URL; undefined: service discovery of the path. */
     url?: () => string | undefined
+    /** Sent on every call to it, over a caller's header of the same name: this server's own credential there. */
+    wires?: GGHttpClientWire[]
 }
 
 /** Serves the schema's tools at its endpoint, joining the schemas mounted there before it. */
@@ -382,7 +384,7 @@ class McpEndpoint {
         return tools;
     }
 
-    /** POSTs to the upstream at the request's path, with the MCP headers and the endpoint's wire headers it was sent. */
+    /** POSTs to the upstream at the request's path, with the MCP headers and the endpoint's wire headers it was sent, then its own wires. */
     private async toUpstream(upstream: GGMcpUpstream, req: http.IncomingMessage, body: string, signal: AbortSignal): Promise<Response> {
         const base = upstream.url?.() ?? await discoveryUrlResolver(mcpDiscoveryApi(this.endpoint));
         const names = ["content-type", "accept", "user-agent", "mcp-protocol-version", "mcp-method", "mcp-name", ...this.wires.flatMap(mw => Object.keys(mw.headers ?? {}))];
@@ -391,6 +393,8 @@ class McpEndpoint {
             const value = req.headers[name];
             if (value !== undefined) headers[name] = Array.isArray(value) ? value.join(", ") : value;
         }
+        const wires = upstream.wires;
+        if (wires) await withWireValues(wires, () => applyOutboundWires(wires.map(w => w.wire), {headers}));
         // The router matched `${at}/*` on the raw path, which `..` can leave: fetch would resolve it.
         const {pathname, search} = new URL(req.url ?? this.at, "http://x");
         if (pathname !== this.at && !pathname.startsWith(this.at + "/")) throw new RpcFailure(INVALID_REQUEST, "Path outside the endpoint");
