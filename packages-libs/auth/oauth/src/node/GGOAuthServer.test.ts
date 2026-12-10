@@ -29,12 +29,19 @@ const SESSION_COOKIE = "app_session"
 const FIRST_PARTY_REDIRECT = "https://app.example/callback"
 const IDENTITY_REDIRECT = "https://auth.example/access/callback"
 const THIRD_PARTY_REDIRECT = "https://claude.ai/api/mcp/auth_callback"
+// A second first-party UI with an API of its own, which only it may get tokens for.
+const REPORTS = `${ISSUER}/reports`
+const REPORTS_REDIRECT = "https://reports.example/callback"
+const reportsToken = new GGAuthAccessToken({signer: new HmacSigner("reports-token-secret"), claimSchema: IsClaims, audience: "app-reports"})
 
 // The app's existing first-party user token: OAuth must issue exactly this kind.
 const userToken = new GGAuthAccessToken({signer: new HmacSigner("app-token-secret"), claimSchema: IsClaims, audience: "app-user"})
 const userPermissions = new Map<string, string[] | undefined>([["alice", ["read", "write"]]])
 // Set to make the next claims lookup fail as if the store/IdP were down.
 let failClaimsOnce = false
+// How often the server read its resources, and how often it had by the end of compose.
+let resourcesRead = 0
+let resourcesReadAtCompose = -1
 
 
 // Like a KMS key: it signs, but its private key never leaves it.
@@ -82,7 +89,8 @@ const orgToken = new GGAuthAccessToken({signer: new JwsSigningStrategy(sealedSig
 const basic = (id: string, secret: string) => `Basic ${Buffer.from(`${id}:${secret}`).toString("base64")}`
 
 // What a client asks for: the first-party app its API, anyone else the MCP resource.
-const target = (clientId: string) => clientId === "app" || clientId === "identity" ? {resource: API, scope: "api"} : {resource: MCP, scope: "mcp"}
+const target = (clientId: string) => clientId === "app" || clientId === "identity" ? {resource: API, scope: "api"}
+    : clientId === "reports" ? {resource: REPORTS, scope: "reports"} : {resource: MCP, scope: "mcp"}
 const APP = {clientId: "app", redirectUri: FIRST_PARTY_REDIRECT, ...target("app")}
 
 let oauth!: GGOAuthServer
@@ -142,7 +150,13 @@ class OAuthTestRuntime extends GGRuntime {
             issuer: () => ISSUER,
             store,
             secret: () => "oauth-test-secret",
-            resources: [{
+            resources: () => (resourcesRead++, [{
+                resource: () => REPORTS,
+                accessToken: reportsToken,
+                scopes: ["reports"],
+                clients: (clientId) => clientId === "reports",
+                claims: async () => ({permissions: ["reports"]}),
+            }, {
                 resource: () => API,
                 accessToken: userToken,
                 scopes: ["api"],
@@ -172,7 +186,7 @@ class OAuthTestRuntime extends GGRuntime {
                     params: ["org_id"],
                     claims: async (sub, params) => params.org_id === "o1" && userPermissions.get(sub) ? {permissions: ["org:" + sub]} : undefined,
                 },
-            }, {...hubDefinition(), claims: async () => ({permissions: []})}],
+            }, {...hubDefinition(), claims: async () => ({permissions: []})}]),
             serviceClients: () => [{clientId: "backend", secret: () => "backend-secret"}],
             // The app's sign-in pages, reduced to what a test drives: the page as JSON, and a "login" that trusts the posted subject.
             interactionPage: async ({res, method, action, form, interaction, login, consent, deny, html, redirect}) => {
@@ -196,6 +210,7 @@ class OAuthTestRuntime extends GGRuntime {
             firstPartyClients: () => [
                 {clientId: "app", name: "The App", redirectUris: [FIRST_PARTY_REDIRECT], postLogoutRedirectUris: ["https://app.example/"]},
                 {clientId: "identity", name: "The App", redirectUris: [IDENTITY_REDIRECT], refreshTokens: false},
+                {clientId: "reports", name: "Reports", redirectUris: [REPORTS_REDIRECT]},
             ],
             dynamicRegistration: true,
             grantBound: ["AppNote"],
@@ -203,6 +218,7 @@ class OAuthTestRuntime extends GGRuntime {
             proxy: true,
         })
         oauth.mount(server)
+        resourcesReadAtCompose = resourcesRead
         external = oauth.externalSignIn({callbackPath: "/ext/callback", fallbackUrl: () => `${ISSUER}/fallback`})
         server.registerRoute("GET", "/ext/start", async (req, res) => {
             const uid = new URL(req.url!, ISSUER).searchParams.get("uid")!
@@ -378,6 +394,12 @@ describe("GGOAuthServer resources", () => {
         expect(() => new GGOAuthServer({...base, resources: [resource("a"), resource("a")]})).toThrow(/own audience/)
         expect(() => new GGOAuthServer({...base, resources: [resource("a"), resource("b")]})).not.toThrow()
     })
+
+    test("resources given as a function aren't read at construction", () => {
+        let read = false
+        new GGOAuthServer({...base, resources: () => (read = true, [resource("a"), resource("a")])})
+        expect(read).toBe(false)
+    })
 })
 
 describe("GGOAuthServer", () => {
@@ -385,6 +407,13 @@ describe("GGOAuthServer", () => {
     beforeAll(async () => { runtime = await new OAuthTestRuntime().start() })
     afterAll(async () => { await runtime.teardown() })
     beforeEach(() => { userPermissions.set("alice", ["read", "write"]) })
+
+    test("reads its resources from a function once, on first use", async () => {
+        await signIn(new Browser(), "app", FIRST_PARTY_REDIRECT)
+        await fetch(`${ISSUER}/.well-known/oauth-authorization-server`)
+        expect(resourcesReadAtCompose).toBe(0)
+        expect(resourcesRead).toBe(1)
+    })
 
     test("names its endpoints as its metadata does", async () => {
         const meta = await (await fetch(`${ISSUER}/.well-known/oauth-authorization-server`)).json()
@@ -411,7 +440,7 @@ describe("GGOAuthServer", () => {
         })
         expect(meta.token_endpoint_auth_methods_supported).toContain("none")
         expect(meta.response_types_supported).toEqual(["code"])
-        expect(meta.scopes_supported).toEqual(["openid", "offline_access", "api", "mcp", "internal", "org", "hub"])
+        expect(meta.scopes_supported).toEqual(["openid", "offline_access", "reports", "api", "mcp", "internal", "org", "hub"])
         const jwks = await (await fetch(meta.jwks_uri)).json()
         // The ID-token key and the asymmetric resources' signers; HMAC resources publish nothing.
         expect(jwks.keys).toEqual([expect.objectContaining({kty: "EC", crv: "P-256", alg: "ES256"}), expect.objectContaining({kid: "sealed-1"}), expect.objectContaining({kid: "sealed-org"})])
@@ -1272,6 +1301,18 @@ describe("GGOAuthServer", () => {
             expect(body.access_token).toBeUndefined()
             expect(body.error).toEqual(expect.any(String))
         }
+    })
+
+    test("a resource that names its clients is theirs alone, and their default", async () => {
+        const {tokens} = await signIn(new Browser(), "reports", REPORTS_REDIRECT)
+        expect((await reportsToken.verify(tokens.accessToken)).data).toEqual({permissions: ["reports"]})
+        const byDefault = await new Browser().signIn({clientId: "reports", redirectUri: REPORTS_REDIRECT, scope: "reports"}, () => ({action: "login", form: {sub: "alice"}}))
+        expect((await reportsToken.verify(byDefault.accessToken)).aud).toContain(REPORTS)
+        const {challenge} = pkce()
+        const app = await new Browser().get(authorizeUrl("app", FIRST_PARTY_REDIRECT, challenge, {resource: REPORTS, scope: "reports"}))
+        expect(app.headers.get("location") ?? "").toContain("error=invalid_target")
+        const thirdParty = await new Browser().get(authorizeUrl(await register(), THIRD_PARTY_REDIRECT, challenge, {resource: REPORTS, scope: "reports"}))
+        expect(thirdParty.headers.get("location") ?? "").toContain("error=invalid_target")
     })
 
     test("a user can't get a service-only resource", async () => {
