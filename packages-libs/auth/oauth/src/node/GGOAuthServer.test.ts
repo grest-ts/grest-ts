@@ -35,6 +35,9 @@ const userToken = new GGAuthAccessToken({signer: new HmacSigner("app-token-secre
 const userPermissions = new Map<string, string[] | undefined>([["alice", ["read", "write"]]])
 // Set to make the next claims lookup fail as if the store/IdP were down.
 let failClaimsOnce = false
+// How often the server read its resources, and how often it had by the end of compose.
+let resourcesRead = 0
+let resourcesReadAtCompose = -1
 
 
 // Like a KMS key: it signs, but its private key never leaves it.
@@ -142,7 +145,8 @@ class OAuthTestRuntime extends GGRuntime {
             issuer: () => ISSUER,
             store,
             secret: () => "oauth-test-secret",
-            resources: [{
+            // Read from config: a function, as config isn't readable at compose time.
+            resources: () => (resourcesRead++, [{
                 resource: () => API,
                 accessToken: userToken,
                 scopes: ["api"],
@@ -172,7 +176,7 @@ class OAuthTestRuntime extends GGRuntime {
                     params: ["org_id"],
                     claims: async (sub, params) => params.org_id === "o1" && userPermissions.get(sub) ? {permissions: ["org:" + sub]} : undefined,
                 },
-            }, {...hubDefinition(), claims: async () => ({permissions: []})}],
+            }, {...hubDefinition(), claims: async () => ({permissions: []})}]),
             serviceClients: () => [{clientId: "backend", secret: () => "backend-secret"}],
             // The app's sign-in pages, reduced to what a test drives: the page as JSON, and a "login" that trusts the posted subject.
             interactionPage: async ({res, method, action, form, interaction, login, consent, deny, html, redirect}) => {
@@ -203,6 +207,7 @@ class OAuthTestRuntime extends GGRuntime {
             proxy: true,
         })
         oauth.mount(server)
+        resourcesReadAtCompose = resourcesRead
         external = oauth.externalSignIn({callbackPath: "/ext/callback", fallbackUrl: () => `${ISSUER}/fallback`})
         server.registerRoute("GET", "/ext/start", async (req, res) => {
             const uid = new URL(req.url!, ISSUER).searchParams.get("uid")!
@@ -378,6 +383,12 @@ describe("GGOAuthServer resources", () => {
         expect(() => new GGOAuthServer({...base, resources: [resource("a"), resource("a")]})).toThrow(/own audience/)
         expect(() => new GGOAuthServer({...base, resources: [resource("a"), resource("b")]})).not.toThrow()
     })
+
+    test("resources given as a function aren't read at construction", () => {
+        let read = false
+        new GGOAuthServer({...base, resources: () => (read = true, [resource("a"), resource("a")])})
+        expect(read).toBe(false)
+    })
 })
 
 describe("GGOAuthServer", () => {
@@ -385,6 +396,13 @@ describe("GGOAuthServer", () => {
     beforeAll(async () => { runtime = await new OAuthTestRuntime().start() })
     afterAll(async () => { await runtime.teardown() })
     beforeEach(() => { userPermissions.set("alice", ["read", "write"]) })
+
+    test("reads its resources from a function once, on first use", async () => {
+        await signIn(new Browser(), "app", FIRST_PARTY_REDIRECT)
+        await fetch(`${ISSUER}/.well-known/oauth-authorization-server`)
+        expect(resourcesReadAtCompose).toBe(0)
+        expect(resourcesRead).toBe(1)
+    })
 
     test("names its endpoints as its metadata does", async () => {
         const meta = await (await fetch(`${ISSUER}/.well-known/oauth-authorization-server`)).json()

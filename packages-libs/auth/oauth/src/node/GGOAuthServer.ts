@@ -46,6 +46,8 @@ export interface GGOAuthResource<C extends object> extends GGOAuthProtectedResou
     }
 }
 
+export type GGOAuthResources = [GGOAuthResource<any>, ...GGOAuthResource<any>[]]
+
 // What the app stores on a grant at consent (e.g. which org the connection acts in).
 export type GGOAuthGrantData = Record<string, string>
 
@@ -130,7 +132,8 @@ export interface GGOAuthServerOptions {
     // of the authorization server; issued access/refresh tokens are unaffected.
     secret: () => string
     // The first is the default for first-party clients; others default to the first one they may use.
-    resources: [GGOAuthResource<any>, ...GGOAuthResource<any>[]]
+    // A function is read once, on first use (config isn't readable at compose time).
+    resources: GGOAuthResources | (() => GGOAuthResources)
     // The app's login and consent pages: it signs the user in (its own login session is the server's)
     // and finishes through the request's login/consent/deny.
     interactionPage: (request: GGOAuthInteractionRequest) => Promise<void>
@@ -207,19 +210,21 @@ export class GGOAuthServer {
     private _firstParty: Map<string, GGOAuthFirstPartyClient> | undefined
     private readonly grantBound: ReadonlySet<string>
     private _service: Map<string, GGOAuthServiceClientRegistration> | undefined
+    private _resources: GGOAuthResources | undefined
     private readonly options: GGOAuthServerOptions
     private readonly resourceServer: GGOAuthResourceServer<GGOAuthResource<any>>
 
     constructor(options: GGOAuthServerOptions) {
-        // Resources sharing a signer are told apart only by audience: a token for one must never
-        // verify as another's (e.g. an app's MCP token as the first-party API token).
-        const audiences = options.resources.map(r => r.accessToken.audience)
-        if (new Set(audiences).size !== audiences.length) {
-            throw new Error("GGOAuthServer: every resource's accessToken needs its own audience")
-        }
         this.options = options
         this.grantBound = new Set([...GRANT_BOUND, ...options.grantBound ?? []])
-        this.resourceServer = new GGOAuthResourceServer({authorizationServer: options.issuer, resources: options.resources})
+        if (Array.isArray(options.resources)) this._resources = withOwnAudiences(options.resources)
+        this.resourceServer = new GGOAuthResourceServer({authorizationServer: options.issuer, resources: () => this.resources})
+    }
+
+    private get resources(): GGOAuthResources {
+        const resources = this.options.resources
+        this._resources ??= withOwnAudiences(typeof resources === "function" ? resources() : resources)
+        return this._resources
     }
 
     private get firstParty(): Map<string, GGOAuthFirstPartyClient> {
@@ -554,7 +559,7 @@ export class GGOAuthServer {
     }
 
     private exactResource(indicator: string | undefined): GGOAuthResource<any> | undefined {
-        return this.options.resources.find(r => r.resource() === indicator)
+        return this.resources.find(r => r.resource() === indicator)
     }
 
     // The token endpoint has loaded the code's or refresh token's grant.
@@ -573,7 +578,7 @@ export class GGOAuthServer {
     }
 
     private defaultResource(clientId: string): GGOAuthResource<any> {
-        return this.options.resources.find(r => this.mayUse(r, clientId)) ?? this.options.resources[0]
+        return this.resources.find(r => this.mayUse(r, clientId)) ?? this.resources[0]
     }
 
     private mayUse(resource: GGOAuthResource<any>, clientId: string): boolean {
@@ -631,7 +636,7 @@ export class GGOAuthServer {
     }
 
     private async resourceJwks(): Promise<object[]> {
-        const all = (await Promise.all(this.options.resources.map(r => r.accessToken.signer.publicJwks?.() ?? []))).flat()
+        const all = (await Promise.all(this.resources.map(r => r.accessToken.signer.publicJwks?.() ?? []))).flat()
         return [...new Map(all.map(k => [k.kid ?? JSON.stringify(k), k])).values()]
     }
 
@@ -875,7 +880,7 @@ export class GGOAuthServer {
             await next()
             if (ctx.oidc?.route === "discovery") {
                 const meta = ctx.body as {scopes_supported: string[], token_endpoint: string, gg_browser_token_endpoint?: string, gg_browser_logout_endpoint?: string}
-                meta.scopes_supported = [...OIDC_SCOPES, ...new Set(o.resources.flatMap(r => r.scopes))]
+                meta.scopes_supported = [...OIDC_SCOPES, ...new Set(this.resources.flatMap(r => r.scopes))]
                 meta.gg_browser_token_endpoint = new URL(BROWSER_TOKEN_PATH, meta.token_endpoint).href
                 meta.gg_browser_logout_endpoint = new URL(BROWSER_LOGOUT_PATH, meta.token_endpoint).href
             }
@@ -896,6 +901,16 @@ export class GGOAuthServer {
         this._provider = provider
         return provider
     }
+}
+
+// Resources sharing a signer are told apart only by audience: a token for one must never verify as
+// another's (e.g. an app's MCP token as the first-party API token).
+function withOwnAudiences(resources: GGOAuthResources): GGOAuthResources {
+    const audiences = resources.map(r => r.accessToken.audience)
+    if (new Set(audiences).size !== audiences.length) {
+        throw new Error("GGOAuthServer: every resource's accessToken needs its own audience")
+    }
+    return resources
 }
 
 // "null" is every opaque origin (a custom-scheme redirect's, a sandboxed frame's), never one client's.
