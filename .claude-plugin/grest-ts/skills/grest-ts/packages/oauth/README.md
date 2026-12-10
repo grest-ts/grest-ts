@@ -103,8 +103,10 @@ sign-in, check it and send the user through `authorize({prompt: "login"})`. Toke
 subject token's `auth_time`.
 
 `clients` sets who may get tokens for a resource: `"any"` (the default: every client that signs a
-user in), `"firstParty"` (only `firstPartyClients`) or `"service"` (only service clients, below). A
-service client gets no other resource.
+user in), `"firstParty"` (only `firstPartyClients`), `"service"` (only service clients, below), or a
+function of the client id, read on every request: only the first-party clients it accepts (e.g. the UIs
+config lists for this API). A service client gets no other resource. A client that names no resource
+gets the first one it may use.
 
 **Signing.** Each resource's token is signed through its own `accessToken.signer`. oidc-provider
 can only sign with key material it holds, so it signs with a per-process placeholder and the token

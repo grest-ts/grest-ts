@@ -29,6 +29,10 @@ const SESSION_COOKIE = "app_session"
 const FIRST_PARTY_REDIRECT = "https://app.example/callback"
 const IDENTITY_REDIRECT = "https://auth.example/access/callback"
 const THIRD_PARTY_REDIRECT = "https://claude.ai/api/mcp/auth_callback"
+// A second first-party UI with an API of its own, which only it may get tokens for.
+const REPORTS = `${ISSUER}/reports`
+const REPORTS_REDIRECT = "https://reports.example/callback"
+const reportsToken = new GGAuthAccessToken({signer: new HmacSigner("reports-token-secret"), claimSchema: IsClaims, audience: "app-reports"})
 
 // The app's existing first-party user token: OAuth must issue exactly this kind.
 const userToken = new GGAuthAccessToken({signer: new HmacSigner("app-token-secret"), claimSchema: IsClaims, audience: "app-user"})
@@ -85,7 +89,8 @@ const orgToken = new GGAuthAccessToken({signer: new JwsSigningStrategy(sealedSig
 const basic = (id: string, secret: string) => `Basic ${Buffer.from(`${id}:${secret}`).toString("base64")}`
 
 // What a client asks for: the first-party app its API, anyone else the MCP resource.
-const target = (clientId: string) => clientId === "app" || clientId === "identity" ? {resource: API, scope: "api"} : {resource: MCP, scope: "mcp"}
+const target = (clientId: string) => clientId === "app" || clientId === "identity" ? {resource: API, scope: "api"}
+    : clientId === "reports" ? {resource: REPORTS, scope: "reports"} : {resource: MCP, scope: "mcp"}
 const APP = {clientId: "app", redirectUri: FIRST_PARTY_REDIRECT, ...target("app")}
 
 let oauth!: GGOAuthServer
@@ -147,6 +152,12 @@ class OAuthTestRuntime extends GGRuntime {
             secret: () => "oauth-test-secret",
             // Read from config: a function, as config isn't readable at compose time.
             resources: () => (resourcesRead++, [{
+                resource: () => REPORTS,
+                accessToken: reportsToken,
+                scopes: ["reports"],
+                clients: (clientId) => clientId === "reports",
+                claims: async () => ({permissions: ["reports"]}),
+            }, {
                 resource: () => API,
                 accessToken: userToken,
                 scopes: ["api"],
@@ -200,6 +211,7 @@ class OAuthTestRuntime extends GGRuntime {
             firstPartyClients: () => [
                 {clientId: "app", name: "The App", redirectUris: [FIRST_PARTY_REDIRECT], postLogoutRedirectUris: ["https://app.example/"]},
                 {clientId: "identity", name: "The App", redirectUris: [IDENTITY_REDIRECT], refreshTokens: false},
+                {clientId: "reports", name: "Reports", redirectUris: [REPORTS_REDIRECT]},
             ],
             dynamicRegistration: true,
             grantBound: ["AppNote"],
@@ -429,7 +441,7 @@ describe("GGOAuthServer", () => {
         })
         expect(meta.token_endpoint_auth_methods_supported).toContain("none")
         expect(meta.response_types_supported).toEqual(["code"])
-        expect(meta.scopes_supported).toEqual(["openid", "offline_access", "api", "mcp", "internal", "org", "hub"])
+        expect(meta.scopes_supported).toEqual(["openid", "offline_access", "reports", "api", "mcp", "internal", "org", "hub"])
         const jwks = await (await fetch(meta.jwks_uri)).json()
         // The ID-token key and the asymmetric resources' signers; HMAC resources publish nothing.
         expect(jwks.keys).toEqual([expect.objectContaining({kty: "EC", crv: "P-256", alg: "ES256"}), expect.objectContaining({kid: "sealed-1"}), expect.objectContaining({kid: "sealed-org"})])
@@ -1290,6 +1302,18 @@ describe("GGOAuthServer", () => {
             expect(body.access_token).toBeUndefined()
             expect(body.error).toEqual(expect.any(String))
         }
+    })
+
+    test("a resource that names its clients is theirs alone, and their default", async () => {
+        const {tokens} = await signIn(new Browser(), "reports", REPORTS_REDIRECT)
+        expect((await reportsToken.verify(tokens.accessToken)).data).toEqual({permissions: ["reports"]})
+        const byDefault = await new Browser().signIn({clientId: "reports", redirectUri: REPORTS_REDIRECT, scope: "reports"}, () => ({action: "login", form: {sub: "alice"}}))
+        expect((await reportsToken.verify(byDefault.accessToken)).aud).toContain(REPORTS)
+        const {challenge} = pkce()
+        const app = await new Browser().get(authorizeUrl("app", FIRST_PARTY_REDIRECT, challenge, {resource: REPORTS, scope: "reports"}))
+        expect(app.headers.get("location") ?? "").toContain("error=invalid_target")
+        const thirdParty = await new Browser().get(authorizeUrl(await register(), THIRD_PARTY_REDIRECT, challenge, {resource: REPORTS, scope: "reports"}))
+        expect(thirdParty.headers.get("location") ?? "").toContain("error=invalid_target")
     })
 
     test("a user can't get a service-only resource", async () => {

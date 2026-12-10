@@ -34,8 +34,9 @@ export interface GGOAuthResource<C extends object> extends GGOAuthProtectedResou
     claims: (subject: string, client: GGOAuthTokenClient) => Promise<C | undefined>
     // Who may get tokens for it. "any" (default): every client that signs a user in. "firstParty": only
     // pre-registered first-party clients. "service": only service clients, by GGOAuthServiceApi.token
-    // (the subject is the client id); service clients get no other resource.
-    clients?: "any" | "firstParty" | "service"
+    // (the subject is the client id); service clients get no other resource. A function: only the
+    // first-party clients it accepts, read on every request (a client's default resource is the first it accepts).
+    clients?: "any" | "firstParty" | "service" | ((clientId: string) => boolean)
     // Issuable by GGOAuthServiceApi.exchange: a service client trades a valid `from` token for one for
     // this resource, for the same subject. `params` are the extra request parameters `claims` reads.
     exchange?: {
@@ -583,6 +584,7 @@ export class GGOAuthServer {
 
     private mayUse(resource: GGOAuthResource<any>, clientId: string): boolean {
         const clients = resource.clients ?? "any"
+        if (typeof clients === "function") return this.firstParty.has(clientId) && clients(clientId)
         return clients === "any" || (clients === "firstParty" && this.firstParty.has(clientId))
     }
 
