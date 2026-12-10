@@ -150,7 +150,6 @@ class OAuthTestRuntime extends GGRuntime {
             issuer: () => ISSUER,
             store,
             secret: () => "oauth-test-secret",
-            // Read from config: a function, as config isn't readable at compose time.
             resources: () => (resourcesRead++, [{
                 resource: () => REPORTS,
                 accessToken: reportsToken,
