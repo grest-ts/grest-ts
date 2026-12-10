@@ -16,6 +16,7 @@ export {GGWebSocketExtendableSchema} from "./schema/GGWebSocketExtendableSchema"
 export type {GGWebSocketExtendableSchemaConfig} from "./schema/GGWebSocketExtendableSchema";
 export {GGRawWebSocketSchema} from "./schema/GGRawWebSocketSchema";
 export type {GGRawWebSocketSchemaConfig} from "./schema/GGRawWebSocketSchema";
+export {GGSocketProtocol, GG_WS_PROTOCOL} from "./schema/GGSocketProtocol";
 
 // Client
 export * from "./client/GGWebSocketSchema.createClient";

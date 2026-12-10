@@ -33,11 +33,30 @@ export interface GGInbound {
      * rejecting cross-site WebSocket hijacking reads this. `undefined` for non-browser clients.
      */
     origin?: string;
+    /**
+     * WebSocket only: the HTTP upgrade request, kept apart from `headers` (the client-written
+     * handshake frame). A header here came over the real upgrade, so it can carry what a trusted
+     * front added; a frame header can't impersonate it. `undefined` on HTTP.
+     */
+    upgrade?: GGInboundUpgrade;
+}
+
+/** The HTTP upgrade request behind a WebSocket connection. */
+export interface GGInboundUpgrade {
+    /** Upgrade request headers, lowercase names; multi-value headers joined with ", ". */
+    headers: Record<string, string | undefined>;
+    /** The subprotocols the client offered in `Sec-WebSocket-Protocol`, in order. */
+    protocols: readonly string[];
 }
 
 /** Outbound credentials a client writes — request headers (HTTP) or handshake headers (WS). */
 export interface GGOutbound {
     headers: Record<string, string>;
+    /**
+     * WebSocket only: subprotocols to offer on the upgrade request, the one place a browser can put a
+     * credential besides the URL. `undefined` on HTTP.
+     */
+    protocols?: string[];
 }
 
 /**
@@ -95,7 +114,7 @@ export interface GGTransportMiddleware {
     /** Cookies this middleware reads — emitted as `in: cookie` OpenAPI params. */
     readonly cookieParams?: Record<string, GGHeaderSchema>;
 
-    /** Client: write outbound credentials (request headers). */
+    /** Client: write outbound credentials (request headers; on a WebSocket, also offered subprotocols). */
     update?(outbound: GGOutbound): void;
 
     /** Client: contribute transport-level request settings beyond headers (dial target, TLS pin). */
