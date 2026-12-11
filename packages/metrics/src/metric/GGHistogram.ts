@@ -2,7 +2,7 @@ import {GGMetric, GGMetricLabels, GGMetricOptions, LabelsArgs} from "../GGMetric
 import type {GGHistogramKey} from "../keys/GGHistogramKey";
 
 export type HistogramOptions<TLabels extends GGMetricLabels = {}> =
-    GGMetricOptions<TLabels> & { buckets: number[] };
+    GGMetricOptions<TLabels> & { buckets: readonly number[] };
 
 export class GGHistogram<
     TLabels extends GGMetricLabels = {}
