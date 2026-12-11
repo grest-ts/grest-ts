@@ -19,10 +19,10 @@ class AppPair implements SocketAdapter {
     peer!: AppPair
     dead = false
     private msg: Array<(d: string) => void> = []
-    private cls: Array<() => void> = []
+    private cls: Array<(code: number) => void> = []
     send(m: string): void { if (this.dead) return; const p = this.peer; queueMicrotask(() => { if (!p.dead) p.msg.forEach(h => h(m)) }) }
-    close(): void { this.cls.forEach(h => h()) }
-    onOpen(): void {} onMessage(h: (d: string) => void): void { this.msg.push(h) } onClose(h: () => void): void { this.cls.push(h) }
+    close(): void { this.cls.forEach(h => h(1000)) }
+    onOpen(): void {} onMessage(h: (d: string) => void): void { this.msg.push(h) } onClose(h: (code: number) => void): void { this.cls.push(h) }
     onError(): void {} offOpen(): void {} offMessage(): void {} offClose(): void {} offError(): void {}
 }
 
@@ -96,7 +96,7 @@ class RawPair implements SocketAdapter {
     peer!: RawPair
     dead = false
     private raw: Array<(d: Uint8Array, isBinary: boolean) => void> = []
-    private cls: Array<() => void> = []
+    private cls: Array<(code: number) => void> = []
     send(): void {}
     sendRaw(m: Uint8Array | string): void {
         if (this.dead) return
@@ -104,8 +104,8 @@ class RawPair implements SocketAdapter {
         const p = this.peer
         queueMicrotask(() => { if (!p.dead) p.raw.forEach(h => h(buf, false)) })
     }
-    close(): void { this.cls.forEach(h => h()) }
-    onOpen(): void {} onMessage(): void {} onClose(h: () => void): void { this.cls.push(h) } onError(): void {}
+    close(): void { this.cls.forEach(h => h(1000)) }
+    onOpen(): void {} onMessage(): void {} onClose(h: (code: number) => void): void { this.cls.push(h) } onError(): void {}
     offOpen(): void {} offMessage(): void {} offClose(): void {} offError(): void {}
     onRawMessage(h: (d: Uint8Array, isBinary: boolean) => void): void { this.raw.push(h) }
 }

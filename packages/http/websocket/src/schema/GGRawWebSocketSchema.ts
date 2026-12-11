@@ -2,6 +2,7 @@ import type {GGTransportMiddleware} from "@grest-ts/context";
 import {GGRawSocketContract, GGRawSocketContractDefinition} from "@grest-ts/schema";
 import {expandWireAlternatives, GGCookie} from "@grest-ts/http";
 import {assertValidSocketPath} from "./socketPath";
+import {GGSocketProtocol} from "./GGSocketProtocol";
 
 export interface GGRawWebSocketSchemaConfig<TDef> {
     contract: GGRawSocketContract<TDef & GGRawSocketContractDefinition>
@@ -32,15 +33,16 @@ export class GGRawWebSocketSchema<TDef> {
         // A custom client is foreign and never sends the in-band handshake, so a wire that
         // delivers its credential there (an update() writer, e.g. GGHeader) could never arrive —
         // the socket would open unauthenticated while looking gated. Only upgrade-readable
-        // credentials (cookie, ?query=) are legal with a custom client; a GGCookie's update()
-        // only serves HTTP callers — the server reads it from the real upgrade regardless.
+        // credentials (cookie, subprotocol, ?query=) are legal with a custom client: the server reads
+        // a GGCookie or GGSocketProtocol from the real upgrade, whatever its update() writes.
         const use = config.use ?? []
-        if (contract.customClient && expandWireAlternatives(use).some(m => typeof m.update === "function" && !(m instanceof GGCookie))) {
+        const upgradeReadable = (m: GGTransportMiddleware) => m instanceof GGCookie || m instanceof GGSocketProtocol
+        if (contract.customClient && expandWireAlternatives(use).some(m => typeof m.update === "function" && !upgradeReadable(m))) {
             throw new Error(
                 `GGRawWebSocketSchema "${contract.name}": a customClient byte socket cannot use a credential ` +
                 `delivered via the grest-ts handshake (a wire with update(), e.g. GGHeader). A custom client is ` +
                 `foreign and never sends the in-band handshake, so this credential could never arrive and the ` +
-                `socket would open unauthenticated. Authenticate via a cookie or "?query=" credential instead.`
+                `socket would open unauthenticated. Authenticate via a cookie, a GGSocketProtocol or a "?query=" credential instead.`
             )
         }
         this.name = contract.name;

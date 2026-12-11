@@ -19,7 +19,8 @@ export interface GGOAuthProtectedResource<C extends object> {
 export interface GGOAuthResourceServerOptions<R extends GGOAuthProtectedResource<any> = GGOAuthProtectedResource<any>> {
     // The authorization server clients are sent to (its issuer URL).
     authorizationServer: () => string
-    resources: R[]
+    // A function is read on every use.
+    resources: R[] | (() => R[])
 }
 
 // The resource-server half of OAuth: RFC 9728 metadata for each resource, and `protect` for routes
@@ -103,16 +104,21 @@ export class GGOAuthResourceServer<R extends GGOAuthProtectedResource<any> = GGO
     public resourceAt(url: string | undefined): R | undefined {
         if (url === undefined) return undefined
         const href = URL.parse(url)?.href
-        const resources = this.options.resources
+        const resources = this.resources()
         return resources.find(r => new URL(r.resource()).href === href) ?? (isPlainUrl(url)
             ? resources.filter(r => r.subPaths && `${url}/`.startsWith(`${r.resource().replace(/\/$/, "")}/`)).sort((a, b) => b.resource().length - a.resource().length)[0]
             : undefined)
     }
 
+    private resources(): R[] {
+        const resources = this.options.resources
+        return typeof resources === "function" ? resources() : resources
+    }
+
     // Served by the URL's path on any host: the resource whose own origin gives a URL it answers for.
     private resourceMetadata = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
         const path = new URL(req.url ?? "/", "http://x").pathname.slice(RESOURCE_METADATA.length)
-        for (const r of this.options.resources) {
+        for (const r of this.resources()) {
             const url = new URL(r.resource()).origin + path
             const resource = this.resourceAt(url)
             if (!resource) continue

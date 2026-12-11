@@ -17,11 +17,13 @@ import {GGSocket, GGSocketLogger, GGSocketMetrics, type GGHeartbeatConfig} from 
 import {GGLocator, GGLocatorScope} from "@grest-ts/locator";
 import {GG_METRICS} from "@grest-ts/metrics";
 import {withTimeout} from "@grest-ts/common";
-import {GGContext, GGContextStore, type GGInbound, type GGTransportMiddleware} from "@grest-ts/context";
+import {GGContext, GGContextStore, type GGInbound, type GGInboundUpgrade, type GGTransportMiddleware} from "@grest-ts/context";
 import {GG_DISCOVERY} from "@grest-ts/discovery";
 import {GGHttpServer, requestPeer} from "@grest-ts/http";
 import {GGRawSocket} from "../socket/GGRawSocket";
 import {wildcardPathBase} from "../schema/socketPath";
+import {GG_WS_PROTOCOL} from "../schema/GGSocketProtocol";
+import {CLOSE_FORBIDDEN, CLOSE_HANDSHAKE_TIMEOUT, CLOSE_INTERNAL_ERROR, CLOSE_UNAUTHORIZED} from "../socket/closeCodes";
 
 /**
  * Per-connection liveness heartbeat: the server pings each client and reaps sockets
@@ -48,11 +50,26 @@ export interface GGWsUpgrade {
     remoteAddress?: string;
 }
 
+const INTERNAL_ERROR_CLOSE = [CLOSE_INTERNAL_ERROR, "Internal error"] as const;
+const HANDSHAKE_TIMEOUT_CLOSE = [CLOSE_HANDSHAKE_TIMEOUT, "Handshake timeout"] as const;
+
+/** Only an auth refusal closes 4001/4003: a client reads those as terminal and refreshes credentials on 4001. */
+function refusalClose(error: { type?: unknown }): readonly [number, string] {
+    if (error.type === "NOT_AUTHORIZED") return [CLOSE_UNAUTHORIZED, "Unauthorized"];
+    if (error.type === "FORBIDDEN") return [CLOSE_FORBIDDEN, "Forbidden"];
+    return INTERNAL_ERROR_CLOSE;
+}
+
 function toUpgrade(req: http.IncomingMessage): GGWsUpgrade {
     const headers: Record<string, string | undefined> = {};
     for (const [k, v] of Object.entries(req.headers)) headers[k] = Array.isArray(v) ? v.join(", ") : v;
     const url = req.url ?? "";
     return {path: url.split('?')[0], url, headers, remoteAddress: req.socket.remoteAddress};
+}
+
+function inboundUpgrade(upgrade: GGWsUpgrade): GGInboundUpgrade {
+    const offered = upgrade.headers["sec-websocket-protocol"] ?? "";
+    return {headers: upgrade.headers, protocols: offered.split(",").map(p => p.trim()).filter(p => p !== "")};
 }
 
 export interface GGSocketServerConfig<Query> {
@@ -73,7 +90,7 @@ export interface GGSocketServerConfig<Query> {
      * speak the grest-ts handshake. See GGRawSocketContract.customClient.
      */
     customClient?: boolean;
-    /** Subprotocols to echo (customClient); first client-requested match wins. */
+    /** Subprotocols a foreign client may ask for (customClient); the first one offered wins over the plain one. */
     protocols?: readonly string[];
     /** The largest frame a client may send; a bigger one closes its connection (1009). */
     maxFrameBytes: number;
@@ -204,15 +221,14 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
         this.raw = config.raw ?? false;
         this.customClient = config.customClient ?? false;
         this.teardownSpreadMs = config.teardownSpreadMs ?? 0;
-        const protocols = config.protocols;
+        const protocols = config.protocols ?? [];
         this.wss = new WebSocketServer({
             noServer: true,
             maxPayload: config.maxFrameBytes,
-            // Custom (foreign) clients (e.g. noVNC) refuse a connection whose requested
-            // Sec-WebSocket-Protocol isn't echoed. Echo the first offered protocol we allow.
-            ...(protocols && protocols.length
-                ? {handleProtocols: (offered: Set<string>) => protocols.find(p => offered.has(p)) ?? false}
-                : {}),
+            // Never select an arbitrary offered protocol: one may be a credential (GGSocketProtocol). Custom
+            // (foreign) clients (e.g. noVNC) refuse a connection whose requested protocol isn't echoed.
+            handleProtocols: (offered: Set<string>) =>
+                protocols.find(p => offered.has(p)) ?? (offered.has(GG_WS_PROTOCOL) ? GG_WS_PROTOCOL : false),
         });
         this.wss.on('connection', this.scope.wrapWithEnter(this._onConnection));
         attachUpgradeDispatch(http.httpServer, this.path, this.wss);
@@ -300,7 +316,7 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
                         if (!authed.success) {
                             GGLog.warn(this, "REJECTED - upgrade auth failed", (authed as { success: false; error: any }).error);
                             if (GG_METRICS.has()) GGWebSocketMetrics.connections.inc(1, {...connectionLabels, result: 'HANDSHAKE_FAILED'});
-                            ws.close(4001, "Unauthorized");
+                            ws.close(...refusalClose(authed.error));
                             return;
                         }
                         await this.openRawConnection(adapter, context, queryArgs, upgrade, connectionLabels, false);
@@ -317,7 +333,7 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
                     GGLog.warn(this, "REJECTED - handshake failed", (handshakeResult as { success: false; error: any }).error);
                     if (GG_METRICS.has()) GGWebSocketMetrics.connections.inc(1, {...connectionLabels, result: 'HANDSHAKE_FAILED'});
                     adapter.send(Message.create(MessageType.HANDSHAKE_ERR, "", "", (handshakeResult as { success: false; error: any }).error));
-                    ws.close(4001, "Handshake failed");
+                    ws.close(...("timedOut" in handshakeResult ? HANDSHAKE_TIMEOUT_CLOSE : refusalClose(handshakeResult.error)));
                     return;
                 }
 
@@ -366,7 +382,7 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
                 if (GG_METRICS.has()) GGWebSocketMetrics.connections.inc(1, {...connectionLabels, result: 'ERROR'});
                 // Only close if socket is still open (fix #5 - avoid double close)
                 if (ws.readyState === ws.OPEN || ws.readyState === ws.CONNECTING) {
-                    ws.close(4001, "Connection rejected");
+                    ws.close(...INTERNAL_ERROR_CLOSE);
                 }
             }
         });
@@ -384,7 +400,14 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
         cookie: string | undefined
     ): Promise<{ success: true } | { success: false; error: any }> {
         try {
-            const inbound: GGInbound = {headers: upgrade.headers, cookie, query: queryArgs as Record<string, string>, peerAddress: upgrade.remoteAddress, origin: upgrade.headers.origin};
+            const inbound: GGInbound = {
+                headers: upgrade.headers,
+                cookie,
+                query: queryArgs as Record<string, string>,
+                peerAddress: upgrade.remoteAddress,
+                origin: upgrade.headers.origin,
+                upgrade: inboundUpgrade(upgrade),
+            };
             for (const middleware of this.middlewares) middleware.parse?.(inbound);
             try {
                 for (const middleware of this.middlewares) await middleware.process?.();
@@ -486,7 +509,7 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
         queryArgs: Query,
         cookie: string | undefined,
         upgrade: GGWsUpgrade
-    ): Promise<{ success: true } | { success: false; error: any }> {
+    ): Promise<{ success: true } | { success: false; error: any } | { success: false; error: any; timedOut: true }> {
         type HandshakeResult = { success: true } | { success: false; error: any };
         return withTimeout<HandshakeResult>(
             new Promise<HandshakeResult>((resolve) => {
@@ -504,7 +527,8 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
                                     cookie,
                                     query: queryArgs as Record<string, string>,
                                     peerAddress: upgrade.remoteAddress,
-                                    origin: upgrade.headers.origin
+                                    origin: upgrade.headers.origin,
+                                    upgrade: inboundUpgrade(upgrade),
                                 };
                                 for (const middleware of this.middlewares) middleware.parse?.(inbound);
                                 // Drop ephemeral raw credentials before the connection opens (and even
@@ -530,9 +554,10 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
             }),
             5000,
             'Handshake timeout'
-        ).catch((error): { success: false; error: any } => ({
+        ).catch((error): { success: false; error: any; timedOut: true } => ({
             success: false,
-            error: {message: error.message || 'Handshake timeout'}
+            error: {message: error.message || 'Handshake timeout'},
+            timedOut: true,
         }));
     }
 }

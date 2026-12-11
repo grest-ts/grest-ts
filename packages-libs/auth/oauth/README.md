@@ -77,6 +77,11 @@ oauth.mount(httpServer)                            // /oauth/* + /.well-known/* 
 oauth.protect(httpServer, mcp, "/mcp", handleMcp)  // /mcp and /mcp/*: 401 + resource metadata, then your handler
 ```
 
+`resources` may also be a function, read once on the first OAuth request, for resources that come from config
+(e.g. one per API a deployment lists): config isn't readable at compose time. Its audiences are checked then;
+an array is checked by the constructor. Several resources can't share a token kind told apart by resource URL
+alone: a wire verifies only the kind's audience, so each API needs its own.
+
 `claims` works like the `resolve` callback of `GGAuthRefreshToken.refresh`: role changes apply on
 the next refresh, and a deleted or deactivated user's OAuth session ends there.
 
@@ -98,8 +103,10 @@ sign-in, check it and send the user through `authorize({prompt: "login"})`. Toke
 subject token's `auth_time`.
 
 `clients` sets who may get tokens for a resource: `"any"` (the default: every client that signs a
-user in), `"firstParty"` (only `firstPartyClients`) or `"service"` (only service clients, below). A
-service client gets no other resource.
+user in), `"firstParty"` (only `firstPartyClients`), `"service"` (only service clients, below), or a
+function of the client id, read on every request: only the first-party clients it accepts (e.g. the UIs
+config lists for this API). A service client gets no other resource. A client that names no resource
+gets the first one it may use.
 
 **Signing.** Each resource's token is signed through its own `accessToken.signer`. oidc-provider
 can only sign with key material it holds, so it signs with a per-process placeholder and the token
@@ -141,7 +148,8 @@ const ledger = LedgerApi.createClient({wires: [{wire: SERVICE_TOKEN_WIRE, value:
 ```
 
 **Resource server only.** A service that accepts the tokens but doesn't run the authorization server
-uses `GGOAuthResourceServer({authorizationServer, resources})`: `mount` serves each resource's RFC 9728
+uses `GGOAuthResourceServer({authorizationServer, resources})` (`resources` an array, or a function read on every
+use): `mount` serves each resource's RFC 9728
 metadata and `protect` answers a missing or invalid token with the discovery challenge. Define each resource
 as the authorization server does (same `resource`, `scopes` and `subPaths`). Its resources'
 `accessToken` only verifies: a `GGAuthAccessToken` on a `JwksVerifier` (from `@grest-ts/auth`) reading
@@ -404,8 +412,8 @@ api.createClient({wires: [{wire: USER_TOKEN_WIRE, value: () => tokens.accessToke
 
 ## Notes
 
-- The issuer, first-party clients, keys and resources are handed to oidc-provider when the first
-  OAuth request arrives. Changing them takes a restart; `allowedUrlPrefixes` is read on every fetch.
+- The issuer, first-party clients, keys and resources (also when given as functions) are handed to
+  oidc-provider when the first OAuth request arrives. Changing them takes a restart; `allowedUrlPrefixes` is read on every fetch.
 - Sign-in happens on the issuer's origin: a login ticket always points there (request hosts are
   client-controlled). A flow reached on another origin of the server (e.g. localhost behind a router)
   works only in browsers that send `Sec-Fetch-Site`.
