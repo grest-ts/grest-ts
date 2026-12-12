@@ -1,7 +1,7 @@
 import type {GGContractApiDefinition, GGContractClass, GGContractMethod} from "@grest-ts/schema";
 import type {GGMcpEndpoint} from "./GGMcpEndpoint";
 
-/** How a method is shown to the model. Each field is the MCP tool annotation of the same name. */
+/** How a method is shown to the model: `title` and `readOnly` to `openWorld` are its MCP tool annotations. */
 export interface GGMcpToolOptions {
     title?: string
     /** In place of the contract's description. */
@@ -10,6 +10,8 @@ export interface GGMcpToolOptions {
     destructive?: boolean
     idempotent?: boolean
     openWorld?: boolean
+    /** False leaves it out of tools/list, still called by its name: a tool for another service, not for the model. */
+    listed?: boolean
 }
 
 /** A method served as a tool, in a GGMcpSchema's `tools`. */

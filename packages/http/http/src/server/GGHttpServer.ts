@@ -75,6 +75,8 @@ export interface GGHttpServerAdapterConfig {
     socketFd?: number;
     /** Connections past this many open ones are closed as they arrive. Default: unlimited. */
     maxConnections?: number;
+    /** false: nothing on this server is announced to service discovery; clients reach it only by its own URL. Default: true. */
+    discoverable?: boolean;
     /**
      * Cross-origin policy. Omitted (default) keeps the permissive
      * `Access-Control-Allow-Origin: *` with no credentials — backward compatible.
@@ -108,6 +110,9 @@ export class GGHttpServer {
     private readonly configuredSocketPath?: string;
     private readonly socketMode?: number;
     private readonly socketFd?: number;
+    /** Whether service discovery can route to this server: not when configured so, nor on a `socketPath` or `socketFd`,
+     *  which have no port. */
+    public readonly discoverable: boolean;
     private boundSocket: GGBoundUnixSocket | undefined;
     private readonly cors?: GGCorsConfig;
     private readonly drainTimeoutMs: number;
@@ -152,6 +157,7 @@ export class GGHttpServer {
         this.configuredSocketPath = config?.socketPath;
         this.socketMode = config?.socketMode;
         this.socketFd = config?.socketFd;
+        this.discoverable = (config?.discoverable ?? true) && config?.socketPath === undefined && config?.socketFd === undefined;
         this.cors = config?.cors;
         this.drainTimeoutMs = config?.drainTimeoutMs ?? 3000;
 
@@ -279,11 +285,6 @@ export class GGHttpServer {
     /** The unix socket path the server listens on instead of a port, if configured. */
     get socketPath(): string | undefined {
         return this.configuredSocketPath;
-    }
-
-    /** Whether service discovery can route to this server: false on a `socketPath` or `socketFd`, which have no port. */
-    get discoverable(): boolean {
-        return this.configuredSocketPath === undefined && this.socketFd === undefined;
     }
 
     get protocol(): "http" | "https" {

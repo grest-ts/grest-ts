@@ -1,27 +1,68 @@
 import type {GGOutbound} from "@grest-ts/context";
-import {applyOutboundWires, discoveryUrlResolver, nodeDefaultTransport} from "@grest-ts/http";
-import {ERROR, GGContractExecutor, type GGContractMethod, OK, SERVER_ERROR} from "@grest-ts/schema";
-import type {GGMcpEndpoint} from "../src/schema/GGMcpEndpoint";
-import {errorJsonOf, type GGMcpDiscovery, type GGMcpListedTool, type GGMcpShownError, MCP_PROTOCOL_VERSION, mcpDiscoveryApi, UNKNOWN_TOOL_KEY} from "../src/server/GGMcpServer";
+import {applyOutboundWires, discoveryUrlResolver, expandWireAlternatives, nodeDefaultTransport, withWireValues, type GGHttpClientWire} from "@grest-ts/http";
+import {
+    ERROR,
+    type ERROR_JSON,
+    GGContractExecutor,
+    GGPromise,
+    OK,
+    SERVER_ERROR,
+    type GGContractApiDefinition,
+    type GGContractClient,
+    type GGContractMethod,
+} from "@grest-ts/schema";
+import type {GGMcpEndpoint} from "../schema/GGMcpEndpoint";
+import {GGMcpSchema, type GGMcpEntries, type GGMcpToolMethods} from "../schema/GGMcpSchema";
+import {errorJsonOf, type GGMcpDiscovery, type GGMcpListedTool, type GGMcpShownError, MCP_PROTOCOL_VERSION, mcpDiscoveryApi, UNKNOWN_TOOL_KEY} from "../server/GGMcpServer";
 
 /** The endpoint has no tool of that name. */
 export const MCP_UNKNOWN_TOOL = ERROR.define("MCP_UNKNOWN_TOOL", 404);
-/** The test cancelled the call: its stream was closed before the result. */
+/** The caller cancelled the call: its stream was closed before the result. */
 export const MCP_CANCELLED = ERROR.define("MCP_CANCELLED", 499);
 
 export interface GGMcpRequestOptions {
+    /** The server's base URL; default: service discovery. */
+    url?: string
+    /** Under the endpoint's path: `work` posts to `/mcp/work`. */
+    subPath?: string
+    /** In ms; default 15 s. A held call (one that waits for something) needs more. */
+    timeout?: number
     /** Sends a progress token; called with each `notifications/progress`. */
     onProgress?: (progress: number, total?: number) => void
     /** Closes the stream: the server aborts the call's GGCall.signal. */
     signal?: AbortSignal
-    /** Under the endpoint's path: `work` posts to `/mcp/work`. */
-    subPath?: string
+    /** Wire values attached to the request, as `GGHttpClientConfig.wires`; else the endpoint's wires read the context. */
+    wires?: GGHttpClientWire[]
 }
+
+export type GGMcpClientConfig = Omit<GGMcpRequestOptions, "onProgress" | "signal">
+
+/** A schema's tools as a client: only the methods it serves, typed as their contract methods. */
+export type GGMcpClient<TContract extends GGContractApiDefinition, TEntries> = GGContractClient<Pick<TContract, GGMcpToolMethods<TEntries> & keyof TContract>>
+
+declare module "../schema/GGMcpSchema" {
+    interface GGMcpSchema<TContract extends GGContractApiDefinition, TEntries extends GGMcpEntries<TContract>> {
+        /** Calls the schema's tools on its endpoint over MCP, as another service or a gateway does. Node only. */
+        createClient(config?: GGMcpClientConfig): GGMcpClient<TContract, TEntries>
+    }
+}
+
+GGMcpSchema.prototype.createClient = function (this: GGMcpSchema, config: GGMcpClientConfig = {}) {
+    for (const {wire} of config.wires ?? []) {
+        if (!expandWireAlternatives(this.endpoint.use).includes(wire)) {
+            throw new Error(`Wire "${wire.name}" is not used by MCP ${this.name}, so its value would never be sent.`);
+        }
+    }
+    const client: Record<string, (data?: unknown) => GGPromise<unknown, ERROR<string, unknown>>> = {};
+    for (const tool of this.tools) {
+        client[tool.method] = data => new GGPromise(callMcpTool(this.endpoint, tool.name, data, tool.def, config));
+    }
+    return client as GGMcpClient<GGContractApiDefinition, GGMcpEntries<GGContractApiDefinition>>;
+};
 
 type JsonObject = Record<string, unknown>
 
-/** As GGHttpSchema's createClient: a call that hangs fails, rather than the test timing out. */
-const TIMEOUT_MS = 15_000;
+const DEFAULT_TIMEOUT_MS = 15_000;
 
 interface RpcError {
     code: number
@@ -46,15 +87,18 @@ export async function callMcpTool(
     try {
         const result = await mcpRequest<ToolResult>(endpoint, "tools/call", {name, arguments: args}, options);
         const text = result.content[0]?.text ?? "";
+        let response: OK<unknown> | ERROR_JSON;
         if (result.isError) {
-            const json = errorJsonOf(JSON.parse(text) as GGMcpShownError);
-            return def ? GGContractExecutor.createErrorObj(json, def.errors) : ERROR.fromJson(json);
+            response = errorJsonOf(JSON.parse(text) as GGMcpShownError);
+        } else {
+            // `OK` (unquoted, so no string success) is a method without one.
+            const data = result.structuredContent ?? (text === "OK" ? undefined : JSON.parse(text));
+            // The server writes an optional success's undefined as null, which HTTP's client reads as undefined.
+            const success = def?.success;
+            response = {success: true, type: "OK", data: data === null && success?.def.optional && !success.def.nullable ? undefined : data};
         }
-        // `OK` (unquoted, so no string success) is a method without one.
-        const data = result.structuredContent ?? (text === "OK" ? undefined : JSON.parse(text));
-        // The server writes an optional success's undefined as null, which HTTP's client reads as undefined.
-        const success = def?.success;
-        return {success: true, type: "OK", data: data === null && success?.def.optional && !success.def.nullable ? undefined : data};
+        if (def) return GGContractExecutor.toContractResult(def, response, true);
+        return response.success ? response : ERROR.fromJson(response);
     } catch (error: unknown) {
         return ERROR.fromUnknown(error);
     }
@@ -77,9 +121,9 @@ export async function listMcpTools(endpoint: GGMcpEndpoint, options: GGMcpReques
     return tools;
 }
 
-/** One JSON-RPC request to the endpoint, as the test's caller: its result, or a thrown ERROR. */
+/** One JSON-RPC request to the endpoint: its result, or a thrown ERROR. */
 async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: JsonObject, options: GGMcpRequestOptions): Promise<T> {
-    const baseUrl = await discoveryUrlResolver(mcpDiscoveryApi(endpoint));
+    const baseUrl = options.url ?? await discoveryUrlResolver(mcpDiscoveryApi(endpoint));
     const outbound: GGOutbound = {
         headers: {
             "content-type": "application/json",
@@ -89,13 +133,14 @@ async function mcpRequest<T>(endpoint: GGMcpEndpoint, method: string, params: Js
         },
     };
     if (method === "tools/call") outbound.headers["mcp-name"] = headerValue(String(params.name));
-    const connectionSettings = await applyOutboundWires(endpoint.use, outbound);
+    const connectionSettings = await withWireValues(options.wires, () => applyOutboundWires(endpoint.use, outbound));
     const meta = {
         "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
         "io.modelcontextprotocol/clientCapabilities": {},
         ...options.onProgress ? {progressToken: 1} : {},
     };
-    const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS);
+    const timeout = AbortSignal.timeout(options.timeout ?? DEFAULT_TIMEOUT_MS);
+    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
     let status: number;
     let message: JsonObject;
     try {
