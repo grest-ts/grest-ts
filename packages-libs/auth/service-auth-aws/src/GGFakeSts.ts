@@ -111,8 +111,10 @@ async function answerFor(request: IncomingMessage, body: string): Promise<Answer
     if (!auth || auth.region !== region || auth.service !== "sts") return denied("Malformed or misdirected signature")
     if (!auth.accessKeyId.startsWith(KEY_PREFIX)) return {status: 403, body: {Error: {Code: "InvalidClientTokenId"}}}
     const identity = GGFakeSts.identityFor(auth.accessKeyId.slice(KEY_PREFIX.length))
+    // No expiry check, unlike STS: a test's fake clock doesn't reach this process, and a verifier refuses old
+    // signatures itself, by its own clock.
     const at = parseAmzDate(amzDate)
-    if (at === undefined || Math.abs(Date.now() - at) > 15 * 60_000) return denied("Signature expired")
+    if (at === undefined) return denied("Malformed x-amz-date")
 
     // Re-sign what arrived with the identity's secret: the same signature means the caller signed this very request.
     const expected = await signIdentity(
