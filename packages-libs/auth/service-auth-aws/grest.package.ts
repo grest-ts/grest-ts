@@ -6,6 +6,9 @@ definePackage({
     keywords: ["auth", "service-to-service", "aws", "iam", "sts", "internal-api"],
     targets: {node: true, browser: true},
     publishToNpm: true,
+    customExports: {
+        "./fake-sts-setup": "./src/fakeStsSetup.ts"
+    },
     hasTests: true,
     dependencies: {
         "@aws-sdk/credential-provider-node": "^3.972.0",

@@ -81,18 +81,21 @@ with `SERVER_ERROR`, and the caller may retry.
 
 ## 4. Local dev and tests
 
-`GGFakeSts` answers `GetCallerIdentity` for fake credentials, and checks each signature as STS does:
+`GGFakeSts` answers `GetCallerIdentity` for the fake credentials of any role, and checks each signature as STS does.
+`GGFakeSts.local(role, callers?)` gives a service's identity values on it: sign as `role`, admit `callers`
+(role → caller name):
 
 ```ts
-const hub = GGFakeSts.identityFor("hub-role")   // fixed fake keys, its session ARN and its roleArn
-const sts = await GGFakeSts.start({region: "eu-local-1", identities: [hub]})
-// each service: identity/sts = {region: "eu-local-1", endpoint: sts.endpoint},
-// the caller's identity/credentials = {accessKeyId: hub.accessKeyId, secretAccessKey: hub.secretAccessKey},
-// the receiver's identity/callers = {[hub.roleArn]: "hub"}
+// local config
+identity: GGFakeSts.local("fleet", {"hub-role": "hub"}),
+// a test client outside any runtime
+const hub = new GGServiceIdentity(GGFakeSts.local("hub-role"))
+FleetApi.createClient({wires: [hub.attach(FLEET_IDENTITY)]})
 ```
 
-Start it before the runtimes compose: their config names its endpoint. A test client outside any runtime takes
-fixed values instead of a config: `new GGServiceIdentity({sts, credentials}).attach(FLEET_IDENTITY)`.
+`local` names the fake at `GG_FAKE_STS` (`GGFakeSts.ENDPOINT_ENV`), default `http://localhost:4599/`. Local dev
+starts one there (`GGFakeSts.start({port: 4599})`); tests add `"@grest-ts/service-auth-aws/fake-sts-setup"` to
+vitest's `globalSetup`, which starts one on a free port and sets the variable before the workers start.
 [`examples/grest-test/test/service-identity.test.ts`](../../../examples/grest-test/test/service-identity.test.ts)
 covers both halves end to end.
 
@@ -105,4 +108,6 @@ covers both halves end to end.
 - `attach(wire)` → a `GGHttpClientWire` that signs each call for the wire's audience.
 - `sign(audience)` / `callerOf(header, audience)`: the two halves, for a transport other than HTTP.
 
-`GGServiceIdentityConfig(name = "identity")`, `GG_SERVICE_CALLER`, `GGFakeSts.start(options)` → `{endpoint, requests, close()}`, `GGFakeSts.identityFor(role, account?)`.
+`GGServiceIdentityConfig(name = "identity")`, `GG_SERVICE_CALLER`, `GGFakeSts.start({port?, host?})` →
+`{endpoint, requests, close()}`, `GGFakeSts.local(role, callers?)`, `GGFakeSts.identityFor(role)` (its fake keys,
+session ARN and `roleArn`).

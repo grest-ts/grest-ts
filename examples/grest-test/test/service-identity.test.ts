@@ -2,7 +2,7 @@ import {callOn, GGTest} from "@grest-ts/testkit"
 import {GGContext} from "@grest-ts/context"
 import {NOT_AUTHORIZED} from "@grest-ts/schema"
 import {GGFakeSts} from "@grest-ts/service-auth-aws"
-import {FAKE_STS_ENV, IDENTITIES, ServiceIdentityRuntime, STS_REGION} from "../src/ServiceIdentityRuntime"
+import {ServiceIdentityRuntime} from "../src/ServiceIdentityRuntime"
 import {ServiceIdentityApi, ServiceIdentityCallerApi, TARGET_WIRE} from "../src/api/ServiceIdentityApi"
 
 function presenting(header: string): GGContext {
@@ -12,8 +12,8 @@ function presenting(header: string): GGContext {
 }
 
 // Before the runtime composes: its config names this endpoint.
-const sts = await GGFakeSts.start({identities: Object.values(IDENTITIES), region: STS_REGION})
-process.env[FAKE_STS_ENV] = sts.endpoint
+const sts = await GGFakeSts.start()
+process.env[GGFakeSts.ENDPOINT_ENV] = sts.endpoint
 
 describe("GGServiceIdentity", () => {
 

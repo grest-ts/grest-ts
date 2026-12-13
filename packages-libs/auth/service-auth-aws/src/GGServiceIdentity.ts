@@ -6,10 +6,9 @@ import type {GGHttpClientWire, GGWireHandlerRegistration} from "@grest-ts/http"
 import {GGLog} from "@grest-ts/logger"
 import {IsObject, IsRecord, IsString, NOT_AUTHORIZED} from "@grest-ts/schema"
 import type {AwsCredentialIdentity, AwsCredentialIdentityProvider} from "@smithy/types"
-import {GGServiceIdentityWire} from "./GGServiceIdentityWire"
+import {GGServiceIdentityWire, SERVICE_IDENTITY_HEADER as HEADER} from "./GGServiceIdentityWire"
 import {identityProblem, parseAmzDate, principalArn, signIdentity, STS_BODY, stsRequestHeaders, stsUrl, type SignedIdentity, type StsHost} from "./sts"
 
-const HEADER = "x-gg-service-identity"
 const MINUTE = 60_000
 // STS accepts a signature for 15 minutes; a caller re-signs well before, a verifier trusts one no longer.
 const RESIGN_AFTER_MS = 5 * MINUTE
@@ -19,7 +18,7 @@ const STS_TIMEOUT_MS = 5_000
 const MAX_CACHED = 10_000
 
 const IsStsHost = IsObject({region: IsString.nonEmpty, endpoint: IsString.orUndefined})
-const IsCredentials = IsObject({accessKeyId: IsString.orUndefined, secretAccessKey: IsString.orUndefined})
+const IsCredentials = IsObject({accessKeyId: IsString, secretAccessKey: IsString})
 const IsSignedIdentity = IsObject({authorization: IsString, amzDate: IsString, securityToken: IsString.orUndefined})
 
 /** The caller of the current request, by its `callers` name, once a service-identity wire verified it. */
@@ -67,7 +66,7 @@ export interface GGServiceIdentityValues {
 }
 
 interface Signed {
-    value: string
+    value: Promise<string>
     at: number
 }
 
@@ -83,16 +82,24 @@ interface Verified {
  */
 export class GGServiceIdentity {
 
-    readonly #values: () => GGServiceIdentityValues
+    readonly #sts: () => typeof IsStsHost.infer
+    readonly #fixedCredentials: () => typeof IsCredentials.infer | undefined
+    readonly #callers: () => Record<string, string> | undefined
     readonly #signed = new Map<string, Signed>()
     readonly #verified = new Map<string, Verified>()
     #provider: AwsCredentialIdentityProvider | undefined
 
     /** Reads `config` on each use, so it may be built before the config store is live. */
     constructor(config: GGServiceIdentityConfig | GGServiceIdentityValues) {
-        this.#values = config instanceof GGServiceIdentityConfig
-            ? () => ({sts: config.sts.get(), credentials: config.credentials.reveal(), callers: config.callers.get()})
-            : () => config
+        if (config instanceof GGServiceIdentityConfig) {
+            this.#sts = () => config.sts.get()
+            this.#fixedCredentials = () => config.credentials.reveal()
+            this.#callers = () => config.callers.get()
+        } else {
+            this.#sts = () => config.sts
+            this.#fixedCredentials = () => config.credentials
+            this.#callers = () => config.callers
+        }
     }
 
     /** For a client's `wires`: signs each call as this service, for the wire's audience. */
@@ -112,20 +119,25 @@ export class GGServiceIdentity {
     }
 
     /** This service's signed identity for `audience`, as the header carries it. */
-    public async sign(audience: string): Promise<string> {
+    public sign(audience: string): Promise<string> {
         const cached = this.#signed.get(audience)
         if (cached && Date.now() - cached.at < RESIGN_AFTER_MS) return cached.value
         const at = Date.now()
-        const identity = await signIdentity(this.#values().sts, await this.#credentials(), audience, new Date(at))
-        const value = Buffer.from(JSON.stringify(identity)).toString("base64url")
-        this.#signed.set(audience, {value, at})
+        const value = this.#credentials()
+            .then(credentials => signIdentity(this.#sts(), credentials, audience, new Date(at)))
+            .then(identity => Buffer.from(JSON.stringify(identity)).toString("base64url"))
+        const entry = {value, at}
+        this.#signed.set(audience, entry)
+        value.catch(() => {
+            if (this.#signed.get(audience) === entry) this.#signed.delete(audience)
+        })
         return value
     }
 
     /** The caller name of a signed identity sent to `audience`. Throws NOT_AUTHORIZED for anything STS or `callers` refuse. */
     public async callerOf(header: string, audience: string): Promise<string> {
         const principal = await this.#principalOf(header, audience)
-        const callers = this.#values().callers ?? {}
+        const callers = this.#callers() ?? {}
         const name = Object.hasOwn(callers, principal) ? callers[principal] : undefined
         if (name === undefined) {
             GGLog.warn("GGServiceIdentity", "Call from a role that isn't a caller", {audience, principal})
@@ -135,10 +147,8 @@ export class GGServiceIdentity {
     }
 
     async #credentials(): Promise<AwsCredentialIdentity> {
-        const fixed = this.#values().credentials
-        if (fixed?.accessKeyId && fixed.secretAccessKey) {
-            return {accessKeyId: fixed.accessKeyId, secretAccessKey: fixed.secretAccessKey}
-        }
+        const fixed = this.#fixedCredentials()
+        if (fixed) return fixed
         this.#provider ??= defaultProvider()
         return this.#provider()
     }
@@ -153,7 +163,7 @@ export class GGServiceIdentity {
         if (signedAt === undefined || now - signedAt > ACCEPT_FOR_MS || signedAt - now > FUTURE_SKEW_MS) {
             throw refuse(audience, "signature too old or from the future")
         }
-        const sts = this.#values().sts
+        const sts = this.#sts()
         const problem = identityProblem(identity, sts.region)
         if (problem) throw refuse(audience, problem)
 
@@ -166,7 +176,10 @@ export class GGServiceIdentity {
     #remember(key: string, entry: Verified, now: number): void {
         if (this.#verified.size >= MAX_CACHED) {
             for (const [k, v] of this.#verified) if (v.until <= now) this.#verified.delete(k)
-            if (this.#verified.size >= MAX_CACHED) this.#verified.clear()
+            for (const oldest of this.#verified.keys()) {
+                if (this.#verified.size < MAX_CACHED) break
+                this.#verified.delete(oldest)
+            }
         }
         this.#verified.set(key, entry)
     }

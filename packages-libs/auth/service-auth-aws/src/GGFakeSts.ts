@@ -1,47 +1,65 @@
 import {createServer, type IncomingMessage, type Server} from "node:http"
 import type {AddressInfo} from "node:net"
+import type {GGServiceIdentityValues} from "./GGServiceIdentity"
 import {AUDIENCE_HEADER, parseAmzDate, parseAuthorization, signIdentity, STS_BODY} from "./sts"
 
-/** An identity the fake answers for: credentials a service signs with, and the ARN STS would return for them. */
+const KEY_PREFIX = "fake-"
+const ACCOUNT = "000000000000"
+
+/** A role's fake credentials, the session ARN the fake answers with for them, and the role ARN `callers` names. */
 export interface GGFakeStsIdentity {
     accessKeyId: string
     secretAccessKey: string
-    /** E.g. `arn:aws:sts::000000000000:assumed-role/hub-role/i-local`. */
     arn: string
+    roleArn: string
 }
 
 export interface GGFakeStsOptions {
-    identities: readonly GGFakeStsIdentity[]
-    region: string
-    /** Default: a free port on 127.0.0.1. */
+    /** Default: a free port. */
     port?: number
+    /** Default: 127.0.0.1. */
     host?: string
 }
 
 /**
- * A local STS that answers `GetCallerIdentity` for known fake credentials, for local dev and tests. It checks each
- * signature as STS does, so a wrong audience, body or region fails here too. Never point a deployment at it.
+ * A local STS that answers `GetCallerIdentity` for the fake credentials of any role (`identityFor`), for local dev
+ * and tests. It checks each signature as STS does, so a wrong audience, body or region fails here too. Never point a
+ * deployment at it.
  */
 export class GGFakeSts {
 
-    /** Deterministic fake credentials for `role`, the session ARN the fake answers with, and the role ARN `callers` names. */
-    public static identityFor(role: string, account = "000000000000"): GGFakeStsIdentity & {roleArn: string} {
+    public static readonly REGION = "eu-local-1"
+    /** The fake's endpoint for `local()`; unset: http://localhost:4599/. `setup` (`./fake-sts-setup`) sets it. */
+    public static readonly ENDPOINT_ENV = "GG_FAKE_STS"
+
+    /** Deterministic fake credentials for `role`: the fake knows them without being told. */
+    public static identityFor(role: string): GGFakeStsIdentity {
         return {
-            accessKeyId: `AKIAFAKE${role.toUpperCase().replace(/[^A-Z0-9]/g, "")}`,
+            accessKeyId: `${KEY_PREFIX}${role}`,
             secretAccessKey: `fake-${role}-secret`,
-            arn: `arn:aws:sts::${account}:assumed-role/${role}/fake`,
-            roleArn: `arn:aws:iam::${account}:role/${role}`,
+            arn: `arn:aws:sts::${ACCOUNT}:assumed-role/${role}/fake`,
+            roleArn: `arn:aws:iam::${ACCOUNT}:role/${role}`,
         }
     }
 
-    /** Starts it; `endpoint` is what both callers' and receivers' `sts.endpoint` must name. */
-    public static async start(options: GGFakeStsOptions): Promise<GGFakeSts> {
-        const byKey = new Map(options.identities.map(i => [i.accessKeyId, i]))
+    /** Identity values for local dev and tests: sign as `role` on the fake at `ENDPOINT_ENV`, and admit `callers`
+     *  (role → caller name). */
+    public static local(role: string, callers: Record<string, string> = {}): GGServiceIdentityValues {
+        const {accessKeyId, secretAccessKey} = GGFakeSts.identityFor(role)
+        return {
+            sts: {region: GGFakeSts.REGION, endpoint: process.env[GGFakeSts.ENDPOINT_ENV] ?? "http://localhost:4599/"},
+            credentials: {accessKeyId, secretAccessKey},
+            callers: Object.fromEntries(Object.entries(callers).map(([r, name]) => [GGFakeSts.identityFor(r).roleArn, name])),
+        }
+    }
+
+    /** Starts it in `REGION`; `endpoint` is what both callers' and receivers' `sts.endpoint` must name. */
+    public static async start(options: GGFakeStsOptions = {}): Promise<GGFakeSts> {
         let fake: GGFakeSts | undefined
         const server = createServer((request, response) => {
             if (fake) fake.requests++
             readBody(request).then(async body => {
-                const answer = await answerFor(request, body, byKey, options.region)
+                const answer = await answerFor(request, body)
                 response.writeHead(answer.status, {"content-type": "application/json"})
                 response.end(JSON.stringify(answer.body))
             }).catch((err: unknown) => {
@@ -80,7 +98,8 @@ interface Answer {
 
 const denied = (message: string): Answer => ({status: 403, body: {Error: {Code: "SignatureDoesNotMatch", Message: message}}})
 
-async function answerFor(request: IncomingMessage, body: string, byKey: Map<string, GGFakeStsIdentity>, region: string): Promise<Answer> {
+async function answerFor(request: IncomingMessage, body: string): Promise<Answer> {
+    const region = GGFakeSts.REGION
     if (request.method !== "POST" || body !== STS_BODY) return {status: 400, body: {Error: {Code: "InvalidAction"}}}
     const header = (name: string): string | undefined => {
         const value = request.headers[name]
@@ -90,20 +109,20 @@ async function answerFor(request: IncomingMessage, body: string, byKey: Map<stri
     const amzDate = header("x-amz-date") ?? ""
     const auth = parseAuthorization(authorization)
     if (!auth || auth.region !== region || auth.service !== "sts") return denied("Malformed or misdirected signature")
-    const identity = byKey.get(auth.accessKeyId)
-    if (!identity) return {status: 403, body: {Error: {Code: "InvalidClientTokenId"}}}
+    if (!auth.accessKeyId.startsWith(KEY_PREFIX)) return {status: 403, body: {Error: {Code: "InvalidClientTokenId"}}}
+    const identity = GGFakeSts.identityFor(auth.accessKeyId.slice(KEY_PREFIX.length))
     const at = parseAmzDate(amzDate)
     if (at === undefined || Math.abs(Date.now() - at) > 15 * 60_000) return denied("Signature expired")
 
     // Re-sign what arrived with the identity's secret: the same signature means the caller signed this very request.
     const expected = await signIdentity(
         {region, endpoint: `http://${header("host") ?? ""}/`},
-        {accessKeyId: identity.accessKeyId, secretAccessKey: identity.secretAccessKey},
+        identity,
         header(AUDIENCE_HEADER) ?? "",
         new Date(at),
     )
     if (expected.authorization !== authorization) return denied("The request signature does not match")
-    return {status: 200, body: {GetCallerIdentityResponse: {GetCallerIdentityResult: {Arn: identity.arn, Account: identity.arn.split(":")[4]}}}}
+    return {status: 200, body: {GetCallerIdentityResponse: {GetCallerIdentityResult: {Arn: identity.arn, Account: ACCOUNT}}}}
 }
 
 function readBody(request: IncomingMessage): Promise<string> {

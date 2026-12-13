@@ -101,7 +101,7 @@ covers both halves end to end.
 `GGServiceIdentityWire(audience, name?)` (node and browser): the header wire of an internal API.
 
 `GGServiceIdentity(config | values)` (node only), one per runtime, or with fixed `{sts, credentials?, callers?}`:
-- `verify(wire, allow)`: the wire's server half; refuses callers not named in `allow`.
+- `verify(wire, allow?)`: the wire's server half; refuses callers not named in `allow`, or, without it, not in `callers`.
 - `attach(wire)` → a `GGHttpClientWire` that signs each call for the wire's audience.
 - `sign(audience)` / `callerOf(header, audience)`: the two halves, for a transport other than HTTP.
 
