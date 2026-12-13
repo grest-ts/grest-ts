@@ -59,6 +59,13 @@ interface VerifyDeps {
     allow: readonly string[]
 }
 
+/** Fixed identity values, for a client outside any runtime (a test's). */
+export interface GGServiceIdentityValues {
+    sts: typeof IsStsHost.infer
+    credentials?: typeof IsCredentials.infer
+    callers?: Record<string, string>
+}
+
 interface Signed {
     value: string
     at: number
@@ -76,13 +83,16 @@ interface Verified {
  */
 export class GGServiceIdentity {
 
-    readonly #config: GGServiceIdentityConfig
+    readonly #values: () => GGServiceIdentityValues
     readonly #signed = new Map<string, Signed>()
     readonly #verified = new Map<string, Verified>()
     #provider: AwsCredentialIdentityProvider | undefined
 
-    constructor(config: GGServiceIdentityConfig) {
-        this.#config = config
+    /** Reads `config` on each use, so it may be built before the config store is live. */
+    constructor(config: GGServiceIdentityConfig | GGServiceIdentityValues) {
+        this.#values = config instanceof GGServiceIdentityConfig
+            ? () => ({sts: config.sts.get(), credentials: config.credentials.reveal(), callers: config.callers.get()})
+            : () => config
     }
 
     /** For a client's `wires`: signs each call as this service, for the wire's audience. */
@@ -105,7 +115,7 @@ export class GGServiceIdentity {
         const cached = this.#signed.get(audience)
         if (cached && Date.now() - cached.at < RESIGN_AFTER_MS) return cached.value
         const at = Date.now()
-        const identity = await signIdentity(this.#config.sts.get(), await this.#credentials(), audience, new Date(at))
+        const identity = await signIdentity(this.#values().sts, await this.#credentials(), audience, new Date(at))
         const value = Buffer.from(JSON.stringify(identity)).toString("base64url")
         this.#signed.set(audience, {value, at})
         return value
@@ -114,7 +124,7 @@ export class GGServiceIdentity {
     /** The caller name of a signed identity sent to `audience`. Throws NOT_AUTHORIZED for anything STS or `callers` refuse. */
     public async callerOf(header: string, audience: string): Promise<string> {
         const principal = await this.#principalOf(header, audience)
-        const callers = this.#config.callers.get() ?? {}
+        const callers = this.#values().callers ?? {}
         const name = Object.hasOwn(callers, principal) ? callers[principal] : undefined
         if (name === undefined) {
             GGLog.warn("GGServiceIdentity", "Call from a role that isn't a caller", {audience, principal})
@@ -124,7 +134,7 @@ export class GGServiceIdentity {
     }
 
     async #credentials(): Promise<AwsCredentialIdentity> {
-        const fixed = this.#config.credentials.reveal()
+        const fixed = this.#values().credentials
         if (fixed?.accessKeyId && fixed.secretAccessKey) {
             return {accessKeyId: fixed.accessKeyId, secretAccessKey: fixed.secretAccessKey}
         }
@@ -142,7 +152,7 @@ export class GGServiceIdentity {
         if (signedAt === undefined || now - signedAt > ACCEPT_FOR_MS || signedAt - now > FUTURE_SKEW_MS) {
             throw refuse(audience, "signature too old or from the future")
         }
-        const sts = this.#config.sts.get()
+        const sts = this.#values().sts
         const problem = identityProblem(identity, sts.region)
         if (problem) throw refuse(audience, problem)
 

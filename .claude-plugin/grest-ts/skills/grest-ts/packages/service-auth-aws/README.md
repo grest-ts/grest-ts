@@ -84,15 +84,15 @@ with `SERVER_ERROR`, and the caller may retry.
 `GGFakeSts` answers `GetCallerIdentity` for fake credentials, and checks each signature as STS does:
 
 ```ts
-const sts = await GGFakeSts.start({
-    region: "eu-local-1",
-    identities: [{accessKeyId: "AKIAHUB", secretAccessKey: "hub-secret", arn: "arn:aws:sts::000000000000:assumed-role/hub-role/local"}],
-})
+const hub = GGFakeSts.identityFor("hub-role")   // fixed fake keys, its session ARN and its roleArn
+const sts = await GGFakeSts.start({region: "eu-local-1", identities: [hub]})
 // each service: identity/sts = {region: "eu-local-1", endpoint: sts.endpoint},
-// the caller's identity/credentials = its fake keys, the receiver's identity/callers = {"arn:aws:iam::000000000000:role/hub-role": "hub"}
+// the caller's identity/credentials = {accessKeyId: hub.accessKeyId, secretAccessKey: hub.secretAccessKey},
+// the receiver's identity/callers = {[hub.roleArn]: "hub"}
 ```
 
-Start it before the runtimes compose: their config names its endpoint.
+Start it before the runtimes compose: their config names its endpoint. A test client outside any runtime takes
+fixed values instead of a config: `new GGServiceIdentity({sts, credentials}).attach(FLEET_IDENTITY)`.
 [`examples/grest-test/test/service-identity.test.ts`](../../../examples/grest-test/test/service-identity.test.ts)
 covers both halves end to end.
 
@@ -100,9 +100,9 @@ covers both halves end to end.
 
 `GGServiceIdentityWire(audience, name?)` (node and browser): the header wire of an internal API.
 
-`GGServiceIdentity` (node only), one per runtime:
+`GGServiceIdentity(config | values)` (node only), one per runtime, or with fixed `{sts, credentials?, callers?}`:
 - `verify(wire, allow)`: the wire's server half; refuses callers not named in `allow`.
 - `attach(wire)` → a `GGHttpClientWire` that signs each call for the wire's audience.
 - `sign(audience)` / `callerOf(header, audience)`: the two halves, for a transport other than HTTP.
 
-`GGServiceIdentityConfig(name = "identity")`, `GG_SERVICE_CALLER`, `GGFakeSts.start(options)` → `{endpoint, requests, close()}`.
+`GGServiceIdentityConfig(name = "identity")`, `GG_SERVICE_CALLER`, `GGFakeSts.start(options)` → `{endpoint, requests, close()}`, `GGFakeSts.identityFor(role, account?)`.

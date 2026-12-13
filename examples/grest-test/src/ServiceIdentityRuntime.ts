@@ -1,20 +1,14 @@
 import {GGConfig, GGConfigLocator, GGConfigStoreLocal, GGResource, GGSecret, createLocalConfig} from "@grest-ts/config"
 import {GGHttp, GGHttpServer} from "@grest-ts/http"
 import {GGRuntime} from "@grest-ts/runtime"
-import {GG_SERVICE_CALLER, GGServiceIdentity, GGServiceIdentityConfig, type GGFakeStsIdentity} from "@grest-ts/service-auth-aws"
+import {GG_SERVICE_CALLER, GGFakeSts, GGServiceIdentity, GGServiceIdentityConfig, type GGFakeStsIdentity} from "@grest-ts/service-auth-aws"
 import {ServiceIdentityAdminApi, ServiceIdentityApi, ServiceIdentityCallerApi, TARGET_ADMIN_WIRE, TARGET_WIRE} from "./api/ServiceIdentityApi"
 
 export const STS_REGION = "eu-test-1"
 /** The fake STS the test starts; its endpoint reaches compose() through this variable. */
 export const FAKE_STS_ENV = "SERVICE_IDENTITY_TEST_STS"
 
-const fake = (role: string): GGFakeStsIdentity => ({
-    accessKeyId: `AKIA${role.toUpperCase()}`,
-    secretAccessKey: `${role}-secret`,
-    arn: `arn:aws:sts::000000000000:assumed-role/${role}-role/i-0123456789`,
-})
-export const IDENTITIES = {hub: fake("hub"), admin: fake("admin"), stranger: fake("stranger")}
-const roleArn = (role: string) => `arn:aws:iam::000000000000:role/${role}-role`
+export const IDENTITIES = {hub: GGFakeSts.identityFor("hub-role"), admin: GGFakeSts.identityFor("admin-role"), stranger: GGFakeSts.identityFor("stranger-role")}
 
 const ServiceIdentityTestConfig = GGConfig.define("/service_identity_test/", () => ({
     target: new GGServiceIdentityConfig("target"),
@@ -33,7 +27,7 @@ export class ServiceIdentityRuntime extends GGRuntime {
         const config = ServiceIdentityTestConfig
         new GGConfigLocator(config)
             .add([GGSecret, GGResource], new GGConfigStoreLocal(config, createLocalConfig(config, {
-                target: {sts, credentials: undefined, callers: {[roleArn("hub")]: "hub", [roleArn("admin")]: "admin"}},
+                target: {sts, credentials: undefined, callers: {[IDENTITIES.hub.roleArn]: "hub", [IDENTITIES.admin.roleArn]: "admin"}},
                 hub: as(IDENTITIES.hub),
                 admin: as(IDENTITIES.admin),
                 stranger: as(IDENTITIES.stranger),

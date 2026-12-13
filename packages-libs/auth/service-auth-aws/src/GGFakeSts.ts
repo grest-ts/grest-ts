@@ -24,6 +24,16 @@ export interface GGFakeStsOptions {
  */
 export class GGFakeSts {
 
+    /** Deterministic fake credentials for `role`, the session ARN the fake answers with, and the role ARN `callers` names. */
+    public static identityFor(role: string, account = "000000000000"): GGFakeStsIdentity & {roleArn: string} {
+        return {
+            accessKeyId: `AKIAFAKE${role.toUpperCase().replace(/[^A-Z0-9]/g, "")}`,
+            secretAccessKey: `fake-${role}-secret`,
+            arn: `arn:aws:sts::${account}:assumed-role/${role}/fake`,
+            roleArn: `arn:aws:iam::${account}:role/${role}`,
+        }
+    }
+
     /** Starts it; `endpoint` is what both callers' and receivers' `sts.endpoint` must name. */
     public static async start(options: GGFakeStsOptions): Promise<GGFakeSts> {
         const byKey = new Map(options.identities.map(i => [i.accessKeyId, i]))
