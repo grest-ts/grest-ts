@@ -7,7 +7,7 @@ import {GGLog} from "@grest-ts/logger"
 import {IsObject, IsRecord, IsString, NOT_AUTHORIZED} from "@grest-ts/schema"
 import type {AwsCredentialIdentity, AwsCredentialIdentityProvider} from "@smithy/types"
 import {GGServiceIdentityWire, SERVICE_IDENTITY_HEADER as HEADER} from "./GGServiceIdentityWire"
-import {identityProblem, parseAmzDate, principalArn, signIdentity, STS_BODY, stsRequestHeaders, stsUrl, type SignedIdentity, type StsHost} from "./sts"
+import {identityProblem, parseAmzDate, principalArn, signIdentity, STS_BODY, stsErrorCode, stsRequestHeaders, stsUrl, type SignedIdentity, type StsHost} from "./sts"
 
 const MINUTE = 60_000
 // STS accepts a signature for 15 minutes; a caller re-signs well before, a verifier trusts one no longer.
@@ -16,6 +16,17 @@ const ACCEPT_FOR_MS = 14 * MINUTE
 const FUTURE_SKEW_MS = 5 * MINUTE
 const STS_TIMEOUT_MS = 5_000
 const MAX_CACHED = 10_000
+// Anyone who reaches a verifying endpoint makes it ask STS: a bound on the asks pending at once.
+const MAX_STS_ASKS = 64
+// What STS answers for a bad signature or credentials; any other error (Throttling, ...) is STS's, and retryable.
+const REFUSALS = new Set([
+    "SignatureDoesNotMatch",
+    "IncompleteSignature",
+    "InvalidClientTokenId",
+    "ExpiredToken",
+    "MissingAuthenticationToken",
+    "AccessDenied",
+])
 
 const IsStsHost = IsObject({region: IsString.nonEmpty, endpoint: IsString.orUndefined})
 const IsCredentials = IsObject({accessKeyId: IsString, secretAccessKey: IsString})
@@ -88,6 +99,7 @@ export class GGServiceIdentity {
     readonly #signed = new Map<string, Signed>()
     readonly #verified = new Map<string, Verified>()
     #provider: AwsCredentialIdentityProvider | undefined
+    #stsAsks = 0
 
     /** Reads `config` on each use, so it may be built before the config store is live. */
     constructor(config: GGServiceIdentityConfig | GGServiceIdentityValues) {
@@ -167,9 +179,14 @@ export class GGServiceIdentity {
         const problem = identityProblem(identity, sts.region)
         if (problem) throw refuse(audience, problem)
 
+        if (this.#stsAsks >= MAX_STS_ASKS) throw new Error(`${MAX_STS_ASKS} signatures already wait on STS`)
+        this.#stsAsks++
         const principal = askSts(sts, identity, audience)
         this.#remember(key, {principal, until: signedAt + ACCEPT_FOR_MS}, now)
-        principal.catch(() => this.#verified.delete(key))
+        principal.then(() => { this.#stsAsks-- }, () => {
+            this.#stsAsks--
+            this.#verified.delete(key)
+        })
         return principal
     }
 
@@ -234,8 +251,11 @@ async function askSts(sts: StsHost, identity: SignedIdentity, audience: string):
         signal: AbortSignal.timeout(STS_TIMEOUT_MS),
     })
     const text = await response.text()
-    if (response.status === 403 || response.status === 400) throw refuse(audience, `STS answered ${response.status}`)
-    if (!response.ok) throw new Error(`STS answered ${response.status}: ${text.slice(0, 200)}`)
+    if (!response.ok) {
+        const code = stsErrorCode(text)
+        if (code !== undefined && REFUSALS.has(code)) throw refuse(audience, `STS answered ${code}`)
+        throw new Error(`STS answered ${response.status}: ${text.slice(0, 200)}`)
+    }
     const answer: unknown = JSON.parse(text)
     if (!IsStsAnswer.is(answer)) throw new Error(`Unexpected STS answer: ${text.slice(0, 200)}`)
     return principalArn(answer.GetCallerIdentityResponse.GetCallerIdentityResult.Arn)

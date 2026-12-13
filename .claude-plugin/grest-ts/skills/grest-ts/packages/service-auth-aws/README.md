@@ -70,8 +70,9 @@ In a handler, `GG_SERVICE_CALLER.get()` is the verified caller's name.
 
 A call is refused with `NOT_AUTHORIZED` when the header is missing or malformed, the signature is older than
 14 minutes, it was signed for another region, service or audience, it signs headers the verifier doesn't send,
-STS rejects it, or the role isn't in `callers` or not allowed on this wire. If STS can't be reached, the call fails
-with `SERVER_ERROR`, and the caller may retry.
+STS rejects it, or the role isn't in `callers` or not allowed on this wire. If STS can't be reached or fails some
+other way (`Throttling`), or 64 signatures already wait on it, the call fails with `SERVER_ERROR`, and the caller may
+retry.
 
 - **Where the signature goes**: always the receiver's own `identity/sts`, never a host the caller names.
 - **Cost**: a caller re-signs each audience every 5 minutes, and a receiver asks STS once per signature, so it makes
@@ -81,18 +82,21 @@ with `SERVER_ERROR`, and the caller may retry.
 
 ## 4. Local dev and tests
 
-`GGFakeSts` answers `GetCallerIdentity` for fake credentials, and checks each signature as STS does:
+`GGFakeSts` answers `GetCallerIdentity` for the fake credentials of any role, and checks each signature as STS does.
+`GGFakeSts.local(role, callers?)` gives a service's identity values on it: sign as `role`, admit `callers`
+(role → caller name):
 
 ```ts
-const hub = GGFakeSts.identityFor("hub-role")   // fixed fake keys, its session ARN and its roleArn
-const sts = await GGFakeSts.start({region: "eu-local-1", identities: [hub]})
-// each service: identity/sts = {region: "eu-local-1", endpoint: sts.endpoint},
-// the caller's identity/credentials = {accessKeyId: hub.accessKeyId, secretAccessKey: hub.secretAccessKey},
-// the receiver's identity/callers = {[hub.roleArn]: "hub"}
+// local config
+identity: GGFakeSts.local("fleet", {"hub-role": "hub"}),
+// a test client outside any runtime
+const hub = new GGServiceIdentity(GGFakeSts.local("hub-role"))
+FleetApi.createClient({wires: [hub.attach(FLEET_IDENTITY)]})
 ```
 
-Start it before the runtimes compose: their config names its endpoint. A test client outside any runtime takes
-fixed values instead of a config: `new GGServiceIdentity({sts, credentials}).attach(FLEET_IDENTITY)`.
+`local` names the fake at `GG_FAKE_STS` (`GGFakeSts.ENDPOINT_ENV`), default `http://localhost:4599/`. Local dev
+starts one there (`GGFakeSts.start({port: 4599})`); tests add `"@grest-ts/service-auth-aws/fake-sts-setup"` to
+vitest's `globalSetup`, which starts one on a free port and sets the variable before the workers start.
 [`examples/grest-test/test/service-identity.test.ts`](../../../examples/grest-test/test/service-identity.test.ts)
 covers both halves end to end.
 
@@ -105,4 +109,6 @@ covers both halves end to end.
 - `attach(wire)` → a `GGHttpClientWire` that signs each call for the wire's audience.
 - `sign(audience)` / `callerOf(header, audience)`: the two halves, for a transport other than HTTP.
 
-`GGServiceIdentityConfig(name = "identity")`, `GG_SERVICE_CALLER`, `GGFakeSts.start(options)` → `{endpoint, requests, close()}`, `GGFakeSts.identityFor(role, account?)`.
+`GGServiceIdentityConfig(name = "identity")`, `GG_SERVICE_CALLER`, `GGFakeSts.start({port?, host?})` →
+`{endpoint, requests, close()}`, `GGFakeSts.local(role, callers?)`, `GGFakeSts.identityFor(role)` (its fake keys,
+session ARN and `roleArn`).

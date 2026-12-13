@@ -72,7 +72,9 @@ export class GGFakeSts {
             server.once("error", reject)
             server.listen(options.port ?? 0, host, resolve)
         })
-        fake = new GGFakeSts(server, `http://${host}:${(server.address() as AddressInfo).port}/`)
+        const port = (server.address() as AddressInfo).port
+        const reachable = host === "::" || host === "0.0.0.0" ? "localhost" : host.includes(":") ? `[${host}]` : host
+        fake = new GGFakeSts(server, `http://${reachable}:${port}/`)
         return fake
     }
 

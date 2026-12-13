@@ -1,4 +1,4 @@
-import {identityProblem, parseAmzDate, principalArn, signIdentity, type SignedIdentity} from "./sts"
+import {identityProblem, parseAmzDate, principalArn, signIdentity, stsErrorCode, type SignedIdentity} from "./sts"
 
 const credentials = {accessKeyId: "AKIAEXAMPLE", secretAccessKey: "secret"}
 const sts = {region: "eu-north-1"}
@@ -81,5 +81,14 @@ describe("principalArn", () => {
 
     test("any other principal stays as it is", () => {
         expect(principalArn("arn:aws:iam::842382860793:user/ci")).toBe("arn:aws:iam::842382860793:user/ci")
+    })
+})
+
+describe("stsErrorCode", () => {
+    test("reads the code of a JSON or an XML error answer", () => {
+        expect(stsErrorCode(`{"Error":{"Code":"Throttling","Message":"Rate exceeded","Type":"Sender"},"RequestId":"r"}`)).toBe("Throttling")
+        expect(stsErrorCode("<ErrorResponse><Error><Type>Sender</Type><Code>SignatureDoesNotMatch</Code></Error></ErrorResponse>"))
+            .toBe("SignatureDoesNotMatch")
+        expect(stsErrorCode("Service Unavailable")).toBeUndefined()
     })
 })

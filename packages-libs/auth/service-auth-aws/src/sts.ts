@@ -136,3 +136,9 @@ export function principalArn(callerArn: string): string {
     const m = ASSUMED_ROLE.exec(callerArn)
     return m ? `arn:${m[1]}:iam::${m[2]}:role/${m[3]}` : callerArn
 }
+
+/** The error code of an STS error answer, JSON (`Accept: application/json`) or XML. */
+export function stsErrorCode(text: string): string | undefined {
+    const json = /"Code"\s*:\s*"([^"]+)"/.exec(text)
+    return json?.[1] ?? /<Code>([^<]+)<\/Code>/.exec(text)?.[1]
+}
