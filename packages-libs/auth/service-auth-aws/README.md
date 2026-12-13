@@ -71,8 +71,10 @@ In a handler, `GG_SERVICE_CALLER.get()` is the verified caller's name.
 A call is refused with `NOT_AUTHORIZED` when the header is missing or malformed, the signature is older than
 14 minutes, it was signed for another region, service or audience, it signs headers the verifier doesn't send,
 STS rejects it, or the role isn't in `callers` or not allowed on this wire. If STS can't be reached or fails some
-other way (`Throttling`), or 64 signatures already wait on it, the call fails with `SERVER_ERROR`, and the caller may
-retry.
+other way (`Throttling`), or 64 signatures from access keys it hasn't verified before already wait on it, the call
+fails with `SERVER_ERROR`, and the caller may retry. A refused signature is remembered like an accepted one, so a replay
+doesn't reach STS. Anyone who reaches a verifying endpoint can make it ask STS: keep internal APIs on a network only
+your services reach.
 
 - **Where the signature goes**: always the receiver's own `identity/sts`, never a host the caller names.
 - **Cost**: a caller re-signs each audience every 5 minutes, and a receiver asks STS once per signature, so it makes

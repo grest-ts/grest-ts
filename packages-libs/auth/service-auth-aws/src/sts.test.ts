@@ -75,12 +75,12 @@ describe("parseAmzDate", () => {
 
 describe("principalArn", () => {
     test("an assumed-role session is its role", () => {
-        expect(principalArn("arn:aws:sts::842382860793:assumed-role/hub-ec2-role/i-0abc")).toBe("arn:aws:iam::842382860793:role/hub-ec2-role")
+        expect(principalArn("arn:aws:sts::123456789012:assumed-role/web-role/i-0abc")).toBe("arn:aws:iam::123456789012:role/web-role")
         expect(principalArn("arn:aws-cn:sts::123456789012:assumed-role/r/s")).toBe("arn:aws-cn:iam::123456789012:role/r")
     })
 
     test("any other principal stays as it is", () => {
-        expect(principalArn("arn:aws:iam::842382860793:user/ci")).toBe("arn:aws:iam::842382860793:user/ci")
+        expect(principalArn("arn:aws:iam::123456789012:user/ci")).toBe("arn:aws:iam::123456789012:user/ci")
     })
 })
 

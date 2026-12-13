@@ -7,7 +7,7 @@ import {GGLog} from "@grest-ts/logger"
 import {IsObject, IsRecord, IsString, NOT_AUTHORIZED} from "@grest-ts/schema"
 import type {AwsCredentialIdentity, AwsCredentialIdentityProvider} from "@smithy/types"
 import {GGServiceIdentityWire, SERVICE_IDENTITY_HEADER as HEADER} from "./GGServiceIdentityWire"
-import {identityProblem, parseAmzDate, principalArn, signIdentity, STS_BODY, stsErrorCode, stsRequestHeaders, stsUrl, type SignedIdentity, type StsHost} from "./sts"
+import {identityProblem, parseAmzDate, parseAuthorization, principalArn, signIdentity, STS_BODY, stsErrorCode, stsRequestHeaders, stsUrl, type SignedIdentity, type StsHost} from "./sts"
 
 const MINUTE = 60_000
 // STS accepts a signature for 15 minutes; a caller re-signs well before, a verifier trusts one no longer.
@@ -16,8 +16,10 @@ const ACCEPT_FOR_MS = 14 * MINUTE
 const FUTURE_SKEW_MS = 5 * MINUTE
 const STS_TIMEOUT_MS = 5_000
 const MAX_CACHED = 10_000
-// Anyone who reaches a verifying endpoint makes it ask STS: a bound on the asks pending at once.
+// Anyone who reaches a verifying endpoint makes it ask STS: a bound on the asks pending at once, which an access key
+// that verified before skips, so a flood of forged signatures can't hold up a known caller's re-sign.
 const MAX_STS_ASKS = 64
+const MAX_KNOWN_KEYS = 1_000
 // What STS answers for a bad signature or credentials; any other error (Throttling, ...) is STS's, and retryable.
 const REFUSALS = new Set([
     "SignatureDoesNotMatch",
@@ -100,6 +102,7 @@ export class GGServiceIdentity {
     readonly #verified = new Map<string, Verified>()
     #provider: AwsCredentialIdentityProvider | undefined
     #stsAsks = 0
+    readonly #knownKeys = new Set<string>()
 
     /** Reads `config` on each use, so it may be built before the config store is live. */
     constructor(config: GGServiceIdentityConfig | GGServiceIdentityValues) {
@@ -179,13 +182,21 @@ export class GGServiceIdentity {
         const problem = identityProblem(identity, sts.region)
         if (problem) throw refuse(audience, problem)
 
-        if (this.#stsAsks >= MAX_STS_ASKS) throw new Error(`${MAX_STS_ASKS} signatures already wait on STS`)
+        const accessKeyId = parseAuthorization(identity.authorization)?.accessKeyId ?? ""
+        if (this.#stsAsks >= MAX_STS_ASKS && !this.#knownKeys.has(accessKeyId)) {
+            throw new Error(`${MAX_STS_ASKS} signatures already wait on STS`)
+        }
         this.#stsAsks++
         const principal = askSts(sts, identity, audience)
+        // A refusal stays cached like an answer, so replaying a forged signature doesn't ask STS again.
         this.#remember(key, {principal, until: signedAt + ACCEPT_FOR_MS}, now)
-        principal.then(() => { this.#stsAsks-- }, () => {
+        principal.then(() => {
             this.#stsAsks--
-            this.#verified.delete(key)
+            if (this.#knownKeys.size >= MAX_KNOWN_KEYS) this.#knownKeys.clear()
+            this.#knownKeys.add(accessKeyId)
+        }, (err: unknown) => {
+            this.#stsAsks--
+            if (!(err instanceof NOT_AUTHORIZED)) this.#verified.delete(key)
         })
         return principal
     }
