@@ -62,14 +62,6 @@ describe("GGServiceIdentity", () => {
         expect(sts.requests).toBe(before)
     })
 
-    test("a refused signature is answered from cache, not STS again", async () => {
-        const header = await callOn(ServiceIdentityCallerApi).hubHeaderForOther()
-        await callOn(ServiceIdentityApi, presenting(header)).whoAmI().toBeError(NOT_AUTHORIZED)
-        const before = sts.requests
-        await callOn(ServiceIdentityApi, presenting(header)).whoAmI().toBeError(NOT_AUTHORIZED)
-        expect(sts.requests).toBe(before)
-    })
-
     test("a signature older than STS accepts is refused without asking STS", async () => {
         const header = await signedByHub()
         await GGTest.clock.advance(15 * 60_000)
