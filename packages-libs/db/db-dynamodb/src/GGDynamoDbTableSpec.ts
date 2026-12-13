@@ -209,6 +209,9 @@ export interface GGDynamoDbTableSpecInput<T extends object, PK, SK, D, I, S, TTL
     /** A number field counting the row's writes: every write stores it plus one, and `save` / `update`'s `expectVersion`
      *  write only while it still holds what was read (optimistic locking). */
     version?: GGDynamoDbNumberFields<F>
+    /** A stored item in the shape the schema reads, for items written before a change of shape (e.g. a renamed field)
+     *  while a migration rewrites them. Runs on every read, before `toRow`; writes store the new shape. */
+    upgrade?: (item: Record<string, unknown>) => Record<string, unknown>
 }
 
 export type GGDynamoDbArrayFields<T> = {[K in keyof T & string]-?: NonNullable<T[K]> extends readonly (string | number)[] ? K : never}[keyof T & string]
@@ -307,6 +310,7 @@ export class GGDynamoDbTableSpec<
     public readonly sets: ReadonlySet<string>
     public readonly ttl: string | undefined
     public readonly version: string | undefined
+    public readonly upgrade: ((item: Record<string, unknown>) => Record<string, unknown>) | undefined
     /** The stored key attributes: `pk`, and `sk` when there is one. */
     public readonly keyAttributes: readonly string[]
     /** The fields that make up the table key: plain key fields, or a derived key's inputs. Fixed once a row exists. */
@@ -329,6 +333,7 @@ export class GGDynamoDbTableSpec<
         this.sets = new Set(input.sets ?? [])
         this.ttl = input.ttl
         this.version = input.version
+        this.upgrade = input.upgrade
         this.keyAttributes = this.sk ? [this.pk, this.sk] : [this.pk]
         this.indexDerived = this.derived.filter(d => !this.keyAttributes.includes(d.name))
         this.requiredFields = Object.entries(this.fieldSchemas).filter(([, f]) => !f.def.optional).map(([f]) => f)
@@ -451,7 +456,7 @@ export class GGDynamoDbTableSpec<
      *  sight; an `update` leaves them there, a `put` of the row replaces the item and drops them. */
     toRow(item: Source): GGDynamoDbRow<T, D> {
         const row: Source = {}
-        for (const [field, value] of Object.entries(item)) {
+        for (const [field, value] of Object.entries(this.upgrade?.(item) ?? item)) {
             if (!this.fieldSchema(field) && !this.derivedKey(field)?.isReadable) continue
             row[field] = value instanceof Set && this.sets.has(field) ? [...value] : value
         }
