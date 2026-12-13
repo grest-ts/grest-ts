@@ -1,4 +1,4 @@
-import {identityProblem, parseAmzDate, principalArn, signIdentity, stsErrorCode, type SignedIdentity} from "./sts"
+import {identityProblem, parseAmzDate, principalArn, signIdentity, stsErrorCode, stsRetryable, type SignedIdentity} from "./sts"
 
 const credentials = {accessKeyId: "AKIAEXAMPLE", secretAccessKey: "secret"}
 const sts = {region: "eu-north-1"}
@@ -90,5 +90,16 @@ describe("stsErrorCode", () => {
         expect(stsErrorCode("<ErrorResponse><Error><Type>Sender</Type><Code>SignatureDoesNotMatch</Code></Error></ErrorResponse>"))
             .toBe("SignatureDoesNotMatch")
         expect(stsErrorCode("Service Unavailable")).toBeUndefined()
+    })
+})
+
+describe("stsRetryable", () => {
+    test("STS's own trouble is retryable; a refusal of the signature isn't", () => {
+        expect(stsRetryable(400, `{"Error":{"Code":"Throttling"}}`)).toBe(true)
+        expect(stsRetryable(503, "")).toBe(true)
+        expect(stsRetryable(429, "Too Many Requests")).toBe(true)
+        expect(stsRetryable(403, `{"Error":{"Code":"SignatureDoesNotMatch"}}`)).toBe(false)
+        expect(stsRetryable(403, `{"Error":{"Code":"InvalidClientTokenId"}}`)).toBe(false)
+        expect(stsRetryable(400, "Bad Request")).toBe(false)
     })
 })

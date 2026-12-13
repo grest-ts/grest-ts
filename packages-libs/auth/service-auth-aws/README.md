@@ -71,11 +71,11 @@ In a handler, `GG_SERVICE_CALLER.get()` is the verified caller's name.
 A call is refused with `NOT_AUTHORIZED` when the header is missing or malformed, the signature is older than
 14 minutes, it was signed for another region, service or audience, it signs headers the verifier doesn't send,
 STS rejects it, or the role isn't in `callers` or not allowed on this wire. If STS can't be reached or fails some
-other way (`Throttling`, a 5xx), or 64 signatures already wait on it, the call fails with `SERVER_ERROR`, and the
-caller may retry. Access keys a caller in `callers` signed with before have 64 waits of their own, so forged
-signatures can't hold up a known caller. Anyone who reaches a verifying endpoint can still make it ask STS: keep
-internal APIs on a network only your services reach.
+other way (`Throttling`, a 429 or 5xx), or 64 signatures already wait on it, the call fails with `SERVER_ERROR`, and
+the caller may retry.
 
+- **Keep internal APIs on a network only your services reach.** Anyone who reaches a verifying endpoint can make it
+  ask STS, and a flood of forged signatures fills its 64 waits, so real callers' new signatures fail until it stops.
 - **Where the signature goes**: always the receiver's own `identity/sts`, never a host the caller names.
 - **Cost**: a caller re-signs each audience every 5 minutes, and a receiver asks STS once per signature, so it makes
   about one STS call per caller per 5 minutes. `sts:GetCallerIdentity` needs no IAM permission, but the receiver must

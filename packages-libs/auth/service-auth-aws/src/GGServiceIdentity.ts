@@ -7,7 +7,7 @@ import {GGLog} from "@grest-ts/logger"
 import {IsObject, IsRecord, IsString, NOT_AUTHORIZED} from "@grest-ts/schema"
 import type {AwsCredentialIdentity, AwsCredentialIdentityProvider} from "@smithy/types"
 import {GGServiceIdentityWire, SERVICE_IDENTITY_HEADER as HEADER} from "./GGServiceIdentityWire"
-import {identityProblem, parseAmzDate, parseAuthorization, principalArn, signIdentity, STS_BODY, stsErrorCode, stsRequestHeaders, stsUrl, type SignedIdentity, type StsHost} from "./sts"
+import {identityProblem, parseAmzDate, principalArn, signIdentity, STS_BODY, stsRetryable, stsRequestHeaders, stsUrl, type SignedIdentity, type StsHost} from "./sts"
 
 const MINUTE = 60_000
 // STS accepts a signature for 15 minutes; a caller re-signs well before, a verifier trusts one no longer.
@@ -16,12 +16,9 @@ const ACCEPT_FOR_MS = 14 * MINUTE
 const FUTURE_SKEW_MS = 5 * MINUTE
 const STS_TIMEOUT_MS = 5_000
 const MAX_CACHED = 10_000
-// Anyone who reaches a verifying endpoint makes it ask STS: a bound on the asks pending at once, one for access keys a
-// caller in `callers` signed with before and one for the rest, so forged signatures can't hold up a known caller.
+// Anyone who reaches a verifying endpoint makes it ask STS: a bound on the asks pending at once. The defence against a
+// flood is the network (README).
 const MAX_STS_ASKS = 64
-const MAX_KNOWN_KEYS = 1_000
-// STS's own trouble, worth a retry; any other error answer refuses the signature.
-const RETRYABLE = new Set(["Throttling", "RequestLimitExceeded", "ServiceUnavailable", "InternalFailure"])
 
 const IsStsHost = IsObject({region: IsString.nonEmpty, endpoint: IsString.orUndefined})
 const IsCredentials = IsObject({accessKeyId: IsString, secretAccessKey: IsString})
@@ -94,8 +91,7 @@ export class GGServiceIdentity {
     readonly #signed = new Map<string, Signed>()
     readonly #verified = new Map<string, Verified>()
     #provider: AwsCredentialIdentityProvider | undefined
-    readonly #stsAsks = {known: 0, unknown: 0}
-    readonly #knownKeys = new Set<string>()
+    #stsAsks = 0
 
     /** Reads `config` on each use, so it may be built before the config store is live. */
     constructor(config: GGServiceIdentityConfig | GGServiceIdentityValues) {
@@ -149,12 +145,9 @@ export class GGServiceIdentity {
         const name = Object.hasOwn(callers, principal) ? callers[principal] : undefined
         if (name === undefined) {
             GGLog.warn("GGServiceIdentity", "Call from a role that isn't a caller", {audience, principal})
+            // Any AWS account can get a signature past STS: only callers' stay cached.
+            this.#verified.delete(cacheKey(header, audience))
             throw new NOT_AUTHORIZED({debugMessage: "Not a caller"})
-        }
-        const accessKeyId = accessKeyOf(decode(header))
-        if (!this.#knownKeys.has(accessKeyId)) {
-            if (this.#knownKeys.size >= MAX_KNOWN_KEYS) this.#knownKeys.clear()
-            this.#knownKeys.add(accessKeyId)
         }
         return name
     }
@@ -167,7 +160,7 @@ export class GGServiceIdentity {
     }
 
     #principalOf(header: string, audience: string): Promise<string> {
-        const key = createHash("sha256").update(audience).update("\n").update(header).digest("base64")
+        const key = cacheKey(header, audience)
         const now = Date.now()
         const cached = this.#verified.get(key)
         if (cached && now < cached.until) return cached.principal
@@ -180,13 +173,12 @@ export class GGServiceIdentity {
         const problem = identityProblem(identity, sts.region)
         if (problem) throw refuse(audience, problem)
 
-        const pool = this.#knownKeys.has(accessKeyOf(identity)) ? "known" : "unknown"
-        if (this.#stsAsks[pool] >= MAX_STS_ASKS) throw new Error(`${MAX_STS_ASKS} signatures already wait on STS`)
-        this.#stsAsks[pool]++
+        if (this.#stsAsks >= MAX_STS_ASKS) throw new Error(`${MAX_STS_ASKS} signatures already wait on STS`)
+        this.#stsAsks++
         const principal = askSts(sts, identity, audience)
         this.#remember(key, {principal, until: signedAt + ACCEPT_FOR_MS}, now)
-        principal.then(() => { this.#stsAsks[pool]-- }, () => {
-            this.#stsAsks[pool]--
+        principal.then(() => { this.#stsAsks-- }, () => {
+            this.#stsAsks--
             this.#verified.delete(key)
         })
         return principal
@@ -223,7 +215,8 @@ function defineVerify(wire: GGServiceIdentityWire): GGWireHandlerRegistration<Ve
     }))
 }
 
-const accessKeyOf = (identity: SignedIdentity): string => parseAuthorization(identity.authorization)?.accessKeyId ?? ""
+const cacheKey = (header: string, audience: string): string =>
+    createHash("sha256").update(audience).update("\n").update(header).digest("base64")
 
 function decode(header: string): SignedIdentity {
     let parsed: unknown
@@ -256,11 +249,8 @@ async function askSts(sts: StsHost, identity: SignedIdentity, audience: string):
     })
     const text = await response.text()
     if (!response.ok) {
-        const code = stsErrorCode(text)
-        if (response.status >= 500 || (code !== undefined && RETRYABLE.has(code))) {
-            throw new Error(`STS answered ${response.status}: ${text.slice(0, 200)}`)
-        }
-        throw refuse(audience, `STS answered ${response.status} ${code ?? ""}`)
+        if (stsRetryable(response.status, text)) throw new Error(`STS answered ${response.status}: ${text.slice(0, 200)}`)
+        throw refuse(audience, `STS answered ${response.status}`)
     }
     const answer: unknown = JSON.parse(text)
     if (!IsStsAnswer.is(answer)) throw new Error(`Unexpected STS answer: ${text.slice(0, 200)}`)

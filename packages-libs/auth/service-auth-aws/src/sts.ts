@@ -137,6 +137,16 @@ export function principalArn(callerArn: string): string {
     return m ? `arn:${m[1]}:iam::${m[2]}:role/${m[3]}` : callerArn
 }
 
+// STS's own trouble, worth a retry; any other error answer refuses the signature.
+const RETRYABLE = new Set(["Throttling", "RequestLimitExceeded", "ServiceUnavailable", "InternalFailure"])
+
+/** Whether an STS error answer is STS's own trouble (a retry may pass) rather than a refusal of the signature. */
+export function stsRetryable(status: number, text: string): boolean {
+    if (status >= 500 || status === 429) return true
+    const code = stsErrorCode(text)
+    return code !== undefined && RETRYABLE.has(code)
+}
+
 /** The error code of an STS error answer, JSON (`Accept: application/json`) or XML. */
 export function stsErrorCode(text: string): string | undefined {
     const json = /"Code"\s*:\s*"([^"]+)"/.exec(text)
