@@ -56,7 +56,7 @@ const VERIFIED = new WeakMap<GGServiceIdentityWire, GGWireHandlerRegistration<Ve
 
 interface VerifyDeps {
     identity: GGServiceIdentity
-    allow: readonly string[]
+    allow?: readonly string[]
 }
 
 /** Fixed identity values, for a client outside any runtime (a test's). */
@@ -100,8 +100,9 @@ export class GGServiceIdentity {
         return {wire, value: () => this.sign(wire.audience)}
     }
 
-    /** The wire's server half for this runtime: refuses any caller not in `allow` (names from `callers`). */
-    public verify(wire: GGServiceIdentityWire, allow: readonly string[]): void {
+    /** The wire's server half for this runtime: refuses any caller not in `allow` (names from `callers`); without
+     *  `allow`, every caller `callers` names. */
+    public verify(wire: GGServiceIdentityWire, allow?: readonly string[]): void {
         let registration = VERIFIED.get(wire)
         if (!registration) {
             registration = defineVerify(wire)
@@ -181,7 +182,7 @@ function defineVerify(wire: GGServiceIdentityWire): GGWireHandlerRegistration<Ve
                 throw new NOT_AUTHORIZED({debugMessage: `Missing ${HEADER}`})
             }
             const caller = await identity.callerOf(header, audience)
-            if (!allow.includes(caller)) {
+            if (allow && !allow.includes(caller)) {
                 GGLog.warn("GGServiceIdentity", "Caller not allowed here", {audience, wire: wire.name, caller})
                 throw new NOT_AUTHORIZED({debugMessage: `${caller} may not call this`})
             }

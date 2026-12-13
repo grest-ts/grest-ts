@@ -35,7 +35,7 @@ export class ServiceIdentityRuntime extends GGRuntime {
             })))
 
         const target = new GGServiceIdentity(config.target)
-        target.verify(TARGET_WIRE, ["hub", "admin"])
+        target.verify(TARGET_WIRE)
         target.verify(TARGET_ADMIN_WIRE, ["admin"])
         const hub = new GGServiceIdentity(config.hub)
         const admin = new GGServiceIdentity(config.admin)

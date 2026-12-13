@@ -23,7 +23,7 @@ describe("GGServiceIdentity", () => {
 
     GGTest.startInline(ServiceIdentityRuntime)
 
-    test("a caller in `callers` reaches the API, by its name", async () => {
+    test("a caller in `callers` reaches a wire with no allow list, by its name", async () => {
         await callOn(ServiceIdentityCallerApi).asHub().toEqual("hub")
     })
 
