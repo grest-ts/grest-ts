@@ -210,7 +210,8 @@ export interface GGDynamoDbTableSpecInput<T extends object, PK, SK, D, I, S, TTL
      *  write only while it still holds what was read (optimistic locking). */
     version?: GGDynamoDbNumberFields<F>
     /** A stored item in the shape the schema reads, for items written before a change of shape (e.g. a renamed field)
-     *  while a migration rewrites them. Runs on every read, before `toRow`; writes store the new shape. */
+     *  while a migration rewrites them. Runs on every read that returns rows, before `toRow` (not `backfillPage`, which
+     *  rewrites derived attributes of the stored items as they are); writes store the new shape. */
     upgrade?: (item: Record<string, unknown>) => Record<string, unknown>
 }
 
