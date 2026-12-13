@@ -638,6 +638,7 @@ const item = await client.get({id: 1}).orDefault(() => defaultItem)
 | MySQL | `@grest-ts/db-mysql` | `GGMysql`, `GGMysqlConfig` |
 | PostgreSQL | `@grest-ts/db-postgre` | `GGPostgre` |
 | Internal APIs between your services | `@grest-ts/service-auth` | `GGInternalOnly`, `GGSharedSecret` |
+| Internal APIs by AWS IAM identity (no shared secret) | `@grest-ts/service-auth-aws` | `GGServiceIdentityWire`, `GGServiceIdentity`, `GGServiceIdentityConfig`, `GGFakeSts` |
 | MCP tools: a contract served over MCP | `@grest-ts/mcp` | `GGMcpEndpoint`, `GGMcpSchema`, `GGMcp.tool`, `new GGHttp(server).mcp(schema, impl)` |
 
 ---
@@ -749,6 +750,7 @@ Read these only when you need package-specific detail (exact API, options, advan
 - **@grest-ts/schema** — `packages/schema/README-codec.md`, `packages/schema/README-contract.md`, `packages/schema/README-extending.md`, `packages/schema/README-localization.md`, `packages/schema/README-usage.md`, `packages/schema/README.md`
 - **@grest-ts/schema-file** — `packages/schema-file/README.md`
 - **@grest-ts/service-auth** — `packages/service-auth/README.md`
+- **@grest-ts/service-auth-aws** — `packages/service-auth-aws/README.md`
 - **@grest-ts/sql** — `packages/sql/README.md`
 - **@grest-ts/struct** — `packages/struct/README.md`
 - **@grest-ts/testkit** — `packages/testkit/README-extending.md`, `packages/testkit/README.md`
