@@ -7,7 +7,7 @@ import {GGLog} from "@grest-ts/logger"
 import {IsObject, IsRecord, IsString, NOT_AUTHORIZED} from "@grest-ts/schema"
 import type {AwsCredentialIdentity, AwsCredentialIdentityProvider} from "@smithy/types"
 import {GGServiceIdentityWire, SERVICE_IDENTITY_HEADER as HEADER} from "./GGServiceIdentityWire"
-import {identityProblem, parseAmzDate, principalArn, signIdentity, STS_BODY, stsRetryable, stsRequestHeaders, stsUrl, type SignedIdentity, type StsHost} from "./sts"
+import {identityProblem, parseAmzDate, principalArn, signIdentity, STS_BODY, stsErrorCode, stsRetryable, stsRequestHeaders, stsUrl, type SignedIdentity, type StsHost} from "./sts"
 
 const MINUTE = 60_000
 // STS accepts a signature for 15 minutes; a caller re-signs well before, a verifier trusts one no longer.
@@ -250,7 +250,7 @@ async function askSts(sts: StsHost, identity: SignedIdentity, audience: string):
     const text = await response.text()
     if (!response.ok) {
         if (stsRetryable(response.status, text)) throw new Error(`STS answered ${response.status}: ${text.slice(0, 200)}`)
-        throw refuse(audience, `STS answered ${response.status}`)
+        throw refuse(audience, `STS answered ${response.status} ${stsErrorCode(text) ?? ""}`.trim())
     }
     const answer: unknown = JSON.parse(text)
     if (!IsStsAnswer.is(answer)) throw new Error(`Unexpected STS answer: ${text.slice(0, 200)}`)
