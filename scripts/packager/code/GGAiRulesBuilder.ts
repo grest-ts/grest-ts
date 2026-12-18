@@ -3,14 +3,6 @@ import {join} from "path"
 import {PackagerFile} from "./PackagerFile"
 import type {GGPackageInfo} from "./GGParser"
 
-const MDC_FRONTMATTER = `---
-description: grest-ts project context
-globs: ["**/*.ts", "**/*.tsx"]
-alwaysApply: true
----
-
-`
-
 const SKILL_FRONTMATTER = `---
 name: grest-ts
 description: Use whenever the user is using or considering grest-ts (contract-first TypeScript framework). Trigger signals: package.json contains @grest-ts/*; mentions of grest-ts, GGContractClass, GGRuntime, GGHttpSchema, GGTest, GGTestContext, mockOf, @mockable, @testable, GGContextKey, GGConfig; user asks to scaffold a grest-ts service, design an API contract, or write integration tests with testkit.
@@ -35,9 +27,8 @@ const PLUGIN_MANIFEST = {
  *   scripts/ai-rules/contributing.md    — rules for working on grest-ts itself (repo root only)
  *   scripts/ai-rules/project-context.md — minimal project-layout stub for user projects
  *
- * Repo root outputs (contributor guide with a link to the framework reference):
+ * Repo root output (contributor guide with a link to the framework reference):
  *   AGENTS.md
- *   .cursor/rules/grest-ts.mdc
  *
  * Claude Code plugin outputs (everything plugin-related contained in .claude-plugin/):
  *   .claude-plugin/marketplace.json                                                — marketplace manifest, version synced from root package.json
@@ -45,11 +36,8 @@ const PLUGIN_MANIFEST = {
  *   .claude-plugin/grest-ts/skills/grest-ts/SKILL.md                               — framework body + auto-generated package index
  *   .claude-plugin/grest-ts/skills/grest-ts/packages/<shortName>/README*.md        — every published package's README*, copied verbatim
  *
- * Starter template output (single source — fanned out by create-starter CLI at scaffold time):
+ * Starter template output, renamed to AGENTS.md by create-starter:
  *   packages-tooling/create-starter/template/project-context.md
- *
- * The create-starter CLI (index.mjs) copies project-context.md to AGENTS.md
- * and .cursor/rules/project.mdc in the new project at scaffold time, then removes the source file.
  */
 export class GGAiRulesBuilder {
     private readonly rootDir: string
@@ -87,8 +75,7 @@ export class GGAiRulesBuilder {
         this.pruneSkillBundleOrphans(skillDir, publishedPackages)
 
         return [
-            ...this.destinations(this.rootDir, "grest-ts", contributingBody),
-            // Starter template — single source file; create-starter CLI fans it out at scaffold time
+            PackagerFile.copy(join(this.rootDir, "AGENTS.md"), contributingBody),
             PackagerFile.copy(join(starterDir, "project-context.md"), projectBody),
             // Claude Code marketplace manifest — version synced from root package.json
             PackagerFile.copy(
@@ -126,13 +113,6 @@ export class GGAiRulesBuilder {
             ],
         }
         return JSON.stringify(manifest, null, 2) + "\n"
-    }
-
-    private destinations(dir: string, mdcName: string, body: string): PackagerFile[] {
-        return [
-            PackagerFile.copy(join(dir, "AGENTS.md"), body),
-            PackagerFile.copy(join(dir, ".cursor", "rules", `${mdcName}.mdc`), MDC_FRONTMATTER + body),
-        ]
     }
 
     /** Copy every README*.md from each package into skills/grest-ts/packages/<shortName>/. */
