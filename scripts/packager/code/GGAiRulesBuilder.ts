@@ -1,16 +1,8 @@
 import {existsSync, readFileSync, readdirSync, rmSync} from "fs"
-import {join} from "path"
+import {dirname, join, relative, resolve, sep} from "path"
 import {PackagerFile} from "./PackagerFile"
 import type {GGPackageInfo} from "./GGParser"
 
-const SKILL_FRONTMATTER = `---
-name: grest-ts
-description: Use whenever the user is using or considering grest-ts (contract-first TypeScript framework). Trigger signals: package.json contains @grest-ts/*; mentions of grest-ts, GGContractClass, GGRuntime, GGHttpSchema, GGTest, GGTestContext, mockOf, @mockable, @testable, GGContextKey, GGConfig; user asks to scaffold a grest-ts service, design an API contract, or write integration tests with testkit.
----
-
-`
-
-// A `version` here would override the marketplace entry's and stop clients from seeing updates.
 const PLUGIN_MANIFEST = {
     name: "grest-ts",
     description: "Framework conventions, anti-patterns, per-package reference docs, and a scalability review for grest-ts. Activates whenever Claude works in a project that uses @grest-ts/* packages.",
@@ -19,26 +11,8 @@ const PLUGIN_MANIFEST = {
     repository: "https://github.com/grest-ts/grest-ts",
 }
 
-/**
- * Generates AI assistant rule files from three source markdown files.
- *
- * Sources:
- *   scripts/ai-rules/grest-ts.md        — full framework reference
- *   scripts/ai-rules/contributing.md    — rules for working on grest-ts itself (repo root only)
- *   scripts/ai-rules/project-context.md — minimal project-layout stub for user projects
- *
- * Repo root output (contributor guide with a link to the framework reference):
- *   AGENTS.md
- *
- * Claude Code plugin outputs (everything plugin-related contained in .claude-plugin/):
- *   .claude-plugin/marketplace.json                                                — marketplace manifest, version synced from root package.json
- *   .claude-plugin/grest-ts/.claude-plugin/plugin.json                             — plugin manifest
- *   .claude-plugin/grest-ts/skills/grest-ts/SKILL.md                               — framework body + auto-generated package index
- *   .claude-plugin/grest-ts/skills/grest-ts/packages/<shortName>/README*.md        — every published package's README*, copied verbatim
- *
- * Starter template output, renamed to AGENTS.md by create-starter:
- *   packages-tooling/create-starter/template/project-context.md
- */
+/** Generate project guides and bundle published package docs with the portable framework skill.
+ * The Claude marketplace distributes the same .agents tree, including its review command adapter. */
 export class GGAiRulesBuilder {
     private readonly rootDir: string
     private readonly packages: GGPackageInfo[]
@@ -51,16 +25,13 @@ export class GGAiRulesBuilder {
     }
 
     build(): PackagerFile[] {
-        const frameworkBody = this.read("scripts/ai-rules/grest-ts.md")
         const projectBody = this.read("scripts/ai-rules/project-context.md")
         const contributingBody = this.read("scripts/ai-rules/contributing.md")
 
-        if (!frameworkBody || !projectBody || !contributingBody) return []
+        if (!projectBody || !contributingBody) return []
 
         const starterDir = join(this.rootDir, "packages-tooling", "create-starter", "template")
-        // Plugin source lives under .claude-plugin/grest-ts/ (referenced by marketplace.json's
-        // `source` field) rather than the repo root, keeping plugin artifacts contained.
-        const skillDir = join(this.rootDir, ".claude-plugin", "grest-ts", "skills", "grest-ts")
+        const skillDir = join(this.rootDir, ".agents", "skills", "grest-ts")
 
         // Only bundle packages that are user-facing: published to npm and not hidden.
         // Internal packages (framework infra, benchmarks, experimental) are excluded.
@@ -68,7 +39,6 @@ export class GGAiRulesBuilder {
             p => p.config.publishToNpm === true && p.config.hidden !== true
         )
 
-        const skillBody = SKILL_FRONTMATTER + frameworkBody + this.buildPackageReferences(publishedPackages)
         const packageReadmes = this.copyPackageReadmes(skillDir, publishedPackages)
 
         // Prune orphaned package dirs left behind by removed/renamed packages.
@@ -82,12 +52,7 @@ export class GGAiRulesBuilder {
                 join(this.rootDir, ".claude-plugin", "marketplace.json"),
                 this.buildMarketplaceJson(),
             ),
-            PackagerFile.copy(
-                join(this.rootDir, ".claude-plugin", "grest-ts", ".claude-plugin", "plugin.json"),
-                JSON.stringify(PLUGIN_MANIFEST, null, 2) + "\n",
-            ),
-            // Claude Code skill — framework body + per-package READMEs for deep-dive
-            PackagerFile.copy(join(skillDir, "SKILL.md"), skillBody),
+            PackagerFile.copy(join(skillDir, "references", "packages.md"), this.buildPackageReferences(publishedPackages)),
             ...packageReadmes,
         ]
     }
@@ -106,7 +71,7 @@ export class GGAiRulesBuilder {
             plugins: [
                 {
                     ...PLUGIN_MANIFEST,
-                    source: "./.claude-plugin/grest-ts",
+                    source: "./.agents",
                     version,
                     category: "framework",
                 },
@@ -117,17 +82,36 @@ export class GGAiRulesBuilder {
 
     /** Copy every README*.md from each package into skills/grest-ts/packages/<shortName>/. */
     private copyPackageReadmes(skillDir: string, packages: GGPackageInfo[]): PackagerFile[] {
-        const files: PackagerFile[] = []
+        const bundled = new Map<string, string>()
         for (const pkg of packages) {
             for (const readme of this.findReadmes(pkg.path)) {
-                const content = readFileSync(join(pkg.path, readme), "utf-8")
-                files.push(PackagerFile.copy(
-                    join(skillDir, "packages", pkg.shortName, readme),
-                    content,
-                ))
+                bundled.set(join(pkg.path, readme), join(skillDir, "packages", pkg.shortName, readme))
             }
         }
-        return files
+
+        // Site aliases and monorepo paths break when a skill is copied out of the checkout.
+        // Prefer offline copies. Examples, images and unpublished packages stay in the source repo.
+        const byName = new Map(this.packages.map(pkg => [pkg.shortName, pkg.path]))
+        return [...bundled].map(([source, destination]) => {
+            const content = readFileSync(source, "utf-8").replace(
+                /\]\(((?:@pkg\/|@guide\/|\.\.?\/)[^#)\s]+)(#[^)\s]*)?\)/g,
+                (link, path: string, anchor = "") => {
+                    let target = resolve(dirname(source), path)
+                    if (path.startsWith("@pkg/")) {
+                        const dir = byName.get(path.slice(5))
+                        if (!dir) return link
+                        target = join(dir, "README.md")
+                    }
+                    if (path.startsWith("@guide/")) target = join(this.rootDir, `README-${path.slice(7)}.md`)
+                    const local = bundled.get(target)
+                    const href = local
+                        ? relative(dirname(destination), local)
+                        : "https://github.com/grest-ts/grest-ts/blob/dev/" + relative(this.rootDir, target)
+                    return `](${href.split(sep).join("/")}${anchor})`
+                },
+            )
+            return PackagerFile.copy(destination, content)
+        })
     }
 
     private findReadmes(packageDir: string): string[] {
@@ -135,22 +119,19 @@ export class GGAiRulesBuilder {
         return readdirSync(packageDir).filter((f: string) => /^README.*\.md$/.test(f)).sort()
     }
 
-    /** Append a "Package reference" index listing every bundled package and its READMEs. */
+    /** Build an index listing every bundled package and its READMEs. */
     private buildPackageReferences(packages: GGPackageInfo[]): string {
         const sorted = [...packages].sort((a, b) => a.shortName.localeCompare(b.shortName))
         const lines: string[] = [
+            "# Package references",
             "",
-            "---",
-            "",
-            "## Package reference deep-dives",
-            "",
-            "Read these only when you need package-specific detail (exact API, options, advanced patterns). Paths are relative to this skill's directory.",
+            "Read these only when you need package-specific detail (exact API, options, advanced patterns). Paths are relative to this index.",
             "",
         ]
         for (const pkg of sorted) {
             const readmes = this.findReadmes(pkg.path)
             if (readmes.length === 0) continue
-            const links = readmes.map(r => `\`packages/${pkg.shortName}/${r}\``).join(", ")
+            const links = readmes.map(r => `[${r}](../packages/${pkg.shortName}/${r})`).join(", ")
             lines.push(`- **${pkg.name}** — ${links}`)
         }
         lines.push("")
