@@ -36,7 +36,6 @@ const PLUGIN_MANIFEST = {
  *   scripts/ai-rules/project-context.md — minimal project-layout stub for user projects
  *
  * Repo root outputs (framework reference + contributor rules — for framework contributors):
- *   CLAUDE.md
  *   AGENTS.md
  *   .cursor/rules/grest-ts.mdc
  *
@@ -49,9 +48,8 @@ const PLUGIN_MANIFEST = {
  * Starter template output (single source — fanned out by create-starter CLI at scaffold time):
  *   packages-tooling/create-starter/template/project-context.md
  *
- * The create-starter CLI (index.mjs) copies project-context.md to CLAUDE.md, AGENTS.md,
+ * The create-starter CLI (index.mjs) copies project-context.md to AGENTS.md
  * and .cursor/rules/project.mdc in the new project at scaffold time, then removes the source file.
- * This way only one file lives in the template, not three identical copies.
  */
 export class GGAiRulesBuilder {
     private readonly rootDir: string
@@ -131,10 +129,8 @@ export class GGAiRulesBuilder {
         return JSON.stringify(manifest, null, 2) + "\n"
     }
 
-    /** Emit CLAUDE.md, AGENTS.md, and .cursor/rules/<name>.mdc for a given directory and body. */
     private destinations(dir: string, mdcName: string, body: string): PackagerFile[] {
         return [
-            PackagerFile.copy(join(dir, "CLAUDE.md"), body),
             PackagerFile.copy(join(dir, "AGENTS.md"), body),
             PackagerFile.copy(join(dir, ".cursor", "rules", `${mdcName}.mdc`), MDC_FRONTMATTER + body),
         ]

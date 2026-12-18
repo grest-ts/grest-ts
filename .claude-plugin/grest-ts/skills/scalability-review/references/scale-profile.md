@@ -1,6 +1,6 @@
 # Scale profile template
 
-Suggest adding this to the project's `CLAUDE.md` / `AGENTS.md` (or the agent context file the project uses), filled in from what the review learned. Keep it short — it is read on every review and by every agent working on the code.
+Suggest adding this to the project's `AGENTS.md` (or the agent context file the project uses), filled in from what the review learned. Keep it short — it is read on every review and by every agent working on the code.
 
 ```markdown
 ## Scale profile
