@@ -160,7 +160,7 @@ drivers) and the framework's own IO all call the same global `setTimeout`. Telli
 apart would mean taking a stack trace on every timer and matching file paths, which is costly
 and breaks under bundling. About 60 of kratt's own raw timers are also legitimate IO. Lint is
 exact at the source, has no runtime cost, and shows up when the code is written. grest-ts
-documents the rule (README and the `CLAUDE.md` anti-patterns, next to "setInterval → GGJob");
+documents the rule (README and the `AGENTS.md` anti-patterns, next to "setInterval → GGJob");
 each app turns it on in its own lint config.
 
 ## 2. How it reaches the workers

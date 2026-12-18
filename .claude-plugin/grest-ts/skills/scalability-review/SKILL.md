@@ -37,10 +37,10 @@ Severity depends on what the system is. Establish it before reviewing:
 - **Accepted limits**: simplifications chosen on purpose, and when to revisit them.
 
 Where to get it:
-1. Look for a **"Scale profile"** section in `CLAUDE.md`, `AGENTS.md` or the docs. If one exists, use it and don't re-derive it. If it lacks the growth unit or the Data list, infer those and suggest the missing lines at the end of the report.
+1. Look for a **"Scale profile"** section in `AGENTS.md` or the docs. If one exists, use it and don't re-derive it. If it lacks the growth unit or the Data list, infer those and suggest the missing lines at the end of the report.
 2. Otherwise infer it from code and IaC: instance counts, tenancy keys, shared credentials, comments like "single instance until…". Then read the project docs only to separate deliberate from accidental.
 3. If kind or expected scale is still unclear, **ask the user** one short question rather than guessing. For example: "Internal tool for ~50 users on one instance, or multi-tenant SaaS expected to grow?" When you can't ask, state the assumption at the top of the report.
-4. When the profile was missing, end the report by recommending a "Scale profile" section in `CLAUDE.md`/`AGENTS.md`, filled in from what you learned. The template is in `references/scale-profile.md`.
+4. When the profile was missing, end the report by recommending a "Scale profile" section in `AGENTS.md`, filled in from what you learned. The template is in `references/scale-profile.md`.
 
 In diff mode, keep this to a sentence or two. Ask only if the answer would move a finding by at least one severity level, or between finding and debt.
 

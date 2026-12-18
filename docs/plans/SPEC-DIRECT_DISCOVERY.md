@@ -879,7 +879,7 @@ describe("DirectDiscovery performance", () => {
 
 - [ ] Test with existing test suites (ensure no breakage)
 - [ ] Measure performance improvements
-- [ ] Update CLAUDE.md with DirectDiscovery info
+- [ ] Update AGENTS.md with DirectDiscovery info
 - [ ] Add usage examples to docs
 
 ### Phase 5: Optional Enhancements
