@@ -1,7 +1,7 @@
 # Working on grest-ts
 
 Define a shared contract, implement it, wire the runtime in `compose()`, then test through GGTest.
-Read the relevant sections of [the framework reference](scripts/ai-rules/grest-ts.md) before changing a pattern.
+Read the relevant sections of [the framework reference](.agents/skills/grest-ts/references/framework.md) before changing a pattern.
 Use each package’s README for its API and `docs/design/` for design decisions.
 
 ## Contracts and runtime
@@ -30,7 +30,9 @@ Run jobs explicitly in tests and use the test clock for business timers.
 ## Maintaining these instructions
 
 Edit `scripts/ai-rules/contributing.md` and run `npm run generate`. Keep full examples in
-`scripts/ai-rules/grest-ts.md`, which also supplies the published skill.
+`.agents/skills/grest-ts/references/framework.md`, the source for the portable framework skill.
+The marketplace reads `.agents/skills/` directly. Edit package READMEs at their source and regenerate
+the bundled copies and index. Check the packaged starter with `node --test scripts/ai-rules/check.mjs`.
 
 ## Comments
 
