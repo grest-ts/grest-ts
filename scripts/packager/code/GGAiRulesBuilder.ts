@@ -35,7 +35,7 @@ const PLUGIN_MANIFEST = {
  *   scripts/ai-rules/contributing.md    — rules for working on grest-ts itself (repo root only)
  *   scripts/ai-rules/project-context.md — minimal project-layout stub for user projects
  *
- * Repo root outputs (framework reference + contributor rules — for framework contributors):
+ * Repo root outputs (contributor guide with a link to the framework reference):
  *   AGENTS.md
  *   .cursor/rules/grest-ts.mdc
  *
@@ -87,8 +87,7 @@ export class GGAiRulesBuilder {
         this.pruneSkillBundleOrphans(skillDir, publishedPackages)
 
         return [
-            // Repo root — full framework reference plus the contributor rules (not shipped in the skill)
-            ...this.destinations(this.rootDir, "grest-ts", frameworkBody + contributingBody),
+            ...this.destinations(this.rootDir, "grest-ts", contributingBody),
             // Starter template — single source file; create-starter CLI fans it out at scaffold time
             PackagerFile.copy(join(starterDir, "project-context.md"), projectBody),
             // Claude Code marketplace manifest — version synced from root package.json
