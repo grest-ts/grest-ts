@@ -29,7 +29,8 @@ export function teardown() {
  *  until it restarts) are keyed by slot, so they're reused run after run while concurrent runs stay apart. A slot is
  *  held for as long as this process lives; there is no release step to miss. */
 function claimSlot(): number {
-    const dir = path.join(os.tmpdir(), "gg-test-slots");
+    // Runs with different TMPDIRs can still share one dynamodb-local instance.
+    const dir = path.join(os.homedir(), ".gg-test-slots");
     fs.mkdirSync(dir, {recursive: true});
     // Runs starting together take turns, so none reads a half-written claim or replaces one just made.
     const lock = path.join(dir, "lock");
