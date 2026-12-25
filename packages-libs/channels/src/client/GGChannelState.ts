@@ -1,9 +1,9 @@
-import {useCallback, useSyncExternalStore} from "react";
+import {GGContext} from "@grest-ts/context";
 import {canonicalJson} from "../channel/canonicalKey";
 import type {GGChannel} from "../channel/GGChannel";
-import type {GGChannelHandlers, GGChannelParams, GGChannelSubscribeArgs, GGChannelSubscription} from "../client/GGChannelClient";
+import type {GGChannelHandlers, GGChannelParams, GGChannelSubscribeArgs, GGChannelSubscription, GGChannelSubscriptionState} from "./GGChannelClient";
 
-/** What `use` subscribes through: a `GGChannelClient`, or a wrapper with the same `subscribe`. */
+/** What a `GGChannelState` subscribes through: a `GGChannelClient`, or a wrapper with the same `subscribe`. */
 export interface GGChannelSubscriber {
     subscribe<C extends GGChannel<any, any, any, any>>(channel: C, ...args: GGChannelSubscribeArgs<C>): GGChannelSubscription;
 }
@@ -14,18 +14,19 @@ export type GGChannelReducers<C, S> = {
 };
 
 export interface GGChannelStateOptions<C, S> {
-    /** Before the first snapshot, and while `use` has no subscriber. */
+    /** Before the first snapshot, and while there is no subscriber. */
     initial: S;
     on: GGChannelReducers<C, S>;
-    /** Keep the subscription and its state this long after the last component using it unmounts, so a quick switch
-     *  away and back reuses them. Default 0. */
+    /** Keep the subscription and its state this long after the last watcher left, so a quick switch away and back
+     *  reuses them. Default 0. */
     keepAliveMs?: number;
     /** Show the last state again for this long after the subscription closed, until a new one's snapshot replaces it.
      *  Only for state that is still true while stale (a catalog), never for live readings. Default 0. */
     keepLastStateMs?: number;
 }
 
-type ParamsArgs<C> = [GGChannelParams<C>] extends [undefined] ? [] : [params: GGChannelParams<C>];
+/** A channel's params as trailing arguments: none for a channel without params. */
+export type GGChannelStateParams<C> = [GGChannelParams<C>] extends [undefined] ? [] : [params: GGChannelParams<C>];
 
 class Entry<S> {
     public readonly listeners = new Set<() => void>();
@@ -40,21 +41,24 @@ class Entry<S> {
     public set(next: S): void {
         if (next === this.state) return;
         this.state = next;
-        for (const listener of this.listeners) listener();
+        this.notify();
+    }
+
+    public notify(): void {
+        for (const listener of this.listeners) {
+            try {
+                listener();
+            } catch (error) {
+                console.error("[GGChannelState] a watcher threw", error);
+            }
+        }
     }
 }
 
 /**
- * A channel's state for React components: every component that uses the same subscriber and params shares one
- * subscription and one state, folded from the snapshot and events by `on`.
- *
- * ```ts
- * const orders = new GGChannelState(OrderListChannel, {
- *     initial: [] as Order[],
- *     on: {snapshot: (_, {orders}) => orders, upserted: (prev, order) => upsert(prev, order)},
- * })
- * const list = orders.use(client, {listId})      // `undefined` instead of a client: not subscribed, `initial`
- * ```
+ * A channel's state, folded from the snapshot and events by `on`: every watcher of the same subscriber and params
+ * shares one subscription and one state. Works in the browser and on a server; React reads it with `useChannelState`
+ * from `@grest-ts/channels/react`.
  */
 export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
 
@@ -70,30 +74,25 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
         this.hasParams = channel.params !== undefined;
     }
 
-    /** The current state for `subscriber` and `params`, subscribed while a component uses it. */
-    public use(subscriber: GGChannelSubscriber | undefined, ...params: ParamsArgs<C>): S {
-        const key = this.keyOf(params[0]);
-        const subscribe = useCallback(
-            (listener: () => void) => subscriber ? this.watch(subscriber, listener, ...params) : () => undefined,
-            // `key` stands for params: a new object with the same fields must not resubscribe.
-            // eslint-disable-next-line react-hooks/exhaustive-deps
-            [subscriber, key],
-        );
-        return useSyncExternalStore(subscribe, () => subscriber ? this.stateOf(subscriber, key) : this.options.initial);
+    /** The current state for `subscriber` and `params`: `initial` without a subscriber, or until the first snapshot. */
+    public get(subscriber: GGChannelSubscriber | undefined, ...params: GGChannelStateParams<C>): S {
+        if (!subscriber) return this.options.initial;
+        return this.entries.get(subscriber)?.get(this.keyOf(params[0]))?.state ?? this.options.initial;
     }
 
-    /** The state as `use` reads it, outside React. */
-    public get(subscriber: GGChannelSubscriber, ...params: ParamsArgs<C>): S {
-        return this.stateOf(subscriber, this.keyOf(params[0]));
+    /** The subscription's state for `subscriber` and `params`, which watchers are called on too; undefined while no one
+     *  watches (or keeps it alive). */
+    public status(subscriber: GGChannelSubscriber, ...params: GGChannelStateParams<C>): GGChannelSubscriptionState | undefined {
+        return this.entries.get(subscriber)?.get(this.keyOf(params[0]))?.subscription?.state;
     }
 
     /** A local change to the state while it is subscribed, e.g. dismissing an item; the next snapshot replaces it. */
-    public update(subscriber: GGChannelSubscriber, updater: (prev: S) => S, ...params: ParamsArgs<C>): void {
+    public update(subscriber: GGChannelSubscriber, updater: (prev: S) => S, ...params: GGChannelStateParams<C>): void {
         const entry = this.entries.get(subscriber)?.get(this.keyOf(params[0]));
         if (entry?.subscription && entry.subscription.state !== "closed") entry.set(updater(entry.state));
     }
 
-    /** Drops every kept last state and closes subscriptions no component uses (kept alive), e.g. on sign-out. */
+    /** Drops every kept last state and closes subscriptions no watcher uses (kept alive), e.g. on sign-out. */
     public clear(): void {
         for (const [subscriber, entries] of this.entries) {
             for (const [key, entry] of entries) {
@@ -107,23 +106,25 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
         }
     }
 
-    /** What `use` does outside React: subscribed while any `listener` watches; the returned function stops this one. */
-    public watch(subscriber: GGChannelSubscriber, listener: () => void, ...params: ParamsArgs<C>): () => void {
+    /** Subscribed while any `listener` watches, which is called on every change of the state or the subscription's
+     *  `status`; the returned function stops this watch (the same listener may watch twice), once. The subscription and
+     *  its timers run in a context of their own: they outlive the watcher that started them. */
+    public watch(subscriber: GGChannelSubscriber, listener: () => void, ...params: GGChannelStateParams<C>): () => void {
         const key = this.keyOf(params[0]);
-        let entries = this.entries.get(subscriber);
-        if (!entries) this.entries.set(subscriber, entries = new Map());
+        const entries = this.entries.get(subscriber) ?? new Map<string, Entry<S>>();
         const entry = entries.get(key) ?? new Entry(this.options.initial);
-        entries.set(key, entry);
+        // A subscription that ended for good (refused, the socket gave up) is tried again by the next watcher.
+        if (!entry.subscription || entry.subscription.state === "closed") this.subscribe(subscriber, entry, params[0]);
         clearTimeout(entry.closeTimer);
         entry.closeTimer = undefined;
-        // A subscription that ended for good (refused, the socket gave up) is tried again by the next component.
-        if (!entry.subscription || entry.subscription.state === "closed") this.subscribe(subscriber, entry, params[0]);
-        entry.listeners.add(listener);
+        entries.set(key, entry);
+        this.entries.set(subscriber, entries);
+        const registration = (): void => listener();
+        entry.listeners.add(registration);
         return () => {
-            entry.listeners.delete(listener);
-            if (entry.listeners.size > 0) return;
+            if (!entry.listeners.delete(registration) || entry.listeners.size > 0) return;
             const keepAliveMs = this.options.keepAliveMs ?? 0;
-            if (keepAliveMs > 0) entry.closeTimer = setTimeout(() => this.close(subscriber, key, entry), keepAliveMs);
+            if (keepAliveMs > 0) entry.closeTimer = detached(() => setTimeout(() => this.close(subscriber, key, entry), keepAliveMs));
             else this.close(subscriber, key, entry);
         };
     }
@@ -132,21 +133,20 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
         return this.hasParams ? canonicalJson(params ?? null) : "";
     }
 
-    private stateOf(subscriber: GGChannelSubscriber, key: string): S {
-        return this.entries.get(subscriber)?.get(key)?.state ?? this.options.initial;
-    }
-
     private subscribe(subscriber: GGChannelSubscriber, entry: Entry<S>, params: unknown): void {
         const handlers: Record<string, (data: unknown) => void> = {};
         for (const [name, reduce] of Object.entries(this.options.on) as [string, (prev: S, data: unknown) => S][]) {
             handlers[name] = data => entry.set(reduce(entry.state, data));
         }
         const args: unknown[] = this.hasParams ? [params, handlers] : [handlers];
-        const subscription = subscriber.subscribe(this.channel, ...args as GGChannelSubscribeArgs<C>);
+        const subscription = detached(() => subscriber.subscribe(this.channel, ...args as GGChannelSubscribeArgs<C>));
         entry.subscription = subscription;
-        // Ended for good (refused, the socket gave up): a state kept from before must not pass for live.
+        entry.notify();
         subscription.onState(state => {
-            if (state === "closed" && entry.subscription === subscription) entry.set(this.options.initial);
+            if (entry.subscription !== subscription) return;
+            // Ended for good (refused, the socket gave up): a state kept from before must not pass for live.
+            if (state === "closed" && entry.state !== this.options.initial) entry.set(this.options.initial);
+            else entry.notify();
         });
     }
 
@@ -158,7 +158,7 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
         subscription?.close();
         const keepLastStateMs = this.options.keepLastStateMs ?? 0;
         if (keepLastStateMs > 0 && entry.state !== this.options.initial) {
-            entry.closeTimer = setTimeout(() => this.drop(subscriber, key, entry), keepLastStateMs);
+            entry.closeTimer = detached(() => setTimeout(() => this.drop(subscriber, key, entry), keepLastStateMs));
         } else {
             this.drop(subscriber, key, entry);
         }
@@ -170,4 +170,8 @@ export class GGChannelState<C extends GGChannel<any, any, any, any>, S> {
         entries.delete(key);
         if (entries.size === 0) this.entries.delete(subscriber);
     }
+}
+
+function detached<T>(fn: () => T): T {
+    return new GGContext("GGChannelState").run(fn);
 }

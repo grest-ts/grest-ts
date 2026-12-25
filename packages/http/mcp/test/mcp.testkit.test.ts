@@ -1,7 +1,7 @@
 import {callOn, GGTest, GGTestContext, mockOf} from "@grest-ts/testkit"
 import {FORBIDDEN, NOT_AUTHORIZED, NOT_FOUND, VALIDATION_ERROR} from "@grest-ts/schema"
-import {callTool, discover, listTools, MCP_CANCELLED, MCP_UNKNOWN_TOOL} from "../testkit/index-testkit"
-import {MCP_PROTOCOL_VERSION} from "../src/index-node"
+import {callTool, discover, listTools} from "../testkit/index-testkit"
+import {MCP_CANCELLED, MCP_PROTOCOL_VERSION, MCP_UNKNOWN_TOOL} from "../src/index-node"
 import {ClockApi, ClockMcp, ClockSubPathsMcp, MCP_ENDPOINT, McpTestRuntime, NotesApi, NotesMcp, NotesService, TOO_LONG, USER_WIRE, WAITING} from "./McpTestRuntime"
 
 describe("@grest-ts/mcp testkit", () => {

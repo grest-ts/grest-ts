@@ -1,7 +1,8 @@
 import {afterEach, beforeEach, describe, expect, test, vi} from "vitest";
+import {GGContext, GGContextKey} from "@grest-ts/context";
 import {GGContractClass, IsNumber, IsObject, IsString} from "@grest-ts/schema";
 import {GGChannel} from "../channel/GGChannel";
-import type {GGChannelSubscription, GGChannelSubscriptionState} from "../client/GGChannelClient";
+import type {GGChannelSubscription, GGChannelSubscriptionState} from "./GGChannelClient";
 import {GGChannelState, type GGChannelSubscriber} from "./GGChannelState";
 
 const Counter = new GGChannel("counter", {
@@ -16,6 +17,7 @@ function fakeSubscriber() {
         params: unknown
         handlers: Record<string, (data: unknown) => void>
         state: GGChannelSubscriptionState
+        setState: (state: GGChannelSubscriptionState) => void
         end: () => void
     }[] = [];
     const subscriber: GGChannelSubscriber = {
@@ -25,7 +27,13 @@ function fakeSubscriber() {
                 sub.state = state;
                 for (const callback of stateCallbacks) callback(state);
             };
-            const sub = {params, handlers, state: "live" as GGChannelSubscriptionState, end: () => setState("closed")};
+            const sub = {
+                params,
+                handlers,
+                state: "live" as GGChannelSubscriptionState,
+                setState,
+                end: () => setState("closed"),
+            };
             subs.push(sub);
             const subscription: GGChannelSubscription = {
                 get state() { return sub.state; },
@@ -70,6 +78,24 @@ describe("GGChannelState", () => {
         stopB();
         expect(f.open()).toHaveLength(0);
         expect(state.get(f.subscriber, {name: "x"})).toBe(0);
+    });
+
+    test("the same listener watched twice is two watches; a stop called again does nothing", () => {
+        const f = fakeSubscriber();
+        const state = counter({keepAliveMs: 1_000});
+        const listener = vi.fn();
+        const first = state.watch(f.subscriber, listener, {name: "x"});
+        const second = state.watch(f.subscriber, listener, {name: "x"});
+        first();
+        f.subs[0].handlers.snapshot({count: 1});
+        expect(listener).toHaveBeenCalledTimes(1);
+        first();
+        second();
+        second();
+        const third = state.watch(f.subscriber, () => undefined, {name: "x"});
+        vi.advanceTimersByTime(1_000);
+        expect(f.open()).toHaveLength(1);
+        third();
     });
 
     test("other params, or another subscriber, are separate", () => {
@@ -148,5 +174,53 @@ describe("GGChannelState", () => {
         state.clear();
         expect(f.open()).toHaveLength(0);
         expect(state.get(f.subscriber, {name: "x"})).toBe(0);
+    });
+
+    test("status is the subscription's state, and a change of it calls the watchers", () => {
+        const f = fakeSubscriber();
+        const state = counter();
+        const listener = vi.fn();
+        expect(state.status(f.subscriber, {name: "x"})).toBeUndefined();
+        const stop = state.watch(f.subscriber, listener, {name: "x"});
+        expect(state.status(f.subscriber, {name: "x"})).toBe("live");
+        f.subs[0].setState("stale");
+        expect(state.status(f.subscriber, {name: "x"})).toBe("stale");
+        f.subs[0].end();
+        expect(state.status(f.subscriber, {name: "x"})).toBe("closed");
+        expect(listener).toHaveBeenCalledTimes(2);
+        state.watch(f.subscriber, () => undefined, {name: "x"});
+        expect(listener).toHaveBeenCalledTimes(3);
+        stop();
+    });
+
+    test("a watcher that throws is logged, and the others are still called", () => {
+        const f = fakeSubscriber();
+        const state = counter();
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const after = vi.fn();
+        state.watch(f.subscriber, () => { throw new Error("boom"); }, {name: "x"});
+        state.watch(f.subscriber, after, {name: "x"});
+        f.subs[0].handlers.snapshot({count: 1});
+        expect(after).toHaveBeenCalledTimes(1);
+        expect(error).toHaveBeenCalledTimes(1);
+        error.mockRestore();
+    });
+
+    test("the subscription runs in a context of its own, not the first watcher's", () => {
+        const f = fakeSubscriber();
+        const state = counter();
+        const WATCHER = new GGContextKey<string>("watcher", IsString);
+        let seen: string | undefined = "not subscribed";
+        const subscriber: GGChannelSubscriber = {
+            subscribe: (channel, ...args) => {
+                seen = WATCHER.get();
+                return f.subscriber.subscribe(channel, ...args);
+            },
+        };
+        new GGContext("request").run(() => {
+            WATCHER.set("alice");
+            state.watch(subscriber, () => undefined, {name: "x"});
+        });
+        expect(seen).toBeUndefined();
     });
 });

@@ -66,9 +66,10 @@ export const SitesMcp = new GGMcpSchema({
 | `destructive` | `annotations.destructiveHint` |
 | `idempotent` | `annotations.idempotentHint` |
 | `openWorld` | `annotations.openWorldHint` |
+| `listed` | `false` leaves the tool out of `tools/list`; it is still called by name (by another service, not the model). Not access control: anyone may call it |
 
 The schema keeps the map as written in `entries`, typed: `GGMcpToolMethods<typeof SitesMcp.entries>` is the methods
-it serves as tools (`"list" | "setAccess" | "delete"`), which the testkit's typed client offers.
+it serves as tools (`"list" | "setAccess" | "delete"`), which the typed clients offer.
 
 The schema's constructor throws when a tool name isn't 1-64 characters of `[A-Za-z0-9_.-]`, when a tool has no
 description (in the contract or its options), when a method's input isn't an object (an optional one is: its
@@ -102,6 +103,42 @@ its tools join the same list, in mount order. At mount, the server refuses:
 
 Two endpoints with one path are a route conflict. The server's start checks (wires implemented, requirements need an
 authority, permission strict mode) cover each schema's tools as they cover HTTP schemas.
+
+## Call it from another service (node)
+
+```typescript
+const sites = SitesMcp.createClient({url: "https://api.example.com", wires: [{wire: USER_TOKEN_WIRE, value: () => token}]})
+const list = await sites.list()                                   // typed as the contract's success
+const refused = await sites.delete({siteId: "x"}).asResult()      // the contract's error class, as over HTTP
+```
+
+`createClient(config?)` offers the schema's tools only, each a `GGPromise` like an HTTP client's: the result is parsed
+by the contract, and an `isError` result is the contract's error again. `url` defaults to service discovery, `wires`
+(each one a wire the endpoint uses) to the endpoint's wires read from the context, `timeout` to 15 000 ms (a call that
+holds needs more) and `subPath` to none. A tool the endpoint doesn't serve is `MCP_UNKNOWN_TOOL`.
+
+## Front another server: `mcpUpstream` (node)
+
+A gateway serves an endpoint's path in front of the server that has its tools, and adds tools of its own:
+
+```typescript
+new GGHttp(server)
+    .mcpUpstream(GATEWAY_MCP, {url: () => config.upstreamUrl})   // once, before the endpoint's schemas
+    .mcp(GatewayMcp, gateway)
+```
+
+- `tools/list` lists the gateway's own tools, then every upstream tool it has none of by that name, asked of the
+  upstream as the caller (every page), with `cacheScope: "private"`; `server/discover` is the gateway's own.
+- A call to a tool the gateway doesn't serve goes to the upstream as sent (up to 1 MB), at the request's path, with the
+  MCP headers, `User-Agent` and the endpoint's wire headers; the answer (a progress stream included) comes back as it comes, and closing the
+  caller's stream closes the upstream's. The upstream's refusals and errors reach the caller unchanged.
+- The gateway's own wires run first. The upstream decides again for itself: the gateway's check can be the cheaper one
+  (a token's signature, where the upstream also loads its grant).
+- `wires` (as a client's) go with every call to the upstream, over a caller's header of the same name: the gateway's
+  own credential there, e.g. `[GGSharedSecret.attach(GATEWAY_SECRET, secret)]` for an upstream only the gateway may call.
+- `url` defaults to service discovery of the path. The gateway's endpoint isn't announced, since discovery routes by
+  path and would find either server there: clients reach it by its own host. A gateway that also serves the upstream's
+  other paths (its OAuth resource metadata) runs on `new GGHttpServer({discoverable: false})`, which announces nothing.
 
 ## The protocol
 
@@ -138,7 +175,7 @@ With a `GGMetricsLoader` in the runtime:
 
 | Metric | Labels |
 |---|---|
-| `/mcp/requests_total`, `/mcp/request_duration_ms` | `endpoint` (`/mcp`), `method` (`server/discover`, `tools/list`, `tools/call`, or `other`), `result` (`OK`, `CANCELLED` for a call its caller left, the refusal's error type such as `NOT_AUTHORIZED`, or the JSON-RPC error such as `INVALID_PARAMS`) |
+| `/mcp/requests_total`, `/mcp/request_duration_ms` | `endpoint` (`/mcp`), `method` (`server/discover`, `tools/list`, `tools/call`, or `other`), `result` (`OK`, `FORWARDED` to the upstream, `CANCELLED` for a call its caller left, the refusal's error type such as `NOT_AUTHORIZED`, or the JSON-RPC error such as `INVALID_PARAMS`) |
 | `/rpc/calls_total`, `/rpc/call_duration_ms` (`@grest-ts/http`) | `api`, `method` (the contract's), `transport` (`mcp`; `http` for the same method over HTTP), `result` (`OK` or the error type) |
 
 A tool call that answers an `isError` result is `OK` in `/mcp/` and its error type in `/rpc/`.
@@ -189,7 +226,8 @@ would: a real JSON-RPC request through the test router, carrying the caller's wi
 
 ```typescript
 import {callOn, GGTest, GGTestContext, mockOf} from "@grest-ts/testkit"
-import {callTool, discover, listTools, MCP_CANCELLED, MCP_UNKNOWN_TOOL} from "@grest-ts/mcp/testkit"
+import {MCP_CANCELLED, MCP_UNKNOWN_TOOL} from "@grest-ts/mcp"
+import {callTool, discover, listTools} from "@grest-ts/mcp/testkit"
 
 GGTest.startInline(AppRuntime)
 const alice = new GGTestContext("Alice").beforeAll(() => {
@@ -218,6 +256,8 @@ test("sites over MCP", async () => {
 - `listTools(endpoint | schema)` is `tools/list`, every page. `callTool(endpoint, name, args?)` calls a tool by name,
   untyped; a name the endpoint doesn't have is `MCP_UNKNOWN_TOOL`. `discover(endpoint)` is `server/discover`.
 - `.at("work")` sends any of these to `/<path>/work` of an endpoint with `subPaths`.
+- `.url(base)` sends it to a server discovery doesn't find (one on `discoverable: false`); `.timeout(ms)` waits longer
+  than the client's default for a tool that holds the call.
 - `.result()` resolves to the `OK` or the error, without throwing, as on any schema call.
 
 ### One case over HTTP and MCP

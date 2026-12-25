@@ -1,1 +1,1 @@
-export * from "./GGChannelState";
+export * from "./useChannelState";

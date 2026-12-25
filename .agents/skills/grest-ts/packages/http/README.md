@@ -591,6 +591,9 @@ protected compose(): void {
 }
 ```
 
+`discoverable: false` keeps a server out of service discovery: nothing on it is announced, so clients reach it only by
+its own URL, and a route it shares with another runtime (an OAuth metadata path, say) never routes there.
+
 ### Unix socket
 
 A server can listen on a unix socket instead of a port, for processes on the same machine. Contracts,
