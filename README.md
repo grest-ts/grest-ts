@@ -743,3 +743,11 @@ Three independent peer packages — pick whichever surface(s) you need. `api-doc
 
 - [Creating framework packages](./README-extending.md) — How to add new packages to the framework
 
+
+## Agent skills
+
+Use [grest-ts](.agents/skills/grest-ts/SKILL.md) for framework work,
+[grest-ts-review](.agents/skills/grest-ts-review/SKILL.md) for convention checks and
+[scalability-review](.agents/skills/scalability-review/SKILL.md) for scale assessments.
+Each directory under `.agents/skills/` can be copied with its resources to a compatible agent.
+The Claude marketplace serves these same directories and keeps `/grest-ts:review` as a shortcut.

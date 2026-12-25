@@ -14,7 +14,7 @@
       },
       "homepage": "https://github.com/grest-ts/grest-ts",
       "repository": "https://github.com/grest-ts/grest-ts",
-      "source": "./.claude-plugin/grest-ts",
+      "source": "./.agents",
       "version": "0.0.101",
       "category": "framework"
     }

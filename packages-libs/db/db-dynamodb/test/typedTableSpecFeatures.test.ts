@@ -175,3 +175,34 @@ describe("update expressions", () => {
         await expect(table.update(key, {}, {setIfMissing: {seconds: "x" as unknown as number}})).rejects.toThrow(/schema validation failed/)
     })
 })
+
+describe("upgrade", () => {
+    const IsDoc = IsObject({id: IsString, ownerId: IsString})
+    const renamed = (item: Record<string, unknown>) => "userId" in item
+        ? {...Object.fromEntries(Object.entries(item).filter(([k]) => k !== "userId")), ownerId: item.userId}
+        : item
+    const DocsTable = GGDynamoDbTableSpec.define({
+        name: "docs",
+        schema: IsDoc,
+        pk: "id",
+        upgrade: renamed,
+    })
+
+    it("reads an item of the old shape in the new one, on every read path", async () => {
+        const {db} = stubDb(
+            {Item: {id: "a", userId: "u1"}},
+            {Items: [{id: "a", userId: "u1"}, {id: "b", ownerId: "u2"}]},
+            {Items: [{id: "a", userId: "u1"}]},
+        )
+        const table = new GGDynamoDbTypedTable(db, DocsTable)
+        await expect(table.get("a")).resolves.toEqual({id: "a", ownerId: "u1"})
+        await expect(table.query({id: "a"})).resolves.toEqual([{id: "a", ownerId: "u1"}, {id: "b", ownerId: "u2"}])
+        await expect(table.scanPage()).resolves.toMatchObject({items: [{id: "a", ownerId: "u1"}]})
+    })
+
+    it("writes the new shape", async () => {
+        const {db, inputs} = stubDb({})
+        await new GGDynamoDbTypedTable(db, DocsTable).put({id: "a", ownerId: "u1"})
+        expect(inputs()[0].Item).toEqual({id: "a", ownerId: "u1"})
+    })
+})

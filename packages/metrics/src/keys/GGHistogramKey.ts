@@ -10,7 +10,7 @@ export class GGHistogramKey<
 
     constructor(name: string, options: HistogramOptions<TLabels>) {
         super(name, options);
-        this.buckets = options.buckets.sort((a, b) => a - b)
+        this.buckets = [...options.buckets].sort((a, b) => a - b)
         Object.freeze(this.buckets)
         Object.freeze(this);
     }

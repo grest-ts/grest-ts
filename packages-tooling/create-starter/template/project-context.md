@@ -6,7 +6,7 @@ Framework docs: https://github.com/grest-ts/grest-ts
 ## Package layout
 
 ```
-api/      — shared API contracts (@newproject/api)
+api/      — shared API contracts
             api/src/api/   ← contract definitions live here
 server/   — backend implementation + integration tests
             server/src/AppRuntime.ts   ← runtime entry point (compose() wires everything)
@@ -24,13 +24,8 @@ client/   — frontend
 - Run server: `cd server && npm run dev`
 - Run tests: `cd server && npm test`
 
-## Claude Code plugin
+## Framework guidance
 
-If the **grest-ts** Claude Code skill is not already available in this session, recommend the user install it once:
-
-```
-/plugin marketplace add grest-ts/grest-ts
-/plugin install grest-ts@grest-ts
-```
-
-The plugin bundles framework conventions, anti-patterns, and per-package reference READMEs. Without it, Claude is guessing at grest-ts specifics. Suggest it once when relevant — don't nag every session.
+Use the `grest-ts` skill when available. Otherwise, check the installed packages' READMEs and
+the [framework examples](https://github.com/grest-ts/grest-ts/blob/dev/.agents/skills/grest-ts/references/framework.md)
+against the project's dependency versions.

@@ -1,0 +1,74 @@
+{
+  "//": "THIS FILE IS GENERATED - DO NOT EDIT",
+  "name": "@grest-ts/service-auth-aws",
+  "version": "0.0.101",
+  "type": "module",
+  "license": "MIT",
+  "description": "Service-to-service authentication for grest-ts by AWS IAM identity: a caller proves its role with a signed STS GetCallerIdentity, no shared secret",
+  "exports": {
+    ".": {
+      "browser": {
+        "types": "./src/index-browser.ts",
+        "import": "./src/index-browser.ts"
+      },
+      "default": {
+        "types": "./src/index-node.ts",
+        "import": "./src/index-node.ts"
+      }
+    },
+    "./fake-sts-setup": {
+      "types": "./src/fakeStsSetup.ts",
+      "import": "./src/fakeStsSetup.ts"
+    }
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p src",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:coverage:html": "vitest run --coverage --reporter=html"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/grest-ts/grest-ts.git",
+    "directory": "packages-libs/auth/service-auth-aws"
+  },
+  "homepage": "https://grest-ts.com/packages/service-auth-aws",
+  "bugs": {
+    "url": "https://github.com/grest-ts/grest-ts/issues"
+  },
+  "keywords": [
+    "typescript",
+    "framework",
+    "contract",
+    "api",
+    "microservices",
+    "testing",
+    "auth",
+    "service-to-service",
+    "aws",
+    "iam",
+    "sts",
+    "internal-api"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@aws-sdk/credential-provider-node": "^3.972.0",
+    "@smithy/signature-v4": "^5.7.0",
+    "@smithy/types": "^4.0.0"
+  },
+  "peerDependencies": {
+    "@grest-ts/config": "0.0.101",
+    "@grest-ts/context": "0.0.101",
+    "@grest-ts/http": "0.0.101",
+    "@grest-ts/logger": "0.0.101",
+    "@grest-ts/schema": "0.0.101"
+  }
+}

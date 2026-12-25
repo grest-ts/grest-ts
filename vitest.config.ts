@@ -11,6 +11,7 @@ export default defineConfig({
       'packages-libs/auth/auth',
       'packages-libs/auth/oauth',
       'packages-libs/auth/service-auth',
+      'packages-libs/auth/service-auth-aws',
       'packages-libs/channels',
       'packages-libs/channels-redis',
       'packages-libs/db/db-dynamodb',
