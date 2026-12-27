@@ -234,6 +234,8 @@ export class GGSocketServer<Query, TSocket extends ServerSocket = GGSocket> {
     }
 
     private _onConnection = async (ws: WebSocket, req: http.IncomingMessage) => {
+        // Before anything asynchronous: Node throws an 'error' event that has no listener yet.
+        ws.on("error", this.scope.wrapWithEnter((error: Error) => GGLog.warn(this, "WebSocket connection error", error)));
         const connectionLabels = {api: this.apiName, path: this.path};
 
         const context = new GGContext("ws-connection", undefined, true);
